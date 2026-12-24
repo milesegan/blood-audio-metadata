@@ -60,7 +60,7 @@ let file = audio_metadata.Probe.open("track.mp3")?
 
 ### Format-specific readers
 
-Each format lives in a flat, non-stuttering namespace (`audio_metadata.<format>.File`, `.Properties`, `.read`):
+Each container format lives in a flat, non-stuttering namespace (`audio_metadata.<format>.File`, `.Properties`, `.read`; `audio_metadata.ogg` groups Vorbis, Opus, and Speex via `read_vorbis`, `read_opus`, and `read_speex`):
 
 ```blood
 let flac = audio_metadata.flac.read(raw_bytes, audio_metadata.ParseOptions.new())?

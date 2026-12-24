@@ -25,7 +25,7 @@ priv fn construct_tdrc_from_v3(mut tag: Tag) {
             let mon_s: view str = date[2..4]
             let day_opt = audio_metadata.internal.parse_u32_opt(day_s.to_owned())
             let mon_opt = audio_metadata.internal.parse_u32_opt(mon_s.to_owned())
-            if day_opt is .Some(d) && mon_opt is .Some(m) && d <= 255 && m <= 255 {
+            if day_opt is .Some(d) && mon_opt is .Some(m) {
                 if std.time.Day.check(d.to_u8()) is .Some(day) && std.time.Month.check(m.to_u8()) is .Some(month) {
                     let day_raw: u8 = day
                     let month_raw: u8 = month
@@ -39,7 +39,7 @@ priv fn construct_tdrc_from_v3(mut tag: Tag) {
                             let mn_s: view str = time_str[2..4]
                             let hr_opt = audio_metadata.internal.parse_u32_opt(hr_s.to_owned())
                             let mn_opt = audio_metadata.internal.parse_u32_opt(mn_s.to_owned())
-                            if hr_opt is .Some(h) && mn_opt is .Some(min) && h <= 255 && min <= 255 {
+                            if hr_opt is .Some(h) && mn_opt is .Some(min) {
                                 if std.time.Hour.check(h.to_u8()) is .Some(hour) && std.time.Minute.check(min.to_u8()) is .Some(minute) {
                                     let hour_raw: u8 = hour
                                     let min_raw: u8 = minute
@@ -288,9 +288,9 @@ priv fn resolve_single_genre(genre: str) -> str {
     if genre.len() > 3 {
         return genre.clone()
     }
-    if audio_metadata.internal.parse_u32_opt(genre) is .Some(id) {
-        if id.to_u64() < audio_metadata.id3v1.GENRES.len() {
-            return audio_metadata.id3v1.GENRES[id.to_u64()].clone()
+    if audio_metadata.internal.parse_u32_opt(genre) is .Some(id) && id <= 255 {
+        if audio_metadata.id3v1.GenreIndex.check(id.to_u8()) is .Some(idx) {
+            return audio_metadata.id3v1.genre_name(idx)
         }
         return genre.clone()
     }

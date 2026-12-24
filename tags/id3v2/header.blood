@@ -116,8 +116,8 @@ pub fn parse_header(mut c: audio_metadata.internal.Cursor, data: [u8]) -> Header
         } else if version is .V4 {
             let ext_start = c.pos
             let raw_ext = c.read_u32_be(data)?
-            let ext_synch = unsynch_u32(raw_ext)
-            extended_size = ext_synch.to_u64().to_u32()
+            let ext: u32 = unsynch_u32(raw_ext)
+            extended_size = ext
             if extended_size < 6 || extended_size > size {
                 fail audio_metadata.Error.id3v2(.BadExtendedHeaderSize)
             }

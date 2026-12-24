@@ -339,8 +339,10 @@ pub fn parse_ilst(
                         let content = raw_list[i].1.view_of()
                         if content.len() >= 2 {
                             let index = std.bytes.load_u16_be(content, 0).to_u64()
-                            if index > 0 && index <= audio_metadata.id3v1.GENRES.len() {
-                                upgraded_gnres.push(.Utf8 { value: audio_metadata.id3v1.GENRES[index - 1].clone() })
+                            if index > 0 && index <= 256 {
+                                if audio_metadata.id3v1.GenreIndex.check((index - 1).to_u8()) is .Some(idx) {
+                                    upgraded_gnres.push(.Utf8 { value: audio_metadata.id3v1.genre_name(idx) })
+                                }
                             }
                         }
                     }

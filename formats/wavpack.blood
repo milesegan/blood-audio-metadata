@@ -227,7 +227,7 @@ priv fn parse_wv_extended_meta(
     parse_mode: audio_metadata.ParsingMode
 ) fails { audio_metadata.Error } {
     let c = audio_metadata.internal.Cursor.new(block)
-    let dsd_mult_shift: Option<u8> = .None
+    let dsd_mult_shift: Option<DsdShift> = .None
     while c.remaining() >= 2 {
         let id = c.read_u8(block)?
         let size = c.read_u8(block)?.to_u64() << 1
@@ -265,8 +265,7 @@ priv fn parse_wv_extended_meta(
                 }
                 break
             }
-            let sh: u8 = valid_shift
-            dsd_mult_shift = .Some(sh)
+            dsd_mult_shift = .Some(valid_shift)
         } else if meta_id == ID_MULTICHANNEL {
             if content_len == 0 {
                 fail audio_metadata.Error.file_decoding(.WavPack, "Unable to extract channel information")
@@ -307,17 +306,15 @@ priv fn parse_wv_extended_meta(
         }
     }
 
-    if dsd_mult_shift is .Some(raw_sh) && props.sample_rate > 0 {
-        if DsdShift.check(raw_sh) is .Some(shift) {
-            let scaled = props.sample_rate.to_u64() << shift.to_u64()
-            if scaled > std.u32.MAX.to_u64() {
-                if parse_mode is .Strict {
-                    fail audio_metadata.Error.file_decoding(.WavPack, "DSD sample rate overflow")
-                }
-                props.sample_rate = std.u32.MAX
-            } else {
-                props.sample_rate = scaled.to_u32()
+    if dsd_mult_shift is .Some(shift) && props.sample_rate > 0 {
+        let scaled = props.sample_rate.to_u64() << shift.to_u64()
+        if scaled > std.u32.MAX.to_u64() {
+            if parse_mode is .Strict {
+                fail audio_metadata.Error.file_decoding(.WavPack, "DSD sample rate overflow")
             }
+            props.sample_rate = std.u32.MAX
+        } else {
+            props.sample_rate = scaled.to_u32()
         }
     }
 }

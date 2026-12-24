@@ -277,7 +277,7 @@ pub fn find(data: [u8], end: u64, parse_mode: audio_metadata.ParsingMode) -> (Op
     (.None, end)
 }
 
-/// Convert an Tag into a generic Tag.
+/// Convert a Tag into a generic Tag.
 pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
     let tag = audio_metadata.Tag.new(.Id3v1)
     if t.title is .Some(v) {
@@ -340,10 +340,5 @@ priv fn parse_id3v1_year(input: [u8], parse_mode: audio_metadata.ParsingMode) ->
         }
         return .None
     }
-    if audio_metadata.Year.check(year) is .Some(y) {
-        let yr: u16 = y
-        .Some(yr)
-    } else {
-        .None
-    }
+    .Some(year)
 }

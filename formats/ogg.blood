@@ -446,14 +446,15 @@ pub fn read_speex(data: [u8], options: audio_metadata.ParseOptions) -> SpeexFile
                 duration = audio_metadata.internal.duration_from_millis_clamped(length_ms)
             }
         }
-        let overall_bitrate: u32 = if std.NonZeroU64.check(length_ms) is .Some(nz_ms) {
+        let nz_ms_opt = std.NonZeroU64.check(length_ms)
+        let overall_bitrate: u32 = if nz_ms_opt is .Some(nz_ms) {
             audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(data.len(), 8, nz_ms))
         } else {
             0
         }
         let audio_bitrate: u32 = if nominal_bitrate > 0 {
             audio_metadata.internal.clamp_u64_to_u32(nominal_bitrate.to_u64() / 1000)
-        } else if std.NonZeroU64.check(length_ms) is .Some(nz_ms) {
+        } else if nz_ms_opt is .Some(nz_ms) {
             audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(stream_len, 8, nz_ms))
         } else {
             0

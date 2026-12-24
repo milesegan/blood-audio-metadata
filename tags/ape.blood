@@ -248,7 +248,7 @@ pub fn find_footer(
     (res.0, new_end)
 }
 
-/// Convert an Tag into a generic Tag.
+/// Convert a Tag into a generic Tag.
 pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
     let tag = audio_metadata.Tag.new(.Ape)
     for i in 0..t.items.len() {

@@ -120,7 +120,6 @@ pub fn RiffInfoList.to_tag(r: RiffInfoList) -> audio_metadata.Tag {
     tag
 }
 
-
 priv const FMT_PCM: u16 = 0x0001
 priv const FMT_IEEE_FLOAT: u16 = 0x0003
 priv const FMT_EXTENSIBLE: u16 = 0xFFFE

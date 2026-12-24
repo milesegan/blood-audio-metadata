@@ -7,12 +7,6 @@ pub const BLOCK_ID_PICTURE: u8 = 6
 /// 20-bit FLAC STREAMINFO sample rate (`0..=1_048_575` Hz).
 pub type SampleRate = u32 where self <= 0x000F_FFFF
 
-/// FLAC STREAMINFO channel count (`1..=8`).
-pub type Channels = u8 where self >= 1 && self <= 8
-
-/// FLAC STREAMINFO bits per sample (`1..=32`).
-pub type BitDepth = u8 where self >= 1 && self <= 32
-
 /// A FLAC file's audio properties.
 @derive(Copy, Eq, Show)
 pub struct Properties {
@@ -80,10 +74,8 @@ pub fn parse_streaminfo(
     // Bytes 10..14: sample_rate (20 bits), channels-1 (3 bits), bps-1 (5 bits), total_samples high 4 bits
     let info = std.bytes.load_u32_be(info_bytes, 10)
     let sample_rate = SampleRate((info >> 12) & 0x000F_FFFF)
-    let channels_ref = Channels((((info >> 9) & 7) + 1).to_u8())
-    let bit_depth_ref = BitDepth((((info >> 4) & 0x1F) + 1).to_u8())
-    let channels: u8 = channels_ref
-    let bit_depth: u8 = bit_depth_ref
+    let channels = (((info >> 9) & 7) + 1).to_u8()
+    let bit_depth = (((info >> 4) & 0x1F) + 1).to_u8()
     let total_low = std.bytes.load_u32_be(info_bytes, 14).to_u64()
     let total_high = (info & 0xF).to_u64()
     let total_samples = (total_high << 32) | total_low

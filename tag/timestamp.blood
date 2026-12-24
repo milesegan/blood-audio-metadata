@@ -15,14 +15,15 @@ pub struct Timestamp {
     pub second: Option<u8> = .None
 }
 
-/// Construct a validated date-only `Timestamp` from refined calendar parts.
+/// Construct a date-only `Timestamp` from refined year/month/day bounds.
+/// Note: `std.time.Day` allows `1..=31`; call `to_std_date()` for calendar-date validation (e.g. leap years).
 pub fn Timestamp.from_date(year: Year, month: std.time.Month, day: std.time.Day) -> Timestamp {
     let m: u8 = month
     let d: u8 = day
     Timestamp { year, month: .Some(m), day: .Some(d) }
 }
 
-/// Construct a validated date-time `Timestamp` from refined calendar and clock parts.
+/// Construct a date-time `Timestamp` from refined calendar/clock bounds.
 pub fn Timestamp.from_date_time(
     year: Year,
     month: std.time.Month,
@@ -136,52 +137,22 @@ pub fn Timestamp.parse(input: [u8], parse_mode: ParsingMode) -> Option<Timestamp
 
         let m_res = parse_ts_segment(slice, mut at, 2, dash_sep, parse_mode)?
         if m_res.1 > 0 {
-            let m_opt: Option<std.time.Month> = if m_res.0 <= 255 { std.time.Month.check(m_res.0.to_u8()) } else { .None }
-            if m_opt is .Some(m) {
-                let m_raw: u8 = m
-                ts.month = .Some(m_raw)
-                let d_res = parse_ts_segment(slice, mut at, 2, dash_sep, parse_mode)?
-                if d_res.1 > 0 {
-                    let d_opt: Option<std.time.Day> = if d_res.0 <= 255 { std.time.Day.check(d_res.0.to_u8()) } else { .None }
-                    if d_opt is .Some(d) {
-                        let d_raw: u8 = d
-                        ts.day = .Some(d_raw)
-                        let h_res = parse_ts_segment(slice, mut at, 2, .Some('T'), parse_mode)?
-                        if h_res.1 > 0 {
-                            let h_opt: Option<std.time.Hour> = if h_res.0 <= 255 { std.time.Hour.check(h_res.0.to_u8()) } else { .None }
-                            if h_opt is .Some(h) {
-                                let h_raw: u8 = h
-                                ts.hour = .Some(h_raw)
-                                let min_res = parse_ts_segment(slice, mut at, 2, colon_sep, parse_mode)?
-                                if min_res.1 > 0 {
-                                    let min_opt: Option<std.time.Minute> = if min_res.0 <= 255 { std.time.Minute.check(min_res.0.to_u8()) } else { .None }
-                                    if min_opt is .Some(min) {
-                                        let min_raw: u8 = min
-                                        ts.minute = .Some(min_raw)
-                                        let sec_res = parse_ts_segment(slice, mut at, 2, colon_sep, parse_mode)?
-                                        if sec_res.1 > 0 {
-                                            let sec_opt: Option<std.time.Second> = if sec_res.0 <= 255 { std.time.Second.check(sec_res.0.to_u8()) } else { .None }
-                                            if sec_opt is .Some(sec) {
-                                                let sec_raw: u8 = sec
-                                                ts.second = .Some(sec_raw)
-                                            } else if parse_mode is .Strict {
-                                                fail Error.bad_timestamp("Timestamp second out of range (0..=59)")
-                                            }
-                                        }
-                                    } else if parse_mode is .Strict {
-                                        fail Error.bad_timestamp("Timestamp minute out of range (0..=59)")
-                                    }
-                                }
-                            } else if parse_mode is .Strict {
-                                fail Error.bad_timestamp("Timestamp hour out of range (0..=23)")
-                            }
+            ts.month = .Some(m_res.0.to_u8())
+            let d_res = parse_ts_segment(slice, mut at, 2, dash_sep, parse_mode)?
+            if d_res.1 > 0 {
+                ts.day = .Some(d_res.0.to_u8())
+                let h_res = parse_ts_segment(slice, mut at, 2, .Some('T'), parse_mode)?
+                if h_res.1 > 0 {
+                    ts.hour = .Some(h_res.0.to_u8())
+                    let min_res = parse_ts_segment(slice, mut at, 2, colon_sep, parse_mode)?
+                    if min_res.1 > 0 {
+                        ts.minute = .Some(min_res.0.to_u8())
+                        let sec_res = parse_ts_segment(slice, mut at, 2, colon_sep, parse_mode)?
+                        if sec_res.1 > 0 {
+                            ts.second = .Some(sec_res.0.to_u8())
                         }
-                    } else if parse_mode is .Strict {
-                        fail Error.bad_timestamp("Timestamp day out of range (1..=31)")
                     }
                 }
-            } else if parse_mode is .Strict {
-                fail Error.bad_timestamp("Timestamp month out of range (1..=12)")
             }
         }
     }

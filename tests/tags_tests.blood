@@ -566,15 +566,36 @@ test "refinement types: Year, Timestamp constructors, GenreIndex, SynchsafeU32, 
     assert Mp4Channels.check(8).is_none()
     assert ChannelMask.from_mp4_channels(2) == ChannelMask.stereo()
 
-    // FLAC STREAMINFO refined field bounds
+    // FLAC STREAMINFO refined sample-rate bound (20-bit)
     assert audio_metadata.flac.SampleRate.check(0x000F_FFFF).is_some()
     assert audio_metadata.flac.SampleRate.check(0x0010_0000).is_none()
-    assert audio_metadata.flac.Channels.check(0).is_none()
-    assert audio_metadata.flac.Channels.check(8).is_some()
-    assert audio_metadata.flac.Channels.check(9).is_none()
-    assert audio_metadata.flac.BitDepth.check(0).is_none()
-    assert audio_metadata.flac.BitDepth.check(32).is_some()
-    assert audio_metadata.flac.BitDepth.check(33).is_none()
+
+    // Non-strict Timestamp.parse preserves out-of-range fields for verify() and still rejects trailing non-digits
+    let raw_bad = Timestamp.from_str("2024-13-05")?
+    assert raw_bad.year == 2024
+    assert raw_bad.month == .Some(13)
+    assert raw_bad.day == .Some(5)
+    let verify_res = try raw_bad.verify()
+    assert verify_res.is_err()
+    let bad_trailing = try Timestamp.parse("2024-13-XX", .BestAttempt)
+    assert bad_trailing.is_err()
+
+    // ID3v2 TDRC with invalid month in BestAttempt mode must NOT leak a truncated year into generic Tag
+    let tdrc_body = std.bytes.Bytes.new()
+    tdrc_body.push_str("TDRC")
+    tdrc_body.push_u32_be(11)
+    tdrc_body.push_u16_be(0)
+    tdrc_body.push_byte(3) // UTF-8
+    tdrc_body.push_str("2024-13-05")
+    let tdrc_raw = std.bytes.Bytes.new()
+    tdrc_raw.push_str("ID3")
+    tdrc_raw.push_bytes([4, 0, 0])
+    tdrc_raw.push_u32_be(tdrc_body.len().to_u32())
+    tdrc_raw.push_bytes(tdrc_body.view_of())
+    let tc = audio_metadata.internal.Cursor.new(tdrc_raw.view_of())
+    let th = audio_metadata.id3v2.parse_header(mut tc, tdrc_raw.view_of())?
+    let ttag = audio_metadata.id3v2.parse(mut tc, tdrc_raw.view_of(), th, ParseOptions.new())?
+    assert ttag.to_tag().date().is_none()
 
     // DurationMillis & NonZeroU64 safe math
     let dur = audio_metadata.internal.duration_from_millis(1500)

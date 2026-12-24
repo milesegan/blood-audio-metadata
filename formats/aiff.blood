@@ -61,7 +61,6 @@ pub fn TextChunks.to_tag(a: TextChunks) -> audio_metadata.Tag {
     tag
 }
 
-
 /// AIFF / AIFC file audio properties.
 @derive(Copy, Eq, Show)
 pub struct Properties {

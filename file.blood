@@ -144,22 +144,10 @@ pub fn FileType.from_buffer_inner(buf: [u8]) -> Option<FileTypeGuessResult> {
     if buf.len() >= 10 && buf[0] == 'I' && buf[1] == 'D' && buf[2] == '3' {
         let raw = std.bytes.load_u32_be(buf, 6)
         let footer_extra: u32 = if buf[3] == 4 && (buf[5] & 0x10) == 0x10 { 10 } else { 0 }
-        let unsynched = unsynch_u32(raw) + footer_extra
-        return .Some(.MaybePrecededById3 { size: unsynched })
+        let unsynched: u32 = audio_metadata.id3v2.unsynch_u32(raw)
+        return .Some(.MaybePrecededById3 { size: unsynched + footer_extra })
     }
     .Some(.MaybePrecededByJunk)
-}
-
-priv fn unsynch_u32(n: u32) -> u32 {
-    let mask: u32 = 0x7F000000
-    let out: u32 = 0
-    let m = mask
-    while m != 0 {
-        out >>= 1
-        out |= n & m
-        m >>= 8
-    }
-    out
 }
 
 priv fn quick_type_guess(buf: [u8]) -> Option<FileType> {
