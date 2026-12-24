@@ -2,7 +2,7 @@ namespace audio_metadata.mpeg
 
 /// MPEG Audio version.
 @derive(Copy, Eq, Hash, Show)
-pub enum MpegVersion {
+pub enum Version {
     V1
     V2
     V2_5
@@ -36,8 +36,8 @@ pub enum Emphasis {
 
 /// MPEG file audio properties.
 @derive(Copy, Eq, Show)
-pub struct MpegProperties {
-    pub version: MpegVersion = .V1
+pub struct Properties {
+    pub version: Version = .V1
     pub layer: Layer = .Layer3
     pub duration: std.time.Duration = std.time.Duration { ns: 0 }
     pub overall_bitrate: u32 = 0
@@ -51,7 +51,7 @@ pub struct MpegProperties {
     pub emphasis: Option<Emphasis> = .None
 }
 
-pub fn MpegProperties.to_file_properties(p: MpegProperties) -> audio_metadata.FileProperties {
+pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.FileProperties {
     let channel_mask: Option<audio_metadata.ChannelMask> = match p.channel_mode {
         .SingleChannel => .Some(audio_metadata.ChannelMask.mono())
         .Stereo | .JointStereo => .Some(audio_metadata.ChannelMask.stereo())
@@ -70,14 +70,14 @@ pub fn MpegProperties.to_file_properties(p: MpegProperties) -> audio_metadata.Fi
 
 /// A parsed MPEG (MP1/MP2/MP3) file.
 @derive(Eq, Show)
-pub struct MpegFile {
-    pub id3v2_tag: Option<audio_metadata.id3.v2.Id3v2Tag> = .None
-    pub id3v1_tag: Option<audio_metadata.id3.v1.Id3v1Tag> = .None
-    pub ape_tag: Option<audio_metadata.ape.ApeTag> = .None
-    pub properties: MpegProperties = MpegProperties {}
+pub struct File {
+    pub id3v2_tag: Option<audio_metadata.id3v2.Tag> = .None
+    pub id3v1_tag: Option<audio_metadata.id3v1.Tag> = .None
+    pub ape_tag: Option<audio_metadata.ape.Tag> = .None
+    pub properties: Properties = Properties {}
 }
 
-pub fn MpegFile.to_tagged_file(f: MpegFile) -> audio_metadata.TaggedFile {
+pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
     let tags: Vec<audio_metadata.Tag> = []
     if f.id3v2_tag is .Some(t) {
         tags.push(t.to_tag())
@@ -91,9 +91,9 @@ pub fn MpegFile.to_tagged_file(f: MpegFile) -> audio_metadata.TaggedFile {
     audio_metadata.TaggedFile.new(.Mpeg, f.properties.to_file_properties(), move tags)
 }
 
-const HEADER_MASK: u32 = 0xFFFE_0C00
+priv const HEADER_MASK: u32 = 0xFFFE_0C00
 
-const BITRATES: [[[u32; 16]; 3]; 2] = [
+priv const BITRATES: [[[u32; 16]; 3]; 2] = [
     [
         [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0],
         [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0],
@@ -106,24 +106,24 @@ const BITRATES: [[[u32; 16]; 3]; 2] = [
     ]
 ]
 
-const SAMPLE_RATES: [[u32; 3]; 3] = [
+priv const SAMPLE_RATES: [[u32; 3]; 3] = [
     [44100, 48000, 32000],
     [22050, 24000, 16000],
     [11025, 12000, 8000]
 ]
 
-const SAMPLES: [[u16; 2]; 3] = [
+priv const SAMPLES: [[u16; 2]; 3] = [
     [384, 384],
     [1152, 1152],
     [1152, 576]
 ]
 
-const SIDE_INFO_SIZES: [[u32; 4]; 2] = [
+priv const SIDE_INFO_SIZES: [[u32; 4]; 2] = [
     [32, 32, 32, 17],
     [17, 17, 17, 9]
 ]
 
-const PADDING_SIZES: [u32; 3] = [4, 1, 1]
+priv const PADDING_SIZES: [u32; 3] = [4, 1, 1]
 
 @derive(Copy, Eq, Show)
 priv struct FrameHeader {
@@ -132,7 +132,7 @@ priv struct FrameHeader {
     data_start: u32
     samples: u16
     bitrate: u32
-    version: MpegVersion
+    version: Version
     layer: Layer
     channel_mode: ChannelMode
     mode_extension: Option<u8>
@@ -145,7 +145,7 @@ priv fn parse_frame_header(raw: u32) -> Option<FrameHeader> {
     if (raw & 0xFFE0_0000) != 0xFFE0_0000 {
         return .None
     }
-    let version: MpegVersion = match (raw >> 19) & 0b11 {
+    let version: Version = match (raw >> 19) & 0b11 {
         0b00 => .V2_5
         0b10 => .V2
         0b11 => .V1
@@ -334,9 +334,9 @@ priv fn find_last_frame_header(data: [u8], first: FrameHeader, search_end: u64) 
 }
 
 /// Read an MPEG (MP1/MP2/MP3) file from raw bytes.
-pub fn read_mpeg_file(data: [u8], options: audio_metadata.ParseOptions) -> MpegFile fails { audio_metadata.Error } {
-    let file = MpegFile {}
-    let c = audio_metadata.util.Cursor.new(data)
+pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { audio_metadata.Error } {
+    let file = File {}
+    let c = audio_metadata.internal.Cursor.new(data)
 
     // Skip leading NUL padding
     while !c.is_empty() && data[c.pos] == 0 {
@@ -347,9 +347,9 @@ pub fn read_mpeg_file(data: [u8], options: audio_metadata.ParseOptions) -> MpegF
 
     while c.remaining() >= 4 {
         if data[c.pos] == 'I' && data[c.pos + 1] == 'D' && data[c.pos + 2] == '3' {
-            let hdr = audio_metadata.id3.v2.parse_id3v2_header(mut c, data)?
+            let hdr = audio_metadata.id3v2.parse_header(mut c, data)?
             if options.read_tags {
-                let id3 = audio_metadata.id3.v2.parse_id3v2(mut c, data, hdr, options)?
+                let id3 = audio_metadata.id3v2.parse(mut c, data, hdr, options)?
                 if file.id3v2_tag is .Some(_) {
                     let .Some(existing) = std.mem.take(mut file.id3v2_tag) else { continue }
                     existing.append_frames(move id3)
@@ -358,13 +358,13 @@ pub fn read_mpeg_file(data: [u8], options: audio_metadata.ParseOptions) -> MpegF
                     file.id3v2_tag = .Some(id3)
                 }
             } else {
-                audio_metadata.id3.v2.skip_id3v2(mut c, hdr, options.parsing_mode)?
+                audio_metadata.id3v2.skip(mut c, hdr, options.parsing_mode)?
             }
             continue
         }
 
-        if c.remaining() >= 8 && std.bytes.eq(data[c.pos..c.pos + 8], audio_metadata.ape.APE_PREAMBLE) {
-            let res = audio_metadata.ape.read_ape_tag(mut c, data, false, options)?
+        if c.remaining() >= 8 && std.bytes.eq(data[c.pos..c.pos + 8], audio_metadata.ape.PREAMBLE) {
+            let res = audio_metadata.ape.read_tag(mut c, data, false, options)?
             if res.0 is .Some(ape_t) {
                 file.ape_tag = .Some(ape_t)
             } else if res.1 is .Some(ape_h) {
@@ -382,12 +382,12 @@ pub fn read_mpeg_file(data: [u8], options: audio_metadata.ParseOptions) -> MpegF
                 let win = if frame_off < options.max_junk_bytes { frame_off } else { options.max_junk_bytes }
                 let idx = std.bytes.find(data, 0, win, b"ID3")
                 if idx < win && idx + 10 <= frame_off {
-                    let ic = audio_metadata.util.Cursor.at(data, idx)
-                    let hdr_res = try audio_metadata.id3.v2.parse_id3v2_header(mut ic, data)
+                    let ic = audio_metadata.internal.Cursor.at(data, idx)
+                    let hdr_res = try audio_metadata.id3v2.parse_header(mut ic, data)
                     if hdr_res is .Ok(hdr) {
                         let tag_end = idx + hdr.full_tag_size()
                         if options.read_tags {
-                            let id3_res = try audio_metadata.id3.v2.parse_id3v2(mut ic, data, hdr, options)
+                            let id3_res = try audio_metadata.id3v2.parse(mut ic, data, hdr, options)
                             if id3_res is .Ok(id3) {
                                 file.id3v2_tag = .Some(id3)
                             }
@@ -404,7 +404,7 @@ pub fn read_mpeg_file(data: [u8], options: audio_metadata.ParseOptions) -> MpegF
 
     // Trailing tags: ID3v1 -> Lyrics3v2 -> APEv2
     let audio_end = data.len()
-    let id3v1_res = audio_metadata.id3.v1.find_id3v1(data, audio_end, options.parsing_mode)?
+    let id3v1_res = audio_metadata.id3v1.find(data, audio_end, options.parsing_mode)?
     if id3v1_res.0 is .Some(v1) {
         if options.read_tags {
             file.id3v1_tag = .Some(v1)
@@ -412,12 +412,12 @@ pub fn read_mpeg_file(data: [u8], options: audio_metadata.ParseOptions) -> MpegF
         audio_end = id3v1_res.1
     }
 
-    let lyrics3_sz = audio_metadata.util.find_lyrics3v2_size(data, audio_end)
+    let lyrics3_sz = audio_metadata.internal.find_lyrics3v2_size(data, audio_end)
     if lyrics3_sz <= audio_end {
         audio_end -= lyrics3_sz
     }
 
-    let ape_res = audio_metadata.ape.find_ape_footer(data, audio_end, options)?
+    let ape_res = audio_metadata.ape.find_footer(data, audio_end, options)?
     if ape_res.0 is .Some(ape_t) {
         file.ape_tag = .Some(ape_t)
     }
@@ -433,7 +433,7 @@ pub fn read_mpeg_file(data: [u8], options: audio_metadata.ParseOptions) -> MpegF
             fail audio_metadata.Error.file_decoding(.Mpeg, "Sample rate is 0")
         }
 
-        let props = MpegProperties {
+        let props = Properties {
             version: fh.version,
             layer: fh.layer,
             sample_rate: fh.sample_rate,
@@ -464,15 +464,15 @@ pub fn read_mpeg_file(data: [u8], options: audio_metadata.ParseOptions) -> MpegF
         }
 
         if vbr_opt is .Some(vbr) && vbr.frames > 0 && vbr.size > 0 {
-            let length_ms = audio_metadata.util.mul_div_round_u64(
+            let length_ms = audio_metadata.internal.mul_div_round_u64(
                 fh.samples.to_u64() * vbr.frames.to_u64(),
                 1000,
                 fh.sample_rate.to_u64()
             )
-            props.duration = audio_metadata.util.duration_from_millis_clamped(length_ms)
+            props.duration = audio_metadata.internal.duration_from_millis_clamped(length_ms)
             if length_ms > 0 {
-                props.overall_bitrate = audio_metadata.util.clamp_u64_to_u32(audio_metadata.util.mul_div_u64(data.len(), 8, length_ms))
-                props.audio_bitrate = audio_metadata.util.clamp_u64_to_u32(audio_metadata.util.mul_div_u64(vbr.size.to_u64(), 8, length_ms))
+                props.overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(data.len(), 8, length_ms))
+                props.audio_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(vbr.size.to_u64(), 8, length_ms))
             }
             file.properties = props
             return file
@@ -486,10 +486,10 @@ pub fn read_mpeg_file(data: [u8], options: audio_metadata.ParseOptions) -> MpegF
                 let stream_end = last_off + last_hdr.len.to_u64()
                 if stream_end >= first_off {
                     let stream_len = stream_end - first_off
-                    let length_ms = audio_metadata.util.mul_div_round_u64(stream_len, 8, props.audio_bitrate.to_u64())
+                    let length_ms = audio_metadata.internal.mul_div_round_u64(stream_len, 8, props.audio_bitrate.to_u64())
                     if length_ms > 0 {
-                        props.overall_bitrate = audio_metadata.util.clamp_u64_to_u32(audio_metadata.util.mul_div_u64(data.len(), 8, length_ms))
-                        props.duration = audio_metadata.util.duration_from_millis_clamped(length_ms)
+                        props.overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(data.len(), 8, length_ms))
+                        props.duration = audio_metadata.internal.duration_from_millis_clamped(length_ms)
                     }
                 }
             }

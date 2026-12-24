@@ -1,4 +1,4 @@
-namespace audio_metadata.id3.v1
+namespace audio_metadata.id3v1
 
 /// All 192 standard ID3v1 genres.
 pub const GENRES: [str; 192] = [
@@ -198,7 +198,7 @@ pub const GENRES: [str; 192] = [
 
 /// An ID3v1 / ID3v1.1 tag.
 @derive(Eq, Show)
-pub struct Id3v1Tag {
+pub struct Tag {
     pub title: Option<str> = .None
     pub artist: Option<str> = .None
     pub album: Option<str> = .None
@@ -208,7 +208,7 @@ pub struct Id3v1Tag {
     pub genre: Option<u8> = .None
 }
 
-pub fn Id3v1Tag.is_empty(t: Id3v1Tag) -> bool {
+pub fn Tag.is_empty(t: Tag) -> bool {
     t.title.is_none()
         && t.artist.is_none()
         && t.album.is_none()
@@ -218,7 +218,7 @@ pub fn Id3v1Tag.is_empty(t: Id3v1Tag) -> bool {
         && t.genre.is_none()
 }
 
-pub fn Id3v1Tag.genre_name(t: Id3v1Tag) -> Option<str> {
+pub fn Tag.genre_name(t: Tag) -> Option<str> {
     let g = t.genre?
     if g.to_u64() < GENRES.len() {
         return .Some(GENRES[g.to_u64()].clone())
@@ -227,7 +227,7 @@ pub fn Id3v1Tag.genre_name(t: Id3v1Tag) -> Option<str> {
 }
 
 /// Parse a 128-byte ID3v1 tag slice.
-pub fn parse_id3v1(bytes: [u8], parse_mode: audio_metadata.ParsingMode) -> Id3v1Tag fails { audio_metadata.Error } {
+pub fn parse(bytes: [u8], parse_mode: audio_metadata.ParsingMode) -> Tag fails { audio_metadata.Error } {
     if bytes.len() < 128 {
         fail audio_metadata.Error.fake_tag()
     }
@@ -255,25 +255,25 @@ pub fn parse_id3v1(bytes: [u8], parse_mode: audio_metadata.ParsingMode) -> Id3v1
         .None
     }
 
-    Id3v1Tag { title, artist, album, year, comment, track_number, genre }
+    Tag { title, artist, album, year, comment, track_number, genre }
 }
 
 /// Inspect the last 128 bytes of a file buffer for an ID3v1 tag.
 /// Returns `(.Some(tag), new_end_offset)` if found, or `(.None, end_offset)` otherwise.
-pub fn find_id3v1(data: [u8], end: u64, parse_mode: audio_metadata.ParsingMode) -> (Option<Id3v1Tag>, u64) fails { audio_metadata.Error } {
+pub fn find(data: [u8], end: u64, parse_mode: audio_metadata.ParsingMode) -> (Option<Tag>, u64) fails { audio_metadata.Error } {
     if end < 128 || end > data.len() {
         return (.None, end)
     }
     let start = end - 128
     if data[start] == 'T' && data[start + 1] == 'A' && data[start + 2] == 'G' {
-        let tag = parse_id3v1(data[start..end], parse_mode)?
+        let tag = parse(data[start..end], parse_mode)?
         return (.Some(tag), start)
     }
     (.None, end)
 }
 
-/// Convert an Id3v1Tag into a generic Tag.
-pub fn Id3v1Tag.to_tag(t: Id3v1Tag) -> audio_metadata.Tag {
+/// Convert an Tag into a generic Tag.
+pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
     let tag = audio_metadata.Tag.new(.Id3v1)
     if t.title is .Some(v) {
         tag.push_text(.TrackTitle, v)
@@ -285,7 +285,7 @@ pub fn Id3v1Tag.to_tag(t: Id3v1Tag) -> audio_metadata.Tag {
         tag.push_text(.AlbumTitle, v)
     }
     if t.year is .Some(y) {
-        tag.push_text(.Year, audio_metadata.util.format_zero_padded(y.to_u64(), 4))
+        tag.push_text(.Year, audio_metadata.internal.format_zero_padded(y.to_u64(), 4))
     }
     if t.comment is .Some(v) {
         tag.push_text(.Comment, v)
@@ -310,7 +310,7 @@ priv fn decode_id3v1_text(data: [u8]) -> Option<str> {
     if first_null == 0 {
         return .None
     }
-    let decoded = audio_metadata.util.latin1_decode(data[..first_null])
+    let decoded = audio_metadata.internal.latin1_decode(data[..first_null])
     // Preserve trailing spaces and only strip NULs to match reference ID3v1 behavior.
     if decoded.is_empty() {
         return .None
@@ -323,7 +323,7 @@ priv fn parse_id3v1_year(input: [u8], parse_mode: audio_metadata.ParsingMode) ->
     let year: u16 = 0
     for i in 0..input.len() {
         let c = input[i]
-        if !audio_metadata.util.is_ascii_digit(c) {
+        if !audio_metadata.internal.is_ascii_digit(c) {
             break
         }
         year = year * 10 + (c - '0').to_u16()

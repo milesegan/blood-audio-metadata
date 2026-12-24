@@ -195,7 +195,7 @@ pub fn ItemKey.from_key(tag_type: TagType, key: str) -> Option<ItemKey> {
 }
 
 priv fn aiff_text_to_item_key(key: str) -> Option<ItemKey> {
-    let k = audio_metadata.util.ascii_to_upper(key)
+    let k = audio_metadata.internal.ascii_to_upper(key)
     if k == "NAME" { return .Some(.TrackTitle) }
     if k == "AUTH" { return .Some(.TrackArtist) }
     if k == "(C) " { return .Some(.CopyrightMessage) }
@@ -204,7 +204,7 @@ priv fn aiff_text_to_item_key(key: str) -> Option<ItemKey> {
 }
 
 priv fn riff_info_to_item_key(key: str) -> Option<ItemKey> {
-    let k = audio_metadata.util.ascii_to_upper(key)
+    let k = audio_metadata.internal.ascii_to_upper(key)
     if k == "IPRD" { return .Some(.AlbumTitle) }
     if k == "INAM" { return .Some(.TrackTitle) }
     if k == "IART" { return .Some(.TrackArtist) }
@@ -228,7 +228,7 @@ priv fn riff_info_to_item_key(key: str) -> Option<ItemKey> {
 }
 
 priv fn ape_to_item_key(key: str) -> Option<ItemKey> {
-    let k = audio_metadata.util.ascii_to_upper(key)
+    let k = audio_metadata.internal.ascii_to_upper(key)
     if k == "ALBUM" { return .Some(.AlbumTitle) }
     if k == "DISCSUBTITLE" { return .Some(.SetSubtitle) }
     if k == "GROUPING" { return .Some(.ContentGroup) }
@@ -297,7 +297,7 @@ priv fn ape_to_item_key(key: str) -> Option<ItemKey> {
 }
 
 priv fn id3v2_to_item_key(key: str) -> Option<ItemKey> {
-    let k = audio_metadata.util.ascii_to_upper(key)
+    let k = audio_metadata.internal.ascii_to_upper(key)
     if k == "TALB" { return .Some(.AlbumTitle) }
     if k == "TSST" { return .Some(.SetSubtitle) }
     if k == "TIT1" { return .Some(.ContentGroup) }
@@ -388,7 +388,7 @@ priv fn id3v2_to_item_key(key: str) -> Option<ItemKey> {
 }
 
 priv fn ilst_to_item_key(key: str) -> Option<ItemKey> {
-    let k = audio_metadata.util.ascii_to_lower(key)
+    let k = audio_metadata.internal.ascii_to_lower(key)
     if k == "\u{00a9}alb" { return .Some(.AlbumTitle) }
     if k == "----:com.apple.itunes:discsubtitle" { return .Some(.SetSubtitle) }
     if k == "tvsh" { return .Some(.ShowName) }
@@ -471,7 +471,7 @@ priv fn ilst_to_item_key(key: str) -> Option<ItemKey> {
 }
 
 priv fn vorbis_to_item_key(key: str) -> Option<ItemKey> {
-    let k = audio_metadata.util.ascii_to_upper(key)
+    let k = audio_metadata.internal.ascii_to_upper(key)
     if k == "ALBUM" { return .Some(.AlbumTitle) }
     if k == "DISCSUBTITLE" { return .Some(.SetSubtitle) }
     if k == "GROUPING" { return .Some(.ContentGroup) }

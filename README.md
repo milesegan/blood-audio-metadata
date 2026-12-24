@@ -58,6 +58,24 @@ let file = audio_metadata.Probe.open("track.mp3")?
     .read()?
 ```
 
+### Format-specific readers
+
+Each format lives in a flat, non-stuttering namespace (`audio_metadata.<format>.File`, `.Properties`, `.read`):
+
+```blood
+let flac = audio_metadata.flac.read(raw_bytes, audio_metadata.ParseOptions.new())?
+let wav = audio_metadata.wav.read(wav_bytes, audio_metadata.ParseOptions.new())?
+```
+
+## Layout
+
+- Root (`lib.blood`, `options.blood`, `error.blood`, `file.blood`, `probe.blood`, `properties.blood`, `picture.blood`) — top-level API, format sniffing, properties, and cover art
+- `tag/` — format-agnostic `Tag`, `ItemKey`, `Timestamp`, and `Popularimeter` model (`namespace audio_metadata`)
+- `formats/` — audio container and properties readers (`aac`, `aiff`, `ape`, `flac`, `mp4`, `mpc`, `mpeg`, `ogg`, `wav`, `wavpack`)
+- `tags/` — tag parsers (`id3v1`, `id3v2/`, `ape`, `mp4_ilst`, `vorbis_comments`)
+- `internal/` — internal byte cursor, safe math, and text-decoding helpers (`namespace audio_metadata.internal`)
+- `tests/` — format, tag, and regression test suites
+
 ## Development
 
 ```sh

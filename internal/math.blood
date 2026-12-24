@@ -1,4 +1,4 @@
-namespace audio_metadata.util
+namespace audio_metadata.internal
 
 /// Maximum milliseconds representable in `std.time.Duration` (`i64` nanoseconds).
 pub const MAX_DURATION_MS: u64 = 9_223_372_036_854
@@ -35,7 +35,6 @@ pub fn mul_div_u64(a: u64, mul: u64, div: u64) -> u64 {
     if a <= std.u64.MAX / mul {
         return (a * mul) / div
     }
-    // Fall back to f64 scaling when product exceeds u64::MAX
     let res = (a.to_f64() * mul.to_f64()) / div.to_f64()
     res.to_u64()
 }
@@ -70,7 +69,6 @@ pub fn f80_be_to_positive_f64(bytes: [u8]) -> Option<f64> {
     if exponent == 0 && mantissa == 0 {
         return .Some(0.0)
     }
-    // Value = mantissa * 2^(exponent - 16383 - 63)
     let shift = exponent - 16383 - 63
     let val: f64 = mantissa.to_f64()
     if shift > 0 {
@@ -82,7 +80,6 @@ pub fn f80_be_to_positive_f64(bytes: [u8]) -> Option<f64> {
             val = val * 2.0
             s -= 1
         }
-        // Reject overflow to +Infinity (e.g. mantissa >= 2^63 with shift >= 961)
         if !(val <= 1.7976931348623157e308) {
             return .None
         }

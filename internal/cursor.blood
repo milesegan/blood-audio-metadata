@@ -1,4 +1,4 @@
-namespace audio_metadata.util
+namespace audio_metadata.internal
 
 /// A seekable byte-slice cursor for zero-copy binary parsing.
 @derive(Copy, Eq, Show)
@@ -38,13 +38,6 @@ pub fn Cursor.skip(mut c: Cursor, n: u64) fails { audio_metadata.Error } {
     c.pos += n
 }
 
-pub fn Cursor.peek_u8(c: Cursor, data: [u8]) -> Option<u8> {
-    if c.pos >= c.len || c.pos >= data.len() {
-        return .None
-    }
-    .Some(data[c.pos])
-}
-
 pub fn Cursor.read_u8(mut c: Cursor, data: [u8]) -> u8 fails { audio_metadata.Error } {
     if c.pos >= c.len || c.pos >= data.len() {
         fail audio_metadata.Error.io("unexpected end of buffer")
@@ -68,24 +61,6 @@ pub fn Cursor.read_u16_le(mut c: Cursor, data: [u8]) -> u16 fails { audio_metada
         fail audio_metadata.Error.io("unexpected end of buffer")
     }
     let v = std.bytes.load_u16_le(data, c.pos)
-    c.pos += 2
-    v
-}
-
-pub fn Cursor.read_i16_be(mut c: Cursor, data: [u8]) -> i16 fails { audio_metadata.Error } {
-    if c.remaining() < 2 || c.pos + 2 > data.len() {
-        fail audio_metadata.Error.io("unexpected end of buffer")
-    }
-    let v = std.bytes.load_i16_be(data, c.pos)
-    c.pos += 2
-    v
-}
-
-pub fn Cursor.read_i16_le(mut c: Cursor, data: [u8]) -> i16 fails { audio_metadata.Error } {
-    if c.remaining() < 2 || c.pos + 2 > data.len() {
-        fail audio_metadata.Error.io("unexpected end of buffer")
-    }
-    let v = std.bytes.load_i16_le(data, c.pos)
     c.pos += 2
     v
 }
@@ -126,24 +101,6 @@ pub fn Cursor.read_u32_le(mut c: Cursor, data: [u8]) -> u32 fails { audio_metada
     v
 }
 
-pub fn Cursor.read_i32_be(mut c: Cursor, data: [u8]) -> i32 fails { audio_metadata.Error } {
-    if c.remaining() < 4 || c.pos + 4 > data.len() {
-        fail audio_metadata.Error.io("unexpected end of buffer")
-    }
-    let v = std.bytes.load_i32_be(data, c.pos)
-    c.pos += 4
-    v
-}
-
-pub fn Cursor.read_i32_le(mut c: Cursor, data: [u8]) -> i32 fails { audio_metadata.Error } {
-    if c.remaining() < 4 || c.pos + 4 > data.len() {
-        fail audio_metadata.Error.io("unexpected end of buffer")
-    }
-    let v = std.bytes.load_i32_le(data, c.pos)
-    c.pos += 4
-    v
-}
-
 pub fn Cursor.read_u64_be(mut c: Cursor, data: [u8]) -> u64 fails { audio_metadata.Error } {
     if c.remaining() < 8 || c.pos + 8 > data.len() {
         fail audio_metadata.Error.io("unexpected end of buffer")
@@ -158,15 +115,6 @@ pub fn Cursor.read_u64_le(mut c: Cursor, data: [u8]) -> u64 fails { audio_metada
         fail audio_metadata.Error.io("unexpected end of buffer")
     }
     let v = std.bytes.load_u64_le(data, c.pos)
-    c.pos += 8
-    v
-}
-
-pub fn Cursor.read_i64_be(mut c: Cursor, data: [u8]) -> i64 fails { audio_metadata.Error } {
-    if c.remaining() < 8 || c.pos + 8 > data.len() {
-        fail audio_metadata.Error.io("unexpected end of buffer")
-    }
-    let v = std.bytes.load_i64_be(data, c.pos)
     c.pos += 8
     v
 }

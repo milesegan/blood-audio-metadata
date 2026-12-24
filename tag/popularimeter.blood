@@ -130,12 +130,12 @@ pub fn Popularimeter.from_str(s: str) -> Option<Popularimeter> {
     }
     let email_str = parts[0].clone()
     let email: Option<str> = if email_str.is_empty() { .None } else { .Some(email_str) }
-    let stars_num = audio_metadata.util.parse_u32_opt(parts[1])?
+    let stars_num = audio_metadata.internal.parse_u32_opt(parts[1])?
     if stars_num > 255 {
         return .None
     }
     let rating = StarRating.from_u8(stars_num.to_u8())?
-    let play_counter = audio_metadata.util.parse_u64_opt(parts[2])?
+    let play_counter = audio_metadata.internal.parse_u64_opt(parts[2])?
     let provider = provider_for_email(email)
     .Some(Popularimeter { email, provider, rating, play_counter })
 }

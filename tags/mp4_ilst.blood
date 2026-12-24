@@ -70,7 +70,7 @@ pub enum AtomIdent {
 
 pub fn AtomIdent.to_key_str(ident: AtomIdent) -> str {
     match ident {
-        .Fourcc { bytes } => audio_metadata.util.latin1_decode(bytes)
+        .Fourcc { bytes } => audio_metadata.internal.latin1_decode(bytes)
         .Freeform { mean, name } => "----:$mean:$name"
     }
 }
@@ -99,7 +99,7 @@ priv fn is_valid_ident_byte(b: u8) -> bool {
 /// Read the next MP4 atom header within `data[c.pos..bound_end]`.
 /// Leaves `c.pos` at the start of the atom's payload (after header, and after `mean`/`name` for freeform atoms).
 pub fn read_atom_info(
-    mut c: audio_metadata.util.Cursor,
+    mut c: audio_metadata.internal.Cursor,
     data: [u8],
     bound_end: u64,
     parse_mode: audio_metadata.ParsingMode
@@ -108,7 +108,7 @@ pub fn read_atom_info(
 }
 
 priv fn read_atom_info_bounded(
-    mut c: audio_metadata.util.Cursor,
+    mut c: audio_metadata.internal.Cursor,
     data: [u8],
     bound_end: u64,
     parse_mode: audio_metadata.ParsingMode,
@@ -182,7 +182,7 @@ priv fn read_atom_info_bounded(
 }
 
 priv fn parse_freeform_ident(
-    mut c: audio_metadata.util.Cursor,
+    mut c: audio_metadata.internal.Cursor,
     data: [u8],
     atom_end: u64,
     parse_mode: audio_metadata.ParsingMode,
@@ -194,7 +194,7 @@ priv fn parse_freeform_ident(
 }
 
 priv fn read_freeform_subchunk(
-    mut c: audio_metadata.util.Cursor,
+    mut c: audio_metadata.internal.Cursor,
     data: [u8],
     atom_end: u64,
     expected: [u8; 4],
@@ -215,15 +215,15 @@ priv fn read_freeform_subchunk(
     // Skip 4-byte version/flags
     c.skip(4)?
     let text_len = chunk_len - 12
-    audio_metadata.util.check_alloc(text_len, max_alloc)?
+    audio_metadata.internal.check_alloc(text_len, max_alloc)?
     let text_bytes = c.read_slice(data, text_len)?
-    match try audio_metadata.util.utf8_decode(text_bytes) {
+    match try audio_metadata.internal.utf8_decode(text_bytes) {
         .Ok(s) => s
         .Err(err) => {
             if parse_mode is .Strict {
                 fail err
             }
-            audio_metadata.util.latin1_decode(text_bytes)
+            audio_metadata.internal.latin1_decode(text_bytes)
         }
     }
 }
@@ -308,7 +308,7 @@ pub fn parse_ilst(
     options: audio_metadata.ParseOptions
 ) -> Ilst fails { audio_metadata.Error } {
     let clamped_end = if end <= data.len() { end } else { data.len() }
-    let c = audio_metadata.util.Cursor.at(data, start)
+    let c = audio_metadata.internal.Cursor.at(data, start)
     let parse_mode = options.parsing_mode
     let tag = Ilst.new()
     let upgraded_gnres: Vec<AtomData> = []
@@ -339,8 +339,8 @@ pub fn parse_ilst(
                         let content = raw_list[i].1.view_of()
                         if content.len() >= 2 {
                             let index = std.bytes.load_u16_be(content, 0).to_u64()
-                            if index > 0 && index <= audio_metadata.id3.v1.GENRES.len() {
-                                upgraded_gnres.push(.Utf8 { value: audio_metadata.id3.v1.GENRES[index - 1].clone() })
+                            if index > 0 && index <= audio_metadata.id3v1.GENRES.len() {
+                                upgraded_gnres.push(.Utf8 { value: audio_metadata.id3v1.GENRES[index - 1].clone() })
                             }
                         }
                     }
@@ -425,7 +425,7 @@ pub fn parse_ilst(
 }
 
 priv fn parse_data_subatoms(
-    mut c: audio_metadata.util.Cursor,
+    mut c: audio_metadata.internal.Cursor,
     data: [u8],
     atom_end: u64,
     parse_mode: audio_metadata.ParsingMode,
@@ -470,7 +470,7 @@ priv fn parse_data_subatoms(
         c.skip(4)?
         let content_len = sub_end - c.pos
         if content_len > 0 {
-            audio_metadata.util.check_alloc(content_len, max_alloc)?
+            audio_metadata.internal.check_alloc(content_len, max_alloc)?
             let payload = c.read_vec(data, content_len)?
             out.push((dt, payload))
         }
@@ -480,7 +480,7 @@ priv fn parse_data_subatoms(
 }
 
 priv fn parse_covr(
-    mut c: audio_metadata.util.Cursor,
+    mut c: audio_metadata.internal.Cursor,
     data: [u8],
     atom_end: u64,
     parse_mode: audio_metadata.ParsingMode,
@@ -519,8 +519,8 @@ priv fn parse_covr(
 
 priv fn interpret_atom_data(dt: DataType, content: [u8]) -> AtomData fails { audio_metadata.Error } {
     match dt {
-        .Utf8 | .Utf8Sort => .Utf8 { value: audio_metadata.util.utf8_decode(content)? }
-        .Utf16 | .Utf16Sort => .Utf16 { value: audio_metadata.util.utf16_decode_bytes(content, true)? }
+        .Utf8 | .Utf8Sort => .Utf8 { value: audio_metadata.internal.utf8_decode(content)? }
+        .Utf16 | .Utf16Sort => .Utf16 { value: audio_metadata.internal.utf16_decode_bytes(content, true)? }
         .BeSignedInteger => .SignedInteger { value: parse_be_signed_int(content)? }
         .Signed8BitInteger => {
             if content.len() != 1 {
@@ -559,7 +559,7 @@ priv fn interpret_atom_data(dt: DataType, content: [u8]) -> AtomData fails { aud
             }
             .UnsignedInteger { value: std.bytes.load_u32_be(content, 0) }
         }
-        _ => .Unknown { code: dt, data: audio_metadata.util.slice_to_vec(content) }
+        _ => .Unknown { code: dt, data: audio_metadata.internal.slice_to_vec(content) }
     }
 }
 
@@ -599,7 +599,7 @@ pub fn Ilst.to_tag(t: Ilst) -> audio_metadata.Tag {
                 .Utf8 { value } | .Utf16 { value } => {
                     if audio_metadata.ItemKey.from_key(.Mp4Ilst, key_str) is .Some(ik) {
                         if ik is .Popularimeter {
-                            if audio_metadata.util.parse_u32_opt(value) is .Some(raw_val) && raw_val <= 255 {
+                            if audio_metadata.internal.parse_u32_opt(value) is .Some(raw_val) && raw_val <= 255 {
                                 let popm = audio_metadata.Popularimeter.from_raw(.None, .Mp4Ilst, raw_val.to_u8(), 0)
                                 tag.push_text(.Popularimeter, popm.to_str())
                             }

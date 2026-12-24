@@ -1,32 +1,32 @@
 namespace audio_metadata.wavpack
 
-const BYTES_PER_SAMPLE_MASK: u32 = 3
-const BIT_DEPTH_SHL: u32 = 13
-const BIT_DEPTH_SHIFT_MASK: u32 = 0x1F << 13
-const FLAG_INITIAL_BLOCK: u32 = 0x800
-const FLAG_FINAL_BLOCK: u32 = 0x1000
-const FLAG_MONO: u32 = 0x0004
-const FLAG_DSD: u32 = 0x8000_0000
-const FLAG_HYBRID_COMPRESSION: u32 = 8
+priv const BYTES_PER_SAMPLE_MASK: u32 = 3
+priv const BIT_DEPTH_SHL: u32 = 13
+priv const BIT_DEPTH_SHIFT_MASK: u32 = 0x1F << 13
+priv const FLAG_INITIAL_BLOCK: u32 = 0x800
+priv const FLAG_FINAL_BLOCK: u32 = 0x1000
+priv const FLAG_MONO: u32 = 0x0004
+priv const FLAG_DSD: u32 = 0x8000_0000
+priv const FLAG_HYBRID_COMPRESSION: u32 = 8
 
-const ID_FLAG_ODD_SIZE: u8 = 0x40
-const ID_FLAG_LARGE_SIZE: u8 = 0x80
-const ID_MULTICHANNEL: u8 = 0x0D
-const ID_NON_STANDARD_SAMPLE_RATE: u8 = 0x27
-const ID_DSD: u8 = 0x0E
+priv const ID_FLAG_ODD_SIZE: u8 = 0x40
+priv const ID_FLAG_LARGE_SIZE: u8 = 0x80
+priv const ID_MULTICHANNEL: u8 = 0x0D
+priv const ID_NON_STANDARD_SAMPLE_RATE: u8 = 0x27
+priv const ID_DSD: u8 = 0x0E
 
-const MIN_STREAM_VERSION: u16 = 0x402
-const MAX_STREAM_VERSION: u16 = 0x410
-const WV_BLOCK_MAX_SIZE: u32 = 1_048_576
+priv const MIN_STREAM_VERSION: u16 = 0x402
+priv const MAX_STREAM_VERSION: u16 = 0x410
+priv const WV_BLOCK_MAX_SIZE: u32 = 1_048_576
 
-const WV_SAMPLE_RATES: [u32; 16] = [
+priv const WV_SAMPLE_RATES: [u32; 16] = [
     6000, 8000, 9600, 11025, 12000, 16000, 22050, 24000,
     32000, 44100, 48000, 64000, 88200, 96000, 192000, 0
 ]
 
 /// WavPack file audio properties.
 @derive(Copy, Eq, Show)
-pub struct WavPackProperties {
+pub struct Properties {
     pub version: u16 = 0
     pub duration: std.time.Duration = std.time.Duration { ns: 0 }
     pub overall_bitrate: u32 = 0
@@ -38,7 +38,7 @@ pub struct WavPackProperties {
     pub lossless: bool = false
 }
 
-pub fn WavPackProperties.to_file_properties(p: WavPackProperties) -> audio_metadata.FileProperties {
+pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.FileProperties {
     let cm: Option<audio_metadata.ChannelMask> = if p.channel_mask.bits == 0 {
         .None
     } else {
@@ -57,13 +57,13 @@ pub fn WavPackProperties.to_file_properties(p: WavPackProperties) -> audio_metad
 
 /// A parsed WavPack file.
 @derive(Eq, Show)
-pub struct WavPackFile {
-    pub id3v1_tag: Option<audio_metadata.id3.v1.Id3v1Tag> = .None
-    pub ape_tag: Option<audio_metadata.ape.ApeTag> = .None
-    pub properties: WavPackProperties = WavPackProperties {}
+pub struct File {
+    pub id3v1_tag: Option<audio_metadata.id3v1.Tag> = .None
+    pub ape_tag: Option<audio_metadata.ape.Tag> = .None
+    pub properties: Properties = Properties {}
 }
 
-pub fn WavPackFile.to_tagged_file(f: WavPackFile) -> audio_metadata.TaggedFile {
+pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
     let tags: Vec<audio_metadata.Tag> = []
     if f.ape_tag is .Some(t) {
         tags.push(t.to_tag())
@@ -75,12 +75,12 @@ pub fn WavPackFile.to_tagged_file(f: WavPackFile) -> audio_metadata.TaggedFile {
 }
 
 /// Read a WavPack file from raw bytes.
-pub fn read_wavpack_file(data: [u8], options: audio_metadata.ParseOptions) -> WavPackFile fails { audio_metadata.Error } {
+pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { audio_metadata.Error } {
     let end = data.len()
-    let id3v1_tag: Option<audio_metadata.id3.v1.Id3v1Tag> = .None
-    let ape_tag: Option<audio_metadata.ape.ApeTag> = .None
+    let id3v1_tag: Option<audio_metadata.id3v1.Tag> = .None
+    let ape_tag: Option<audio_metadata.ape.Tag> = .None
 
-    let id3v1_res = audio_metadata.id3.v1.find_id3v1(data, end, options.parsing_mode)?
+    let id3v1_res = audio_metadata.id3v1.find(data, end, options.parsing_mode)?
     if id3v1_res.0 is .Some(v1) {
         if options.read_tags {
             id3v1_tag = .Some(v1)
@@ -88,12 +88,12 @@ pub fn read_wavpack_file(data: [u8], options: audio_metadata.ParseOptions) -> Wa
         end = id3v1_res.1
     }
 
-    let l3 = audio_metadata.util.find_lyrics3v2_size(data, end)
+    let l3 = audio_metadata.internal.find_lyrics3v2_size(data, end)
     if l3 <= end {
         end -= l3
     }
 
-    let ape_res = audio_metadata.ape.find_ape_footer(data, end, options)?
+    let ape_res = audio_metadata.ape.find_footer(data, end, options)?
     if ape_res.0 is .Some(at) {
         ape_tag = .Some(at)
     }
@@ -102,18 +102,18 @@ pub fn read_wavpack_file(data: [u8], options: audio_metadata.ParseOptions) -> Wa
     let properties = if options.read_properties {
         parse_wavpack_properties(data, stream_length, options.parsing_mode)?
     } else {
-        WavPackProperties {}
+        Properties {}
     }
 
-    WavPackFile { id3v1_tag, ape_tag, properties }
+    File { id3v1_tag, ape_tag, properties }
 }
 
 priv fn parse_wavpack_properties(
     data: [u8],
     stream_length: u64,
     parse_mode: audio_metadata.ParsingMode
-) -> WavPackProperties fails { audio_metadata.Error } {
-    let props = WavPackProperties {}
+) -> Properties fails { audio_metadata.Error } {
+    let props = Properties {}
     let offset: u64 = 0
     let total_samples: u32 = 0
 
@@ -211,7 +211,7 @@ priv fn parse_wavpack_properties(
     }
 
     let length_ms = total_samples.to_f64() * 1000.0 / props.sample_rate.to_f64()
-    props.duration = audio_metadata.util.duration_from_millis_clamped((length_ms + 0.5).to_u64())
+    props.duration = audio_metadata.internal.duration_from_millis_clamped((length_ms + 0.5).to_u64())
     if length_ms > 0.0 {
         props.audio_bitrate = (stream_length.to_f64() * 8.0 / length_ms + 0.5).to_u32()
         props.overall_bitrate = (data.len().to_f64() * 8.0 / length_ms + 0.5).to_u32()
@@ -221,10 +221,10 @@ priv fn parse_wavpack_properties(
 
 priv fn parse_wv_extended_meta(
     block: [u8],
-    mut props: WavPackProperties,
+    mut props: Properties,
     parse_mode: audio_metadata.ParsingMode
 ) fails { audio_metadata.Error } {
-    let c = audio_metadata.util.Cursor.new(block)
+    let c = audio_metadata.internal.Cursor.new(block)
     let dsd_mult_shift: Option<u32> = .None
     while c.remaining() >= 2 {
         let id = c.read_u8(block)?

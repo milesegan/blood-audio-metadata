@@ -22,7 +22,7 @@ test "id3v1 and id3v1.1 parsing" {
     // Genre (32 = Classical)
     raw.push_byte(32)
 
-    let v1 = audio_metadata.id3.v1.parse_id3v1(raw.view_of(), .Strict)?
+    let v1 = audio_metadata.id3v1.parse(raw.view_of(), .Strict)?
     let tag = v1.to_tag()
     assert tag.title() == .Some("Hello World")
     assert tag.artist() == .Some("Some Artist")
@@ -36,9 +36,9 @@ test "id3v1 and id3v1.1 parsing" {
 test "id3v2 zero size and bad frame relaxed fixtures" {
     provide { std.sys.Host } {
         let zero_bytes = std.sys.Fs.read("tests/assets/tags/zero.id3v2")?
-        let zc = audio_metadata.util.Cursor.new(zero_bytes.view_of())
-        let zhdr = audio_metadata.id3.v2.parse_id3v2_header(mut zc, zero_bytes.view_of())?
-        let ztag = audio_metadata.id3.v2.parse_id3v2(
+        let zc = audio_metadata.internal.Cursor.new(zero_bytes.view_of())
+        let zhdr = audio_metadata.id3v2.parse_header(mut zc, zero_bytes.view_of())?
+        let ztag = audio_metadata.id3v2.parse(
             mut zc,
             zero_bytes.view_of(),
             zhdr,
@@ -47,9 +47,9 @@ test "id3v2 zero size and bad frame relaxed fixtures" {
         assert ztag.is_empty()
 
         let bad_bytes = std.sys.Fs.read("tests/assets/tags/bad_frame_otherwise_valid.id3v24")?
-        let bc = audio_metadata.util.Cursor.new(bad_bytes.view_of())
-        let bhdr = audio_metadata.id3.v2.parse_id3v2_header(mut bc, bad_bytes.view_of())?
-        let btag = audio_metadata.id3.v2.parse_id3v2(
+        let bc = audio_metadata.internal.Cursor.new(bad_bytes.view_of())
+        let bhdr = audio_metadata.id3v2.parse_header(mut bc, bad_bytes.view_of())?
+        let btag = audio_metadata.id3v2.parse(
             mut bc,
             bad_bytes.view_of(),
             bhdr,
@@ -133,9 +133,9 @@ test "id3v2 synthetic v2.4 frames, genres, compressed frame, and v2.3 date merge
     full.push_u32_be(synch_sz)
     full.push_bytes(body.view_of())
 
-    let c = audio_metadata.util.Cursor.new(full.view_of())
-    let hdr = audio_metadata.id3.v2.parse_id3v2_header(mut c, full.view_of())?
-    let id3 = audio_metadata.id3.v2.parse_id3v2(mut c, full.view_of(), hdr, ParseOptions.new())?
+    let c = audio_metadata.internal.Cursor.new(full.view_of())
+    let hdr = audio_metadata.id3v2.parse_header(mut c, full.view_of())?
+    let id3 = audio_metadata.id3v2.parse(mut c, full.view_of(), hdr, ParseOptions.new())?
     let tag = id3.to_tag()
 
     assert tag.title() == .Some("Compressed Title")
@@ -156,8 +156,8 @@ test "id3v2 synthetic v2.4 frames, genres, compressed frame, and v2.3 date merge
 test "ape tag fixture test.apev2" {
     provide { std.sys.Host } {
         let bytes = std.sys.Fs.read("tests/assets/tags/test.apev2")?
-        let c = audio_metadata.util.Cursor.new(bytes.view_of())
-        let res = audio_metadata.ape.read_ape_tag(mut c, bytes.view_of(), false, ParseOptions.new())?
+        let c = audio_metadata.internal.Cursor.new(bytes.view_of())
+        let res = audio_metadata.ape.read_tag(mut c, bytes.view_of(), false, ParseOptions.new())?
         let .Some(ape) = res.0 else { assert false; return }
         let tag = ape.to_tag()
         assert tag.title() == .Some("Foo title")
@@ -206,20 +206,20 @@ test "vorbis comments track pair and rating parsing" {
 
 test "text decoding utf16 be, le, and latin1" {
     let be_bytes: [u8; 14] = [0xFE, 0xFF, 0x00, 0x6C, 0x00, 0xF8, 0x00, 0x66, 0x00, 0x74, 0x00, 0xA5, 0x00, 0x00]
-    let c1 = audio_metadata.util.Cursor.new(be_bytes)
-    let r1 = audio_metadata.util.decode_text(
+    let c1 = audio_metadata.internal.Cursor.new(be_bytes)
+    let r1 = audio_metadata.internal.decode_text(
         mut c1,
         be_bytes,
-        audio_metadata.util.TextDecodeOptions.new().with_encoding(.UTF16)
+        audio_metadata.internal.TextDecodeOptions.new().with_encoding(.UTF16)
     )?
     assert r1.content == "l\u{00f8}ft\u{00a5}"
 
     let le_bytes: [u8; 14] = [0xFF, 0xFE, 0x6C, 0x00, 0xF8, 0x00, 0x66, 0x00, 0x74, 0x00, 0xA5, 0x00, 0x00, 0x00]
-    let c2 = audio_metadata.util.Cursor.new(le_bytes)
-    let r2 = audio_metadata.util.decode_text(
+    let c2 = audio_metadata.internal.Cursor.new(le_bytes)
+    let r2 = audio_metadata.internal.decode_text(
         mut c2,
         le_bytes,
-        audio_metadata.util.TextDecodeOptions.new().with_encoding(.UTF16)
+        audio_metadata.internal.TextDecodeOptions.new().with_encoding(.UTF16)
     )?
     assert r2.content == "l\u{00f8}ft\u{00a5}"
 }
@@ -290,9 +290,9 @@ test "id3v2.2 frames, unsynchronisation, COMM, USLT, TXXX, POPM, UFID, TIPL" {
     v22.push_u32_be((sz22 & 0x7F) | (((sz22 >> 7) & 0x7F) << 8) | (((sz22 >> 14) & 0x7F) << 16))
     v22.push_bytes(v22_body.view_of())
 
-    let c22 = audio_metadata.util.Cursor.new(v22.view_of())
-    let h22 = audio_metadata.id3.v2.parse_id3v2_header(mut c22, v22.view_of())?
-    let t22 = audio_metadata.id3.v2.parse_id3v2(mut c22, v22.view_of(), h22, ParseOptions.new())?
+    let c22 = audio_metadata.internal.Cursor.new(v22.view_of())
+    let h22 = audio_metadata.id3v2.parse_header(mut c22, v22.view_of())?
+    let t22 = audio_metadata.id3v2.parse(mut c22, v22.view_of(), h22, ParseOptions.new())?
     let g22 = t22.to_tag()
     assert g22.title() == .Some("Retro")
     assert g22.artist() == .Some("Band")
@@ -302,7 +302,7 @@ test "id3v2.2 frames, unsynchronisation, COMM, USLT, TXXX, POPM, UFID, TIPL" {
     assert g22.pictures[0].description == .Some("front")
 
     // 2. Test unsynchronisation removal (0xFF 0x00 -> 0xFF)
-    let unsynched = audio_metadata.id3.v2.unsynchronize_bytes([0xFF, 0x00, 0x1A, 0xFF, 0x00, 0x15])
+    let unsynched = audio_metadata.id3v2.unsynchronize_bytes([0xFF, 0x00, 0x1A, 0xFF, 0x00, 0x15])
     assert unsynched.len() == 4
     assert unsynched[0] == 0xFF && unsynched[1] == 0x1A && unsynched[2] == 0xFF && unsynched[3] == 0x15
 
@@ -384,9 +384,9 @@ test "id3v2.2 frames, unsynchronisation, COMM, USLT, TXXX, POPM, UFID, TIPL" {
     v24.push_u32_be((sz24 & 0x7F) | (((sz24 >> 7) & 0x7F) << 8) | (((sz24 >> 14) & 0x7F) << 16))
     v24.push_bytes(v24_body.view_of())
 
-    let c24 = audio_metadata.util.Cursor.new(v24.view_of())
-    let h24 = audio_metadata.id3.v2.parse_id3v2_header(mut c24, v24.view_of())?
-    let t24 = audio_metadata.id3.v2.parse_id3v2(mut c24, v24.view_of(), h24, ParseOptions.new())?
+    let c24 = audio_metadata.internal.Cursor.new(v24.view_of())
+    let h24 = audio_metadata.id3v2.parse_header(mut c24, v24.view_of())?
+    let t24 = audio_metadata.id3v2.parse(mut c24, v24.view_of(), h24, ParseOptions.new())?
     let g24 = t24.to_tag()
     assert g24.comment() == .Some("Great song")
     assert g24.get_string(.Lyrics) == .Some("La la la")

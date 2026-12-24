@@ -1,4 +1,4 @@
-namespace audio_metadata.id3.v2
+namespace audio_metadata.id3v2
 
 /// ID3v2 frame flags (normalized to ID3v2.4 semantics).
 @derive(Copy, Eq, Hash, Show)
@@ -70,6 +70,91 @@ pub fn FrameId.parse(id_str: str) -> FrameId fails { audio_metadata.Error } {
         return .Outdated { id: id_str.clone() }
     }
     fail audio_metadata.Error.id3v2(.BadFrameId { raw: std.bytes.of_str(id_str) })
+}
+
+/// Upgrade an ID3v2.2 3-character frame ID to an ID3v2.4 4-character frame ID.
+pub fn upgrade_id3v22_id(key: str) -> Option<str> {
+    if key == "BUF" { return .Some("RBUF") }
+    if key == "CNT" { return .Some("PCNT") }
+    if key == "COM" { return .Some("COMM") }
+    if key == "CRA" { return .Some("AENC") }
+    if key == "ETC" { return .Some("ETCO") }
+    if key == "GEO" { return .Some("GEOB") }
+    if key == "IPL" { return .Some("TIPL") }
+    if key == "MCI" { return .Some("MCDI") }
+    if key == "MLL" { return .Some("MLLT") }
+    if key == "PIC" { return .Some("APIC") }
+    if key == "POP" { return .Some("POPM") }
+    if key == "REV" { return .Some("RVRB") }
+    if key == "SLT" { return .Some("SYLT") }
+    if key == "STC" { return .Some("SYTC") }
+    if key == "TAL" { return .Some("TALB") }
+    if key == "TBP" { return .Some("TBPM") }
+    if key == "TCM" { return .Some("TCOM") }
+    if key == "TCO" { return .Some("TCON") }
+    if key == "TCP" { return .Some("TCMP") }
+    if key == "TCR" { return .Some("TCOP") }
+    if key == "TDY" { return .Some("TDLY") }
+    if key == "TEN" { return .Some("TENC") }
+    if key == "TFT" { return .Some("TFLT") }
+    if key == "TKE" { return .Some("TKEY") }
+    if key == "TLA" { return .Some("TLAN") }
+    if key == "TLE" { return .Some("TLEN") }
+    if key == "TMT" { return .Some("TMED") }
+    if key == "TOA" { return .Some("TOPE") }
+    if key == "TOF" { return .Some("TOFN") }
+    if key == "TOL" { return .Some("TOLY") }
+    if key == "TOR" { return .Some("TDOR") }
+    if key == "TOT" { return .Some("TOAL") }
+    if key == "TP1" { return .Some("TPE1") }
+    if key == "TP2" { return .Some("TPE2") }
+    if key == "TP3" { return .Some("TPE3") }
+    if key == "TP4" { return .Some("TPE4") }
+    if key == "TPA" { return .Some("TPOS") }
+    if key == "TPB" { return .Some("TPUB") }
+    if key == "TRC" { return .Some("TSRC") }
+    if key == "TRD" { return .Some("TDRC") }
+    if key == "TRK" { return .Some("TRCK") }
+    if key == "TS2" { return .Some("TSO2") }
+    if key == "TSA" { return .Some("TSOA") }
+    if key == "TSC" { return .Some("TSOC") }
+    if key == "TSP" { return .Some("TSOP") }
+    if key == "TSS" { return .Some("TSSE") }
+    if key == "TST" { return .Some("TSOT") }
+    if key == "TT1" { return .Some("TIT1") }
+    if key == "TT2" { return .Some("TIT2") }
+    if key == "TT3" { return .Some("TIT3") }
+    if key == "TXT" { return .Some("TEXT") }
+    if key == "TXX" { return .Some("TXXX") }
+    if key == "TYE" { return .Some("TDRC") }
+    if key == "UFI" { return .Some("UFID") }
+    if key == "ULT" { return .Some("USLT") }
+    if key == "WAF" { return .Some("WOAF") }
+    if key == "WAR" { return .Some("WOAR") }
+    if key == "WAS" { return .Some("WOAS") }
+    if key == "WCM" { return .Some("WCOM") }
+    if key == "WCP" { return .Some("WCOP") }
+    if key == "WPB" { return .Some("WPUB") }
+    if key == "WXX" { return .Some("WXXX") }
+    // iTunes non-standard ID3v2.2 frames
+    if key == "PCS" { return .Some("PCST") }
+    if key == "TCT" { return .Some("TCAT") }
+    if key == "TDS" { return .Some("TDES") }
+    if key == "TID" { return .Some("TGID") }
+    if key == "WFD" { return .Some("WFED") }
+    if key == "MVI" { return .Some("MVIN") }
+    if key == "MVN" { return .Some("MVNM") }
+    if key == "GP1" { return .Some("GRP1") }
+    if key == "TDR" { return .Some("TDRL") }
+    .None
+}
+
+/// Upgrade an ID3v2.3 frame ID to an ID3v2.4 frame ID.
+pub fn upgrade_id3v23_id(key: str) -> Option<str> {
+    if key == "TORY" { return .Some("TDOR") }
+    if key == "TYER" { return .Some("TDRC") }
+    if key == "IPLS" { return .Some("TIPL") }
+    .None
 }
 
 /// A parsed ID3v2 frame.
@@ -186,25 +271,25 @@ pub fn Frame.same_key(a: Frame, b: Frame) -> bool {
 
 /// A parsed ID3v2 tag.
 @derive(Eq, Show)
-pub struct Id3v2Tag {
-    pub original_version: Id3v2Version = .V4
-    pub flags: Id3v2TagFlags = Id3v2TagFlags {}
+pub struct Tag {
+    pub original_version: Version = .V4
+    pub flags: Flags = Flags {}
     pub frames: Vec<Frame> = []
 }
 
-pub fn Id3v2Tag.new() -> Id3v2Tag {
-    Id3v2Tag {}
+pub fn Tag.new() -> Tag {
+    Tag {}
 }
 
-pub fn Id3v2Tag.len(t: Id3v2Tag) -> u64 {
+pub fn Tag.len(t: Tag) -> u64 {
     t.frames.len()
 }
 
-pub fn Id3v2Tag.is_empty(t: Id3v2Tag) -> bool {
+pub fn Tag.is_empty(t: Tag) -> bool {
     t.frames.is_empty()
 }
 
-pub fn Id3v2Tag.get_text(t: Id3v2Tag, id: str) -> Option<str> {
+pub fn Tag.get_text(t: Tag, id: str) -> Option<str> {
     for i in 0..t.frames.len() {
         if t.frames[i] is .Text { id: fid, value, .. } && fid.as_str() == id {
             return .Some(value.clone())
@@ -213,7 +298,7 @@ pub fn Id3v2Tag.get_text(t: Id3v2Tag, id: str) -> Option<str> {
     .None
 }
 
-pub fn Id3v2Tag.insert(mut t: Id3v2Tag, move frame: Frame) -> Option<Frame> {
+pub fn Tag.insert(mut t: Tag, move frame: Frame) -> Option<Frame> {
     let found: Option<u64> = .None
     for i in 0..t.frames.len() {
         if Frame.same_key(t.frames[i], frame) {
@@ -229,13 +314,13 @@ pub fn Id3v2Tag.insert(mut t: Id3v2Tag, move frame: Frame) -> Option<Frame> {
     .None
 }
 
-pub fn Id3v2Tag.append_frames(mut t: Id3v2Tag, move other: Id3v2Tag) {
+pub fn Tag.append_frames(mut t: Tag, move other: Tag) {
     for f in move other.frames {
         let _ = t.insert(move f)
     }
 }
 
-pub fn Id3v2Tag.remove_by_id(mut t: Id3v2Tag, id: str) -> Option<Frame> {
+pub fn Tag.remove_by_id(mut t: Tag, id: str) -> Option<Frame> {
     let found: Option<u64> = .None
     for i in 0..t.frames.len() {
         if t.frames[i].id_str() == id {

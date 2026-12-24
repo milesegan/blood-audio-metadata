@@ -15,22 +15,22 @@ pub const TIMESTAMP_MAX_LENGTH: u64 = 19
 
 pub fn Timestamp.to_str(ts: Timestamp) -> str {
     let out = std.bytes.Bytes.with_capacity(19)
-    out.push_str(audio_metadata.util.format_zero_padded(ts.year.to_u64(), 4))
+    out.push_str(audio_metadata.internal.format_zero_padded(ts.year.to_u64(), 4))
     if ts.month is .Some(m) {
         out.push_byte('-')
-        out.push_str(audio_metadata.util.format_zero_padded(m.to_u64(), 2))
+        out.push_str(audio_metadata.internal.format_zero_padded(m.to_u64(), 2))
         if ts.day is .Some(d) {
             out.push_byte('-')
-            out.push_str(audio_metadata.util.format_zero_padded(d.to_u64(), 2))
+            out.push_str(audio_metadata.internal.format_zero_padded(d.to_u64(), 2))
             if ts.hour is .Some(h) {
                 out.push_byte('T')
-                out.push_str(audio_metadata.util.format_zero_padded(h.to_u64(), 2))
+                out.push_str(audio_metadata.internal.format_zero_padded(h.to_u64(), 2))
                 if ts.minute is .Some(min) {
                     out.push_byte(':')
-                    out.push_str(audio_metadata.util.format_zero_padded(min.to_u64(), 2))
+                    out.push_str(audio_metadata.internal.format_zero_padded(min.to_u64(), 2))
                     if ts.second is .Some(sec) {
                         out.push_byte(':')
-                        out.push_str(audio_metadata.util.format_zero_padded(sec.to_u64(), 2))
+                        out.push_str(audio_metadata.internal.format_zero_padded(sec.to_u64(), 2))
                     }
                 }
             }
@@ -50,7 +50,7 @@ pub fn Timestamp.from_str(s: str) -> Timestamp fails { Error } {
 pub fn Timestamp.parse(input: [u8], parse_mode: ParsingMode) -> Option<Timestamp> fails { Error } {
     let pos: u64 = 0
     if !(parse_mode is .Strict) {
-        while pos < input.len() && audio_metadata.util.is_ascii_whitespace(input[pos]) {
+        while pos < input.len() && audio_metadata.internal.is_ascii_whitespace(input[pos]) {
             pos += 1
         }
     }
@@ -141,7 +141,7 @@ priv fn parse_ts_segment(
             fail Error.bad_timestamp("Timestamp segment is too short")
         }
         // In non-strict mode, allow single-digit segments followed by end-of-input if size == 2
-        if size == 2 && content.len() - at == 1 && audio_metadata.util.is_ascii_digit(content[at]) && sep.is_some() {
+        if size == 2 && content.len() - at == 1 && audio_metadata.internal.is_ascii_digit(content[at]) && sep.is_some() {
             let v = (content[at] - '0').to_u16()
             at += 1
             return (v, 1)
@@ -160,7 +160,7 @@ priv fn parse_ts_segment(
             count += 1
             continue
         }
-        if !audio_metadata.util.is_ascii_digit(ch) {
+        if !audio_metadata.internal.is_ascii_digit(ch) {
             if sep.is_some() && (ch == '-' || ch == 'T' || ch == ':') && !(parse_mode is .Strict) {
                 break
             }

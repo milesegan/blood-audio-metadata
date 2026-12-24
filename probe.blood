@@ -14,7 +14,7 @@ pub fn Probe.new(move data: Vec<u8>) -> Probe {
 
 /// Create a Probe by copying a byte slice.
 pub fn Probe.from_bytes(bytes: [u8]) -> Probe {
-    Probe { data: audio_metadata.util.slice_to_vec(bytes) }
+    Probe { data: audio_metadata.internal.slice_to_vec(bytes) }
 }
 
 /// Create a Probe with an explicitly known FileType.
@@ -41,7 +41,7 @@ pub fn Probe.with_options(move p: Probe, options: ParseOptions) -> Probe {
     Probe { options, ..p }
 }
 
-/// Guess the FileType by inspecting the content bytes (skipping leading ID3v2 tags or junk bytes).
+/// Guess the FileType by inspecting the content bytes (skipping leading ID3v2/APEv2 tags or junk bytes).
 pub fn Probe.guess_file_type(move p: Probe) -> Probe {
     let guessed = guess_file_type_from_bytes(p.data.view_of(), p.options.max_junk_bytes)
     let resolved: Option<FileType> = match guessed {
@@ -85,7 +85,7 @@ pub fn guess_file_type_from_bytes(data: [u8], max_junk_bytes: u64) -> Option<Fil
             }
             break
         }
-        if rem.len() >= 32 && std.bytes.eq(rem[0..8], audio_metadata.ape.APE_PREAMBLE) {
+        if rem.len() >= 32 && std.bytes.eq(rem[0..8], audio_metadata.ape.PREAMBLE) {
             let raw_size = std.bytes.load_u32_le(rem, 12).to_u64()
             let advance = 32 + raw_size
             if advance > data.len() - pos {
@@ -127,51 +127,4 @@ priv fn check_mpeg_or_aac(data: [u8], start: u64, max_junk_bytes: u64) -> Option
         return .Some(.Aac)
     }
     .Some(.Mpeg)
-}
-
-/// Read an audio buffer with an explicit `FileType` and `ParseOptions`.
-pub fn read_bytes_as(data: [u8], file_type: FileType, options: ParseOptions) -> TaggedFile fails { Error } {
-    match file_type {
-        .Aac => audio_metadata.aac.read_aac_file(data, options)?.to_tagged_file()
-        .Aiff => audio_metadata.iff.aiff.read_aiff_file(data, options)?.to_tagged_file()
-        .Ape => audio_metadata.ape.read_ape_file(data, options)?.to_tagged_file()
-        .Flac => audio_metadata.flac.read_flac_file(data, options)?.to_tagged_file()
-        .Mpeg => audio_metadata.mpeg.read_mpeg_file(data, options)?.to_tagged_file()
-        .Mp4 => audio_metadata.mp4.read_mp4_file(data, options)?.to_tagged_file()
-        .Mpc => audio_metadata.musepack.read_mpc_file(data, options)?.to_tagged_file()
-        .Opus => audio_metadata.ogg.read_opus_file(data, options)?.to_tagged_file()
-        .Vorbis => audio_metadata.ogg.read_vorbis_file(data, options)?.to_tagged_file()
-        .Speex => audio_metadata.ogg.read_speex_file(data, options)?.to_tagged_file()
-        .Wav => audio_metadata.iff.wav.read_wav_file(data, options)?.to_tagged_file()
-        .WavPack => audio_metadata.wavpack.read_wavpack_file(data, options)?.to_tagged_file()
-    }
-}
-
-/// Read tags and properties from a byte slice by guessing the file format from its contents.
-pub fn read_from_bytes(data: [u8]) -> TaggedFile fails { Error } {
-    read_from_bytes_with(data, ParseOptions.new())?
-}
-
-/// Read tags and properties from a byte slice with custom `ParseOptions`.
-pub fn read_from_bytes_with(data: [u8], options: ParseOptions) -> TaggedFile fails { Error } {
-    let .Some(ft) = guess_file_type_from_bytes(data, options.max_junk_bytes) else {
-        fail Error.unknown_format()
-    }
-    read_bytes_as(data, ft, options)?
-}
-
-/// Read tags and properties from a file path (infers format from extension, falling back to content sniffing).
-pub fn read_from_path(path: str) -> TaggedFile needs { std.sys.Fs } fails { Error } {
-    read_from_path_with(path, ParseOptions.new())?
-}
-
-/// Read tags and properties from a file path with custom `ParseOptions`.
-pub fn read_from_path_with(path: str, options: ParseOptions) -> TaggedFile needs { std.sys.Fs } fails { Error } {
-    let probe = Probe.open(path)?.with_options(options)
-    let resolved = if probe.file_type.is_none() || probe.file_type == .Some(.Vorbis) {
-        probe.guess_file_type()
-    } else {
-        probe
-    }
-    resolved.read()?
 }

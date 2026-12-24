@@ -1,5 +1,37 @@
 namespace audio_metadata
 
+/// Text encoding used in ID3v2 frames.
+@derive(Copy, Eq, Hash, Show)
+pub enum TextEncoding {
+    /// ISO-8859-1 (Latin-1)
+    Latin1
+    /// UTF-16 with a byte order mark
+    UTF16
+    /// UTF-16 big endian (no BOM)
+    UTF16BE
+    /// UTF-8
+    UTF8
+}
+
+pub fn TextEncoding.from_u8(byte: u8) -> Option<TextEncoding> {
+    match byte {
+        0 => .Some(.Latin1)
+        1 => .Some(.UTF16)
+        2 => .Some(.UTF16BE)
+        3 => .Some(.UTF8)
+        _ => .None
+    }
+}
+
+pub fn TextEncoding.as_u8(enc: TextEncoding) -> u8 {
+    match enc {
+        .Latin1 => 0
+        .UTF16 => 1
+        .UTF16BE => 2
+        .UTF8 => 3
+    }
+}
+
 /// A format-agnostic metadata tag parsed from an audio file.
 @derive(Eq, Show)
 pub struct Tag {
@@ -118,25 +150,25 @@ pub fn Tag.comment(t: Tag) -> Option<str> {
 /// Accessor: track number.
 pub fn Tag.track(t: Tag) -> Option<u32> {
     let s = t.get_string(.TrackNumber)?
-    audio_metadata.util.parse_u32_opt(s)
+    audio_metadata.internal.parse_u32_opt(s)
 }
 
 /// Accessor: total track count.
 pub fn Tag.track_total(t: Tag) -> Option<u32> {
     let s = t.get_string(.TrackTotal)?
-    audio_metadata.util.parse_u32_opt(s)
+    audio_metadata.internal.parse_u32_opt(s)
 }
 
 /// Accessor: disc number.
 pub fn Tag.disk(t: Tag) -> Option<u32> {
     let s = t.get_string(.DiscNumber)?
-    audio_metadata.util.parse_u32_opt(s)
+    audio_metadata.internal.parse_u32_opt(s)
 }
 
 /// Accessor: total disc count.
 pub fn Tag.disk_total(t: Tag) -> Option<u32> {
     let s = t.get_string(.DiscTotal)?
-    audio_metadata.util.parse_u32_opt(s)
+    audio_metadata.internal.parse_u32_opt(s)
 }
 
 /// Accessor: recording date parsed as a Timestamp (falls back to Year if absent or unparseable).

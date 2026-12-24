@@ -22,7 +22,7 @@ pub fn VorbisComments.is_empty(vc: VorbisComments) -> bool {
 
 pub fn VorbisComments.get(vc: VorbisComments, key: str) -> Option<str> {
     for i in 0..vc.items.len() {
-        if audio_metadata.util.eq_ignore_ascii_case(vc.items[i].0, key) {
+        if audio_metadata.internal.eq_ignore_ascii_case(vc.items[i].0, key) {
             return .Some(vc.items[i].1.clone())
         }
     }
@@ -39,7 +39,7 @@ pub fn VorbisComments.push_picture(
 
 priv fn set_vc_single(mut vc: VorbisComments, key: str, value: str) {
     for i in 0..vc.items.len() {
-        if audio_metadata.util.eq_ignore_ascii_case(vc.items[i].0, key) {
+        if audio_metadata.internal.eq_ignore_ascii_case(vc.items[i].0, key) {
             let _ = std.mem.replace(mut vc.items[i], (key.clone(), value.clone()))
             return
         }
@@ -67,23 +67,23 @@ pub fn read_vorbis_comments(
     options: audio_metadata.ParseOptions
 ) -> VorbisComments fails { audio_metadata.Error } {
     let parse_mode = options.parsing_mode
-    let c = audio_metadata.util.Cursor.new(data)
+    let c = audio_metadata.internal.Cursor.new(data)
 
     let vendor_len = c.read_u32_le(data)?.to_u64()
     if vendor_len > c.remaining() {
         fail audio_metadata.Error.size_mismatch()
     }
-    audio_metadata.util.check_alloc(vendor_len, options.max_allocation_size)?
+    audio_metadata.internal.check_alloc(vendor_len, options.max_allocation_size)?
     let vendor_slice = c.read_slice(data, vendor_len)?
 
-    let vendor: str = match try audio_metadata.util.utf8_decode(vendor_slice) {
+    let vendor: str = match try audio_metadata.internal.utf8_decode(vendor_slice) {
         .Ok(v) => v
         .Err(err) => {
             if parse_mode is .Strict {
                 fail err
             }
             // Attempt Latin-1 recovery for corrupt mixed-encoding vendor strings
-            audio_metadata.util.latin1_decode(vendor_slice)
+            audio_metadata.internal.latin1_decode(vendor_slice)
         }
     }
 
@@ -110,7 +110,7 @@ pub fn read_vorbis_comments(
         if comment_len > c.remaining() {
             fail audio_metadata.Error.size_mismatch()
         }
-        audio_metadata.util.check_alloc(comment_len, options.max_allocation_size)?
+        audio_metadata.internal.check_alloc(comment_len, options.max_allocation_size)?
         let comment_bytes = c.read_slice(data, comment_len)?
 
         let eq_pos = std.bytes.find_byte(comment_bytes, 0, comment_bytes.len(), '=')
@@ -166,7 +166,7 @@ pub fn read_vorbis_comments(
         let is_track = std.bytes.eq_ignore_ascii_case(key_bytes, 0, key_bytes.len(), "TRACKNUMBER")
         let is_disc = std.bytes.eq_ignore_ascii_case(key_bytes, 0, key_bytes.len(), "DISCNUMBER")
         if is_track || is_disc {
-            let val_res = try audio_metadata.util.utf8_decode(val_bytes)
+            let val_res = try audio_metadata.internal.utf8_decode(val_bytes)
             let .Ok(val_str) = val_res else {
                 if parse_mode is .Strict {
                     fail audio_metadata.Error.text_decode("Expected a UTF-8 string")
@@ -183,8 +183,8 @@ pub fn read_vorbis_comments(
                 .Ok(sidx) => {
                     let left_v: view str = val_str[..sidx]
                     let right_v: view str = val_str[sidx + 1..]
-                    let cur = audio_metadata.util.parse_u32_opt(left_v.to_owned())
-                    let tot = audio_metadata.util.parse_u32_opt(right_v.to_owned())
+                    let cur = audio_metadata.internal.parse_u32_opt(left_v.to_owned())
+                    let tot = audio_metadata.internal.parse_u32_opt(right_v.to_owned())
                     let tot_key = if is_track { "TRACKTOTAL" } else { "DISCTOTAL" }
                     if tot is .Some(t_num) {
                         set_vc_single(mut tag, tot_key, "$t_num")
@@ -196,7 +196,7 @@ pub fn read_vorbis_comments(
                     }
                 }
                 .Err(_) => {
-                    if audio_metadata.util.parse_u32_opt(val_str) is .Some(c_num) {
+                    if audio_metadata.internal.parse_u32_opt(val_str) is .Some(c_num) {
                         set_vc_single(mut tag, norm_key, "$c_num")
                     } else {
                         tag.items.push((norm_key, val_str))
@@ -207,18 +207,18 @@ pub fn read_vorbis_comments(
         }
 
         if valid_vorbis_comments_key(key_bytes) {
-            let key_str = audio_metadata.util.utf8_decode(key_bytes)?
-            let val_res = try audio_metadata.util.utf8_decode(val_bytes)
+            let key_str = audio_metadata.internal.utf8_decode(key_bytes)?
+            let val_res = try audio_metadata.internal.utf8_decode(val_bytes)
             match val_res {
                 .Ok(val_str) => {
                     if options.implicit_conversions {
-                        if audio_metadata.util.eq_ignore_ascii_case(key_str, "TRACKTOTAL")
-                            || audio_metadata.util.eq_ignore_ascii_case(key_str, "TOTALTRACKS") {
+                        if audio_metadata.internal.eq_ignore_ascii_case(key_str, "TRACKTOTAL")
+                            || audio_metadata.internal.eq_ignore_ascii_case(key_str, "TOTALTRACKS") {
                             set_vc_single(mut tag, "TRACKTOTAL", val_str)
                             continue
                         }
-                        if audio_metadata.util.eq_ignore_ascii_case(key_str, "DISCTOTAL")
-                            || audio_metadata.util.eq_ignore_ascii_case(key_str, "TOTALDISCS") {
+                        if audio_metadata.internal.eq_ignore_ascii_case(key_str, "DISCTOTAL")
+                            || audio_metadata.internal.eq_ignore_ascii_case(key_str, "TOTALDISCS") {
                             set_vc_single(mut tag, "DISCTOTAL", val_str)
                             continue
                         }
@@ -249,10 +249,10 @@ pub fn VorbisComments.to_tag(vc: VorbisComments) -> audio_metadata.Tag {
         let v = vc.items[i].1
 
         // Handle RATING:<email> popularimeter fields
-        let up = audio_metadata.util.ascii_to_upper(k)
+        let up = audio_metadata.internal.ascii_to_upper(k)
         if up.starts_with("RATING:") {
             let email_v: view str = k[7..]
-            if audio_metadata.util.parse_u32_opt(v) is .Some(raw_val) && raw_val <= 255 {
+            if audio_metadata.internal.parse_u32_opt(v) is .Some(raw_val) && raw_val <= 255 {
                 let email_s = email_v.to_owned()
                 let email_opt: Option<str> = if email_s.is_empty() { .None } else { .Some(email_s) }
                 let popm = audio_metadata.Popularimeter.from_raw(email_opt, .VorbisComments, raw_val.to_u8(), 0)
@@ -265,7 +265,7 @@ pub fn VorbisComments.to_tag(vc: VorbisComments) -> audio_metadata.Tag {
             continue
         }
         if item_key is .Popularimeter {
-            if audio_metadata.util.parse_u32_opt(v) is .Some(raw_val) && raw_val <= 255 {
+            if audio_metadata.internal.parse_u32_opt(v) is .Some(raw_val) && raw_val <= 255 {
                 let popm = audio_metadata.Popularimeter.from_raw(.None, .VorbisComments, raw_val.to_u8(), 0)
                 tag.push_text(.Popularimeter, popm.to_str())
             }

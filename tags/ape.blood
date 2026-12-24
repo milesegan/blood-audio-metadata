@@ -1,10 +1,10 @@
 namespace audio_metadata.ape
 
-pub const APE_PREAMBLE: [u8; 8] = ['A', 'P', 'E', 'T', 'A', 'G', 'E', 'X']
+pub const PREAMBLE: [u8; 8] = ['A', 'P', 'E', 'T', 'A', 'G', 'E', 'X']
 
 /// Parsed APE tag header/footer info.
 @derive(Copy, Eq, Show)
-pub struct ApeHeader {
+pub struct Header {
     pub version: u32
     /// Total tag size in the file (including footer if present, and header if present).
     pub size: u32
@@ -16,7 +16,7 @@ pub struct ApeHeader {
 
 /// An individual APE tag item.
 @derive(Eq, Hash, Show)
-pub struct ApeItem {
+pub struct Item {
     pub read_only: bool = false
     pub key: str
     pub value: audio_metadata.ItemValue
@@ -24,26 +24,26 @@ pub struct ApeItem {
 
 /// A parsed APEv1 or APEv2 tag.
 @derive(Eq, Show)
-pub struct ApeTag {
+pub struct Tag {
     pub read_only: bool = false
-    pub items: Vec<ApeItem> = []
+    pub items: Vec<Item> = []
 }
 
-pub fn ApeTag.new() -> ApeTag {
-    ApeTag {}
+pub fn Tag.new() -> Tag {
+    Tag {}
 }
 
-pub fn ApeTag.len(t: ApeTag) -> u64 {
+pub fn Tag.len(t: Tag) -> u64 {
     t.items.len()
 }
 
-pub fn ApeTag.is_empty(t: ApeTag) -> bool {
+pub fn Tag.is_empty(t: Tag) -> bool {
     t.items.is_empty()
 }
 
-pub fn ApeTag.insert(mut t: ApeTag, move item: ApeItem) {
+pub fn Tag.insert(mut t: Tag, move item: Item) {
     for i in 0..t.items.len() {
-        if audio_metadata.util.eq_ignore_ascii_case(t.items[i].key, item.key) {
+        if audio_metadata.internal.eq_ignore_ascii_case(t.items[i].key, item.key) {
             let _ = std.mem.replace(mut t.items[i], move item)
             return
         }
@@ -52,17 +52,17 @@ pub fn ApeTag.insert(mut t: ApeTag, move item: ApeItem) {
 }
 
 priv fn is_illegal_ape_key(key: str) -> bool {
-    let up = audio_metadata.util.ascii_to_upper(key)
+    let up = audio_metadata.internal.ascii_to_upper(key)
     up == "ID3" || up == "TAG" || up == "OGGS" || up == "MP+"
 }
 
 /// Parse an APE header or footer at `c.pos` (after the 8-byte `"APETAGEX"` preamble).
 /// If `footer` is true, seeks `c` back to the start of the tag items.
-pub fn read_ape_header(
-    mut c: audio_metadata.util.Cursor,
+pub fn read_header(
+    mut c: audio_metadata.internal.Cursor,
     data: [u8],
     footer: bool
-) -> ApeHeader fails { audio_metadata.Error } {
+) -> Header fails { audio_metadata.Error } {
     let version = c.read_u32_le(data)?
     let raw_size = c.read_u32_le(data)?
     let item_count = c.read_u32_le(data)?
@@ -100,17 +100,17 @@ pub fn read_ape_header(
     }
 
     let items_size = if has_footer { raw_size - 32 } else { raw_size }
-    ApeHeader { version, size: total_size, items_size, item_count, has_footer }
+    Header { version, size: total_size, items_size, item_count, has_footer }
 }
 
-/// Read APE items starting at `c.pos` given a parsed `ApeHeader`.
-pub fn read_ape_tag_with_header(
-    mut c: audio_metadata.util.Cursor,
+/// Read APE items starting at `c.pos` given a parsed `Header`.
+pub fn read_tag_with_header(
+    mut c: audio_metadata.internal.Cursor,
     data: [u8],
-    header: ApeHeader,
+    header: Header,
     options: audio_metadata.ParseOptions
-) -> ApeTag fails { audio_metadata.Error } {
-    let tag = ApeTag.new()
+) -> Tag fails { audio_metadata.Error } {
+    let tag = Tag.new()
     let items_start = c.pos
     let remaining: u64 = header.items_size.to_u64()
 
@@ -141,7 +141,7 @@ pub fn read_ape_tag_with_header(
         }
 
         let key = try {
-            audio_metadata.util.utf8_decode(key_bytes.view_of())?
+            audio_metadata.internal.utf8_decode(key_bytes.view_of())?
         } catch {
             audio_metadata.Error { .. } => fail audio_metadata.Error.file_decoding(.Ape, "APE tag item contains a non UTF-8 key")
         }
@@ -165,23 +165,23 @@ pub fn read_ape_tag_with_header(
             continue
         }
 
-        audio_metadata.util.check_alloc(value_size, options.max_allocation_size)?
+        audio_metadata.internal.check_alloc(value_size, options.max_allocation_size)?
         let val_slice = c.read_slice(data, value_size)?
         if remaining >= value_size { remaining -= value_size } else { remaining = 0 }
 
         let parsed_val: audio_metadata.ItemValue = match item_type {
             0 => {
                 let txt = try {
-                    audio_metadata.util.utf8_decode(val_slice)?
+                    audio_metadata.internal.utf8_decode(val_slice)?
                 } catch {
                     audio_metadata.Error { .. } => fail audio_metadata.Error.file_decoding(.Ape, "Failed to convert text item into a UTF-8 string")
                 }
                 .Text { value: txt }
             }
-            1 => .Binary { value: audio_metadata.util.slice_to_vec(val_slice) }
+            1 => .Binary { value: audio_metadata.internal.slice_to_vec(val_slice) }
             2 => {
                 let loc = try {
-                    audio_metadata.util.utf8_decode(val_slice)?
+                    audio_metadata.internal.utf8_decode(val_slice)?
                 } catch {
                     audio_metadata.Error { .. } => fail audio_metadata.Error.file_decoding(.Ape, "Failed to convert locator item into a UTF-8 string")
                 }
@@ -190,7 +190,7 @@ pub fn read_ape_tag_with_header(
             _ => fail audio_metadata.Error.file_decoding(.Ape, "APE tag item contains an invalid item type")
         }
 
-        tag.insert(ApeItem { read_only, key, value: parsed_val })
+        tag.insert(Item { read_only, key, value: parsed_val })
     }
 
     // Advance past any unconsumed item bytes and optional 32-byte footer
@@ -201,22 +201,22 @@ pub fn read_ape_tag_with_header(
 }
 
 /// Try to read an APE tag at `c.pos`. If `footer` is true, `c.pos` should point to the start of the 32-byte footer.
-pub fn read_ape_tag(
-    mut c: audio_metadata.util.Cursor,
+pub fn read_tag(
+    mut c: audio_metadata.internal.Cursor,
     data: [u8],
     footer: bool,
     options: audio_metadata.ParseOptions
-) -> (Option<ApeTag>, Option<ApeHeader>) fails { audio_metadata.Error } {
+) -> (Option<Tag>, Option<Header>) fails { audio_metadata.Error } {
     if c.remaining() < 8 {
         return (.None, .None)
     }
     let preamble = c.read_slice(data, 8)?
-    if !std.bytes.eq(preamble, APE_PREAMBLE) {
+    if !std.bytes.eq(preamble, PREAMBLE) {
         return (.None, .None)
     }
-    let header = read_ape_header(mut c, data, footer)?
+    let header = read_header(mut c, data, footer)?
     if options.read_tags {
-        let tag = read_ape_tag_with_header(mut c, data, header, options)?
+        let tag = read_tag_with_header(mut c, data, header, options)?
         return (.Some(tag), .Some(header))
     }
     (.None, .Some(header))
@@ -224,20 +224,20 @@ pub fn read_ape_tag(
 
 /// Look for a trailing APE tag footer immediately before `end` in `data`.
 /// Returns `(.Some(tag), new_end_offset)` if an APE tag exists, or `(.None, end)` otherwise.
-pub fn find_ape_footer(
+pub fn find_footer(
     data: [u8],
     end: u64,
     options: audio_metadata.ParseOptions
-) -> (Option<ApeTag>, u64) fails { audio_metadata.Error } {
+) -> (Option<Tag>, u64) fails { audio_metadata.Error } {
     if end < 32 || end > data.len() {
         return (.None, end)
     }
     let footer_start = end - 32
-    if !std.bytes.eq(data[footer_start..footer_start + 8], APE_PREAMBLE) {
+    if !std.bytes.eq(data[footer_start..footer_start + 8], PREAMBLE) {
         return (.None, end)
     }
-    let c = audio_metadata.util.Cursor.at(data, footer_start)
-    let res = read_ape_tag(mut c, data, true, options)?
+    let c = audio_metadata.internal.Cursor.at(data, footer_start)
+    let res = read_tag(mut c, data, true, options)?
     let new_end = match res.1 {
         .Some(hdr) => {
             let sz = hdr.size.to_u64()
@@ -248,8 +248,8 @@ pub fn find_ape_footer(
     (res.0, new_end)
 }
 
-/// Convert an ApeTag into a generic Tag.
-pub fn ApeTag.to_tag(t: ApeTag) -> audio_metadata.Tag {
+/// Convert an Tag into a generic Tag.
+pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
     let tag = audio_metadata.Tag.new(.Ape)
     for i in 0..t.items.len() {
         let item = t.items[i]
@@ -316,10 +316,10 @@ priv fn split_ape_pair(
             let right_v: view str = content[idx + 1..]
             let left = left_v.trim()
             let right = right_v.trim()
-            if audio_metadata.util.parse_u32_opt(left).is_none() {
+            if audio_metadata.internal.parse_u32_opt(left).is_none() {
                 return false
             }
-            if !right.is_empty() && audio_metadata.util.parse_u32_opt(right).is_none() {
+            if !right.is_empty() && audio_metadata.internal.parse_u32_opt(right).is_none() {
                 return false
             }
             tag.push_text(number_key, left)
@@ -330,7 +330,7 @@ priv fn split_ape_pair(
         }
         .None => {
             let trimmed = content.trim()
-            if audio_metadata.util.parse_u32_opt(trimmed).is_none() {
+            if audio_metadata.internal.parse_u32_opt(trimmed).is_none() {
                 return false
             }
             tag.push_text(number_key, trimmed)

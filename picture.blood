@@ -12,7 +12,7 @@ pub enum MimeType {
 }
 
 pub fn MimeType.from_str(mime_type: str) -> MimeType {
-    let lower = audio_metadata.util.ascii_to_lower(mime_type)
+    let lower = audio_metadata.internal.ascii_to_lower(mime_type)
     if lower == "image/jpeg" || lower == "image/jpg" {
         return .Jpeg
     }
@@ -162,27 +162,27 @@ pub fn PictureType.as_ape_key(pt: PictureType) -> Option<str> {
 }
 
 pub fn PictureType.from_ape_key(key: str) -> PictureType {
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Other)") { return .Other }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Png Icon)") { return .Icon }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Icon)") { return .OtherIcon }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Front)") { return .CoverFront }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Back)") { return .CoverBack }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Leaflet)") { return .Leaflet }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Media)") { return .Media }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Lead Artist)") { return .LeadArtist }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Artist)") { return .Artist }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Conductor)") { return .Conductor }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Band)") { return .Band }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Composer)") { return .Composer }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Lyricist)") { return .Lyricist }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Recording Location)") { return .RecordingLocation }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (During Recording)") { return .DuringRecording }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (During Performance)") { return .DuringPerformance }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Video Capture)") { return .ScreenCapture }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Fish)") { return .BrightFish }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Illustration)") { return .Illustration }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Band Logotype)") { return .BandLogo }
-    if audio_metadata.util.eq_ignore_ascii_case(key, "Cover Art (Publisher Logotype)") { return .PublisherLogo }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Other)") { return .Other }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Png Icon)") { return .Icon }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Icon)") { return .OtherIcon }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Front)") { return .CoverFront }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Back)") { return .CoverBack }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Leaflet)") { return .Leaflet }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Media)") { return .Media }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Lead Artist)") { return .LeadArtist }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Artist)") { return .Artist }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Conductor)") { return .Conductor }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Band)") { return .Band }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Composer)") { return .Composer }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Lyricist)") { return .Lyricist }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Recording Location)") { return .RecordingLocation }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (During Recording)") { return .DuringRecording }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (During Performance)") { return .DuringPerformance }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Video Capture)") { return .ScreenCapture }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Fish)") { return .BrightFish }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Illustration)") { return .Illustration }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Band Logotype)") { return .BandLogo }
+    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Publisher Logotype)") { return .PublisherLogo }
     .Undefined { code: 0 }
 }
 
@@ -367,7 +367,7 @@ priv fn parse_flac_picture_inner(content: [u8], parse_mode: ParsingMode) -> (Pic
     if size < 32 {
         fail Error.not_a_picture()
     }
-    let c = audio_metadata.util.Cursor.new(content)
+    let c = audio_metadata.internal.Cursor.new(content)
     let pic_ty = c.read_u32_be(content)?
     size -= 4
 
@@ -381,7 +381,7 @@ priv fn parse_flac_picture_inner(content: [u8], parse_mode: ParsingMode) -> (Pic
         fail Error.size_mismatch()
     }
     let mime_slice = c.read_slice(content, mime_len)?
-    let mime_type_str = audio_metadata.util.utf8_decode(mime_slice)?
+    let mime_type_str = audio_metadata.internal.utf8_decode(mime_slice)?
     size -= mime_len
 
     if size < 4 {
@@ -396,7 +396,7 @@ priv fn parse_flac_picture_inner(content: [u8], parse_mode: ParsingMode) -> (Pic
             fail Error.size_mismatch()
         }
         let desc_slice = c.read_slice(content, desc_len)?
-        let parsed_desc = try audio_metadata.util.utf8_decode(desc_slice)
+        let parsed_desc = try audio_metadata.internal.utf8_decode(desc_slice)
         match parsed_desc {
             .Ok(d) => description = .Some(d)
             .Err(err) => {
@@ -462,13 +462,13 @@ pub fn Picture.from_ape_bytes(key: str, bytes: [u8]) -> Picture fails { Error } 
     let description: Option<str> = if desc_bytes.is_empty() {
         .None
     } else {
-        .Some(audio_metadata.util.latin1_decode(desc_bytes.view_of()))
+        .Some(audio_metadata.internal.latin1_decode(desc_bytes.view_of()))
     }
     if pos + 8 > bytes.len() {
         fail Error.not_a_picture()
     }
     let mime_type = Picture.mimetype_from_bin(bytes[pos..pos + 8])?
-    let data = audio_metadata.util.slice_to_vec(bytes[pos..])
+    let data = audio_metadata.internal.slice_to_vec(bytes[pos..])
     Picture {
         pic_type,
         mime_type: .Some(mime_type),

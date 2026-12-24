@@ -2,7 +2,7 @@ namespace audio_metadata.mp4
 
 /// MP4 audio codec.
 @derive(Copy, Eq, Hash, Show)
-pub enum Mp4Codec {
+pub enum Codec {
     Unknown
     Aac
     Alac
@@ -12,8 +12,8 @@ pub enum Mp4Codec {
 
 /// MP4 file audio properties.
 @derive(Copy, Eq, Show)
-pub struct Mp4Properties {
-    pub codec: Mp4Codec = .Unknown
+pub struct Properties {
+    pub codec: Codec = .Unknown
     pub extended_audio_object_type: Option<audio_metadata.aac.AudioObjectType> = .None
     pub duration: std.time.Duration = std.time.Duration { ns: 0 }
     pub overall_bitrate: u32 = 0
@@ -24,7 +24,7 @@ pub struct Mp4Properties {
     pub drm_protected: bool = false
 }
 
-pub fn Mp4Properties.to_file_properties(p: Mp4Properties) -> audio_metadata.FileProperties {
+pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.FileProperties {
     audio_metadata.FileProperties {
         duration: p.duration,
         overall_bitrate: .Some(p.overall_bitrate),
@@ -38,13 +38,13 @@ pub fn Mp4Properties.to_file_properties(p: Mp4Properties) -> audio_metadata.File
 
 /// A parsed MP4 / M4A file.
 @derive(Eq, Show)
-pub struct Mp4File {
+pub struct File {
     pub ftyp: str = ""
     pub ilst_tag: Option<Ilst> = .None
-    pub properties: Mp4Properties = Mp4Properties {}
+    pub properties: Properties = Properties {}
 }
 
-pub fn Mp4File.to_tagged_file(f: Mp4File) -> audio_metadata.TaggedFile {
+pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
     let tags: Vec<audio_metadata.Tag> = []
     if f.ilst_tag is .Some(ilst) {
         tags.push(ilst.to_tag())
@@ -53,9 +53,9 @@ pub fn Mp4File.to_tagged_file(f: Mp4File) -> audio_metadata.TaggedFile {
 }
 
 /// Read an MP4 / M4A file from raw bytes.
-pub fn read_mp4_file(data: [u8], options: audio_metadata.ParseOptions) -> Mp4File fails { audio_metadata.Error } {
+pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { audio_metadata.Error } {
     let parse_mode = options.parsing_mode
-    let c = audio_metadata.util.Cursor.new(data)
+    let c = audio_metadata.internal.Cursor.new(data)
 
     // Verify first atom is `ftyp`
     let first_opt = read_atom_info(mut c, data, data.len(), parse_mode)?
@@ -107,7 +107,7 @@ pub fn read_mp4_file(data: [u8], options: audio_metadata.ParseOptions) -> Mp4Fil
     // Parse children of `moov`: `trak` (for properties) and `udta` (for `ilst` tags)
     let moov_start = moov.start + moov.header_size()
     let moov_end = moov.end()
-    let mc = audio_metadata.util.Cursor.at(data, moov_start)
+    let mc = audio_metadata.internal.Cursor.at(data, moov_start)
 
     let mdia_list: Vec<AtomInfo> = []
     let ilst_tag: Option<Ilst> = .None
@@ -144,10 +144,10 @@ pub fn read_mp4_file(data: [u8], options: audio_metadata.ParseOptions) -> Mp4Fil
     let properties = if options.read_properties {
         read_mp4_properties(data, mdia_list.view_of(), mdat_len, data.len(), parse_mode)?
     } else {
-        Mp4Properties {}
+        Properties {}
     }
 
-    Mp4File { ftyp: ftyp_brand, ilst_tag, properties }
+    File { ftyp: ftyp_brand, ilst_tag, properties }
 }
 
 priv fn find_child_fourcc(
@@ -157,7 +157,7 @@ priv fn find_child_fourcc(
     target: [u8; 4],
     parse_mode: audio_metadata.ParsingMode
 ) -> Option<AtomInfo> fails { audio_metadata.Error } {
-    let c = audio_metadata.util.Cursor.at(data, start)
+    let c = audio_metadata.internal.Cursor.at(data, start)
     while c.pos < end {
         let opt = read_atom_info(mut c, data, end, parse_mode)?
         let .Some(atom) = opt else {
@@ -205,7 +205,7 @@ priv fn read_mp4_properties(
     mdat_len_opt: Option<u64>,
     file_length: u64,
     parse_mode: audio_metadata.ParsingMode
-) -> Mp4Properties fails { audio_metadata.Error } {
+) -> Properties fails { audio_metadata.Error } {
     // Find first audio track (`hdlr` with handler_type == "soun")
     let mdhd_opt: Option<AtomInfo> = .None
     let minf_opt: Option<AtomInfo> = .None
@@ -218,7 +218,7 @@ priv fn read_mp4_properties(
         mdhd_opt = .None
         minf_opt = .None
         let mdia = mdias[i]
-        let c = audio_metadata.util.Cursor.at(data, mdia.start + mdia.header_size())
+        let c = audio_metadata.internal.Cursor.at(data, mdia.start + mdia.header_size())
         let mdia_end = mdia.end()
         while c.pos < mdia_end {
             let opt = read_atom_info(mut c, data, mdia_end, parse_mode)?
@@ -251,7 +251,7 @@ priv fn read_mp4_properties(
 
     // Parse mdhd (timescale and duration), bounded to the mdhd atom slice
     let mdhd_slice = data[mdhd.start + mdhd.header_size()..mdhd.end()]
-    let mc = audio_metadata.util.Cursor.new(mdhd_slice)
+    let mc = audio_metadata.internal.Cursor.new(mdhd_slice)
     let mdhd_ver = mc.read_u8(mdhd_slice)?
     mc.skip(3)?
     let timescale: u32 = 0
@@ -266,11 +266,11 @@ priv fn read_mp4_properties(
         mdhd_duration = mc.read_u32_be(mdhd_slice)?.to_u64()
     }
 
-    let props = Mp4Properties {}
+    let props = Properties {}
     let duration_ms: u64 = 0
     if timescale > 0 {
-        duration_ms = audio_metadata.util.mul_div_round_u64(mdhd_duration, 1000, timescale.to_u64())
-        props.duration = audio_metadata.util.duration_from_millis_clamped(duration_ms)
+        duration_ms = audio_metadata.internal.mul_div_round_u64(mdhd_duration, 1000, timescale.to_u64())
+        props.duration = audio_metadata.internal.duration_from_millis_clamped(duration_ms)
     }
 
     let .Some(minf) = minf_opt else {
@@ -287,7 +287,7 @@ priv fn read_mp4_properties(
 
     let stts_specifies_duration = false
     if stts_opt is .Some(stts) {
-        let tc = audio_metadata.util.Cursor.at(data, stts.start + stts.header_size())
+        let tc = audio_metadata.internal.Cursor.at(data, stts.start + stts.header_size())
         if stts.end() - tc.pos >= 8 {
             tc.skip(4)?
             let entry_count = tc.read_u32_be(data)?
@@ -314,13 +314,13 @@ priv fn read_mp4_properties(
         }
         if stts_specifies_duration && timescale > 0 {
             let mdat_bits = if mdat_len <= std.u64.MAX / 8 { mdat_len * 8 } else { std.u64.MAX }
-            let bps = audio_metadata.util.mul_div_u64(mdat_bits, timescale.to_u64(), mdhd_duration)
-            props.audio_bitrate = audio_metadata.util.clamp_u64_to_u32(bps / 1000)
+            let bps = audio_metadata.internal.mul_div_u64(mdat_bits, timescale.to_u64(), mdhd_duration)
+            props.audio_bitrate = audio_metadata.internal.clamp_u64_to_u32(bps / 1000)
         }
         if duration_ms > 0 {
-            props.overall_bitrate = audio_metadata.util.clamp_u64_to_u32(audio_metadata.util.mul_div_u64(file_length, 8, duration_ms))
+            props.overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(file_length, 8, duration_ms))
             if props.audio_bitrate == 0 {
-                props.audio_bitrate = audio_metadata.util.clamp_u64_to_u32(audio_metadata.util.mul_div_u64(mdat_len, 8, duration_ms))
+                props.audio_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(mdat_len, 8, duration_ms))
             }
         }
     }
@@ -332,10 +332,10 @@ priv fn read_stsd(
     data: [u8],
     start: u64,
     end: u64,
-    mut props: Mp4Properties,
+    mut props: Properties,
     parse_mode: audio_metadata.ParsingMode
 ) fails { audio_metadata.Error } {
-    let c = audio_metadata.util.Cursor.at(data, start)
+    let c = audio_metadata.internal.Cursor.at(data, start)
     if end - c.pos < 8 {
         return
     }
@@ -366,7 +366,7 @@ priv fn read_stsd(
     }
 }
 
-priv fn read_esds_descriptor_tag(mut c: audio_metadata.util.Cursor, data: [u8], end: u64) -> Option<u8> {
+priv fn read_esds_descriptor_tag(mut c: audio_metadata.internal.Cursor, data: [u8], end: u64) -> Option<u8> {
     if c.pos >= end {
         return .None
     }
@@ -405,14 +405,14 @@ priv fn parse_mp4a_entry(
     data: [u8],
     start: u64,
     end: u64,
-    mut props: Mp4Properties,
+    mut props: Properties,
     parse_mode: audio_metadata.ParsingMode
 ) fails { audio_metadata.Error } {
     props.codec = .Aac
     let .Some(hdr_len) = sound_sample_entry_header_len(data, start, end) else {
         return
     }
-    let c = audio_metadata.util.Cursor.at(data, start)
+    let c = audio_metadata.internal.Cursor.at(data, start)
     c.skip(16)?
     let ch_u16 = c.read_u16_be(data)?
     props.channels = if ch_u16 > 255 { 255 } else { ch_u16.to_u8() }
@@ -425,7 +425,7 @@ priv fn parse_mp4a_entry(
     let .Some(esds) = find_child_fourcc(data, c.pos, end, b"esds", parse_mode)? else {
         return
     }
-    let ec = audio_metadata.util.Cursor.at(data, esds.start + esds.header_size())
+    let ec = audio_metadata.internal.Cursor.at(data, esds.start + esds.header_size())
     let esds_end = esds.end()
     if esds_end - ec.pos < 4 {
         return
@@ -545,7 +545,7 @@ priv fn parse_alac_entry(
     data: [u8],
     start: u64,
     end: u64,
-    mut props: Mp4Properties,
+    mut props: Properties,
     parse_mode: audio_metadata.ParsingMode
 ) fails { audio_metadata.Error } {
     props.codec = .Alac
@@ -555,7 +555,7 @@ priv fn parse_alac_entry(
     let .Some(inner_alac) = find_child_fourcc(data, start + hdr_len, end, b"alac", parse_mode)? else {
         return
     }
-    let c = audio_metadata.util.Cursor.at(data, inner_alac.start + inner_alac.header_size())
+    let c = audio_metadata.internal.Cursor.at(data, inner_alac.start + inner_alac.header_size())
     if inner_alac.end() - c.pos < 28 {
         return
     }
@@ -575,14 +575,14 @@ priv fn parse_flac_entry(
     data: [u8],
     start: u64,
     end: u64,
-    mut props: Mp4Properties,
+    mut props: Properties,
     parse_mode: audio_metadata.ParsingMode
 ) fails { audio_metadata.Error } {
     props.codec = .Flac
     let .Some(hdr_len) = sound_sample_entry_header_len(data, start, end) else {
         return
     }
-    let c = audio_metadata.util.Cursor.at(data, start)
+    let c = audio_metadata.internal.Cursor.at(data, start)
     c.skip(16)?
     let ch_u16 = c.read_u16_be(data)?
     props.channels = if ch_u16 > 255 { 255 } else { ch_u16.to_u8() }
@@ -595,7 +595,7 @@ priv fn parse_flac_entry(
     let .Some(dfla) = find_child_fourcc(data, start + hdr_len, end, b"dfLa", parse_mode)? else {
         return
     }
-    let dc = audio_metadata.util.Cursor.at(data, dfla.start + dfla.header_size())
+    let dc = audio_metadata.internal.Cursor.at(data, dfla.start + dfla.header_size())
     if dfla.end() - dc.pos < 26 {
         return
     }
@@ -605,7 +605,7 @@ priv fn parse_flac_entry(
     let block_len = (block_hdr & 0xFFFFFF).to_u64()
     if block_len >= 18 && dc.pos + block_len <= dfla.end() {
         let si_slice = dc.read_slice(data, block_len)?
-        let fp = audio_metadata.flac.parse_streaminfo_properties(si_slice, 0, 0)?
+        let fp = audio_metadata.flac.parse_streaminfo(si_slice, 0, 0)?
         props.sample_rate = fp.sample_rate
         props.bit_depth = .Some(fp.bit_depth)
         props.channels = fp.channels

@@ -72,7 +72,7 @@ pub fn FileType.tag_support(ft: FileType, tag_type: TagType) -> TagSupport {
 
 /// Guess a FileType from a file extension (case-insensitive, without leading dot).
 pub fn FileType.from_ext(ext: str) -> Option<FileType> {
-    let lower = audio_metadata.util.ascii_to_lower(ext)
+    let lower = audio_metadata.internal.ascii_to_lower(ext)
     if lower == "aac" { return .Some(.Aac) }
     if lower == "ape" { return .Some(.Ape) }
     if lower == "aiff" || lower == "aif" || lower == "afc" || lower == "aifc" { return .Some(.Aiff) }

@@ -10,23 +10,23 @@ test "overflow safety: id3v2.3 huge extended header, duration clamp, mul_div, f8
     id3_bad.push_u32_be(0x0000_0040)
     id3_bad.push_u32_be(0xFFFF_FFFE)
     for _ in 0..16 { id3_bad.push_byte(0) }
-    let c = audio_metadata.util.Cursor.new(id3_bad.view_of())
-    let res = try audio_metadata.id3.v2.parse_id3v2_header(mut c, id3_bad.view_of())
+    let c = audio_metadata.internal.Cursor.new(id3_bad.view_of())
+    let res = try audio_metadata.id3v2.parse_header(mut c, id3_bad.view_of())
     assert res.is_err()
 
     // Duration clamping and overflow-safe mul_div
-    let d = audio_metadata.util.duration_from_millis_clamped(std.u64.MAX)
+    let d = audio_metadata.internal.duration_from_millis_clamped(std.u64.MAX)
     assert d.ns > 0
-    let md = audio_metadata.util.mul_div_round_u64(std.u64.MAX, 1000, 48000)
+    let md = audio_metadata.internal.mul_div_round_u64(std.u64.MAX, 1000, 48000)
     assert md > 0
 
     // f80 overflow (shift = 961 with MSB set -> would overflow f64 to +Inf)
     let f80_overflow: [u8; 10] = [0x44, 0x00, 0x80, 0, 0, 0, 0, 0, 0, 0]
-    assert audio_metadata.util.f80_be_to_positive_f64(f80_overflow).is_none()
+    assert audio_metadata.internal.f80_be_to_positive_f64(f80_overflow).is_none()
 
     // f80 valid 48000 Hz: exp = 16383 + 15 = 16398 = 0x400E, mantissa = 48000 << (63 - 15) = 0xBB80 << 48
     let f80_48k: [u8; 10] = [0x40, 0x0E, 0xBB, 0x80, 0, 0, 0, 0, 0, 0]
-    let .Some(sr) = audio_metadata.util.f80_be_to_positive_f64(f80_48k) else { assert false; return }
+    let .Some(sr) = audio_metadata.internal.f80_be_to_positive_f64(f80_48k) else { assert false; return }
     assert (sr + 0.5).to_u32() == 48000
 }
 
@@ -101,9 +101,9 @@ test "id3v2.4 single unsynchronisation, v2.3 large compressed frame, extended he
     v24.push_u32_be(v24_body.len().to_u32())
     v24.push_bytes(v24_body.view_of())
 
-    let c24 = audio_metadata.util.Cursor.new(v24.view_of())
-    let h24 = audio_metadata.id3.v2.parse_id3v2_header(mut c24, v24.view_of())?
-    let t24 = audio_metadata.id3.v2.parse_id3v2(mut c24, v24.view_of(), h24, ParseOptions.new())?
+    let c24 = audio_metadata.internal.Cursor.new(v24.view_of())
+    let h24 = audio_metadata.id3v2.parse_header(mut c24, v24.view_of())?
+    let t24 = audio_metadata.id3v2.parse(mut c24, v24.view_of(), h24, ParseOptions.new())?
     assert t24.len() == 1
     let .Private { data: pdata, .. } = t24.frames[0] else { assert false; return }
     assert pdata.len() == 3
@@ -130,27 +130,27 @@ test "id3v2.4 single unsynchronisation, v2.3 large compressed frame, extended he
     let sz23 = v23_body.len().to_u32()
     v23.push_u32_be((sz23 & 0x7F) | (((sz23 >> 7) & 0x7F) << 8))
     v23.push_bytes(v23_body.view_of())
-    let c23 = audio_metadata.util.Cursor.new(v23.view_of())
-    let h23 = audio_metadata.id3.v2.parse_id3v2_header(mut c23, v23.view_of())?
-    let t23 = audio_metadata.id3.v2.parse_id3v2(mut c23, v23.view_of(), h23, ParseOptions.new())?
+    let c23 = audio_metadata.internal.Cursor.new(v23.view_of())
+    let h23 = audio_metadata.id3v2.parse_header(mut c23, v23.view_of())?
+    let t23 = audio_metadata.id3v2.parse(mut c23, v23.view_of(), h23, ParseOptions.new())?
     let .Some(title23) = t23.to_tag().title() else { assert false; return }
     assert title23.len() == 200
 
     // 3. ID3v2.4 NUL-separated parenthesized genres
-    let gs = audio_metadata.id3.v2.parse_id3v2_genres("(17)\0(32)")
+    let gs = audio_metadata.id3v2.parse_genres("(17)\0(32)")
     assert gs.len() == 2
     assert gs[0] == "Rock"
     assert gs[1] == "Classical"
 
     // 4. ID3v2.2 frame upgrades TOA -> TOPE, TXT -> TEXT
-    assert audio_metadata.id3.v2.upgrade_v2("TOA") == .Some("TOPE")
-    assert audio_metadata.id3.v2.upgrade_v2("TXT") == .Some("TEXT")
+    assert audio_metadata.id3v2.upgrade_id3v22_id("TOA") == .Some("TOPE")
+    assert audio_metadata.id3v2.upgrade_id3v22_id("TXT") == .Some("TEXT")
 }
 
 test "ape MOVEMENTTOTAL maps to MovementTotal and not MovementNumber" {
-    let ape = audio_metadata.ape.ApeTag.new()
-    ape.insert(audio_metadata.ape.ApeItem { key: "MOVEMENT", value: .Text { value: "2" } })
-    ape.insert(audio_metadata.ape.ApeItem { key: "MOVEMENTTOTAL", value: .Text { value: "4" } })
+    let ape = audio_metadata.ape.Tag.new()
+    ape.insert(audio_metadata.ape.Item { key: "MOVEMENT", value: .Text { value: "2" } })
+    ape.insert(audio_metadata.ape.Item { key: "MOVEMENTTOTAL", value: .Text { value: "4" } })
     let tag = ape.to_tag()
     assert tag.get_string(.MovementNumber) == .Some("2")
     assert tag.get_string(.MovementTotal) == .Some("4")
@@ -189,11 +189,11 @@ test "picture info from_png grayscale+alpha and minimal SOF0 jpeg" {
 test "utf16 empty NUL frame, strict timestamp verify, and vorbis tracktotal dedup" {
     // Empty NUL-only UTF-16 frame decodes to ""
     let nul_u16: [u8; 2] = [0x00, 0x00]
-    let c = audio_metadata.util.Cursor.new(nul_u16)
-    let dec = audio_metadata.util.decode_text(
+    let c = audio_metadata.internal.Cursor.new(nul_u16)
+    let dec = audio_metadata.internal.decode_text(
         mut c,
         nul_u16,
-        audio_metadata.util.TextDecodeOptions.new().with_encoding(.UTF16)
+        audio_metadata.internal.TextDecodeOptions.new().with_encoding(.UTF16)
     )?
     assert dec.content == ""
 
@@ -256,7 +256,7 @@ test "wavpack multichannel 1B/6B/7B, custom sample rate persistence, and stream_
     wv.push_u32_le(0x0000_1000) // final block, sr_idx = 0
     wv.push_u32_le(0)
 
-    let parsed = audio_metadata.wavpack.read_wavpack_file(wv.view_of(), ParseOptions.new())?
+    let parsed = audio_metadata.wavpack.read(wv.view_of(), ParseOptions.new())?
     assert parsed.properties.sample_rate == 96000
     assert parsed.properties.channels == 300
     assert parsed.properties.to_file_properties().channels == .Some(255)
@@ -286,7 +286,7 @@ test "wavpack multichannel 1B/6B/7B, custom sample rate persistence, and stream_
     wv1.push_u32_le(44100)
     wv1.push_u32_le(0x0000_1000 | (8 << 23)) // final
     wv1.push_u32_le(0)
-    let parsed1 = audio_metadata.wavpack.read_wavpack_file(wv1.view_of(), ParseOptions.new())?
+    let parsed1 = audio_metadata.wavpack.read(wv1.view_of(), ParseOptions.new())?
     assert parsed1.properties.channels == 3
 }
 
@@ -343,10 +343,10 @@ test "id3v2.3 encrypted/compressed frames, unsynced ext header, dirty footer bit
     raw.push_u32_be((bsz & 0x7F) | (((bsz >> 7) & 0x7F) << 8))
     raw.push_bytes(body.view_of())
 
-    let c = audio_metadata.util.Cursor.new(raw.view_of())
-    let hdr = audio_metadata.id3.v2.parse_id3v2_header(mut c, raw.view_of())?
+    let c = audio_metadata.internal.Cursor.new(raw.view_of())
+    let hdr = audio_metadata.id3v2.parse_header(mut c, raw.view_of())?
     assert !hdr.flags.footer
-    let tag = audio_metadata.id3.v2.parse_id3v2(mut c, raw.view_of(), hdr, ParseOptions.new())?
+    let tag = audio_metadata.id3v2.parse(mut c, raw.view_of(), hdr, ParseOptions.new())?
     // Expect 2 encrypted Binary frames + 2 WOAR frames + 1 TXXX frame = 5 frames
     assert tag.len() == 5
     let generic = tag.to_tag()
@@ -508,7 +508,7 @@ test "mp4 quicktime ints, 4-byte trkn, rate popularimeter, and esds optional fla
     mp4_file.push_str("mdat")
     mp4_file.push_u64_be(0)
 
-    let parsed_mp4 = audio_metadata.mp4.read_mp4_file(mp4_file.view_of(), ParseOptions.new())?
+    let parsed_mp4 = audio_metadata.mp4.read(mp4_file.view_of(), ParseOptions.new())?
     assert parsed_mp4.properties.sample_rate == 48000
     assert parsed_mp4.properties.channels == 2
     assert parsed_mp4.properties.audio_bitrate == 128
@@ -548,7 +548,7 @@ test "wav 4-bit ADPCM with fact chunk and RIFF IRTD popularimeter" {
     wav.push_u32_le(body.len().to_u32())
     wav.push_bytes(body.view_of())
 
-    let parsed = audio_metadata.iff.wav.read_wav_file(wav.view_of(), ParseOptions.new())?
+    let parsed = audio_metadata.wav.read(wav.view_of(), ParseOptions.new())?
     assert parsed.properties.bit_depth == 4
     assert parsed.properties.duration.ns / 1_000_000 == 1000
     let .Some(riff) = parsed.riff_info_tag else { assert false; return }
@@ -609,7 +609,7 @@ test "ogg multiplexed stream serial filtering, opus mapping_family 255, probe mu
     ogg.push_byte(vc_pkt.len().to_u8())
     ogg.push_bytes(vc_pkt.view_of())
 
-    let opus = audio_metadata.ogg.read_opus_file(ogg.view_of(), ParseOptions.new())?
+    let opus = audio_metadata.ogg.read_opus(ogg.view_of(), ParseOptions.new())?
     assert opus.properties.channel_mask.is_none()
     let .Some(vc) = opus.vorbis_comments_tag else { assert false; return }
     assert vc.to_tag().title() == .Some("MuxOK")
@@ -673,11 +673,11 @@ test "pass3 regressions: multi-id3 flac, utf16 odd terminated, ogg 0-seg eos, wa
 
     // 2. Odd-length unterminated UTF-16 fails instead of dropping the trailing byte
     let odd_u16: [u8; 3] = [0xFF, 0xFE, 0x41]
-    let uc = audio_metadata.util.Cursor.new(odd_u16)
-    let odd_res = try audio_metadata.util.decode_text(
+    let uc = audio_metadata.internal.Cursor.new(odd_u16)
+    let odd_res = try audio_metadata.internal.decode_text(
         mut uc,
         odd_u16,
-        audio_metadata.util.TextDecodeOptions.new().with_encoding(.UTF16).with_terminated(true)
+        audio_metadata.internal.TextDecodeOptions.new().with_encoding(.UTF16).with_terminated(true)
     )
     assert odd_res.is_err()
     assert uc.is_empty()
@@ -718,7 +718,7 @@ test "pass3 regressions: multi-id3 flac, utf16 odd terminated, ogg 0-seg eos, wa
     ogg0.push_u32_le(2)
     ogg0.push_u32_le(0)
     ogg0.push_byte(0) // 0 segments!
-    let opus0 = audio_metadata.ogg.read_opus_file(ogg0.view_of(), ParseOptions.new())?
+    let opus0 = audio_metadata.ogg.read_opus(ogg0.view_of(), ParseOptions.new())?
     assert opus0.properties.duration.ns / 1_000_000 == 2000
 
     // 4. WavPack ID_DSD before ID_NON_STANDARD_SAMPLE_RATE still multiplies the custom rate
@@ -737,7 +737,7 @@ test "pass3 regressions: multi-id3 flac, utf16 odd terminated, ogg 0-seg eos, wa
     wv_dsd.push_bytes([0x0E, 1, 3, 0])
     // Meta 2: ID_NON_STANDARD_SAMPLE_RATE (0x27 | ODD=0x67), words=2 (3 bytes = 44100 = 0x00AC44)
     wv_dsd.push_bytes([0x27 | 0x40, 2, 0x44, 0xAC, 0x00, 0x00])
-    let parsed_dsd = audio_metadata.wavpack.read_wavpack_file(wv_dsd.view_of(), ParseOptions.new())?
+    let parsed_dsd = audio_metadata.wavpack.read(wv_dsd.view_of(), ParseOptions.new())?
     assert parsed_dsd.properties.sample_rate == 44100 * 8
 
     // 5. ID3v2 TIPL with trailing NUL padding does not emit spurious empty pairs
@@ -755,9 +755,9 @@ test "pass3 regressions: multi-id3 flac, utf16 odd terminated, ogg 0-seg eos, wa
     tipl_raw.push_bytes([4, 0, 0])
     tipl_raw.push_u32_be(tipl_body.len().to_u32())
     tipl_raw.push_bytes(tipl_body.view_of())
-    let tc = audio_metadata.util.Cursor.new(tipl_raw.view_of())
-    let th = audio_metadata.id3.v2.parse_id3v2_header(mut tc, tipl_raw.view_of())?
-    let ttag = audio_metadata.id3.v2.parse_id3v2(mut tc, tipl_raw.view_of(), th, ParseOptions.new())?
+    let tc = audio_metadata.internal.Cursor.new(tipl_raw.view_of())
+    let th = audio_metadata.id3v2.parse_header(mut tc, tipl_raw.view_of())?
+    let ttag = audio_metadata.id3v2.parse(mut tc, tipl_raw.view_of(), th, ParseOptions.new())?
     let .KeyValue { pairs, .. } = ttag.frames[0] else { assert false; return }
     assert pairs.len() == 1
     assert pairs[0].0 == "producer" && pairs[0].1 == "Alice"
@@ -774,6 +774,6 @@ test "pass3 regressions: multi-id3 flac, utf16 odd terminated, ogg 0-seg eos, wa
     bad_ape.push_u16_le(16) // bit_depth
     bad_ape.push_u16_le(257) // channels = 257 (low byte is 1!)
     bad_ape.push_u32_le(44100) // sample_rate
-    let ape_err = try audio_metadata.ape.read_ape_file(bad_ape.view_of(), ParseOptions.new().with_parsing_mode(.Strict))
+    let ape_err = try audio_metadata.ape.read(bad_ape.view_of(), ParseOptions.new().with_parsing_mode(.Strict))
     assert ape_err.is_err()
 }
