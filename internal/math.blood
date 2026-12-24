@@ -3,10 +3,18 @@ namespace audio_metadata.internal
 /// Maximum milliseconds representable in `std.time.Duration` (`i64` nanoseconds).
 pub const MAX_DURATION_MS: u64 = 9_223_372_036_854
 
+/// Milliseconds guaranteed to fit in `std.time.Duration` (`i64` nanoseconds) without overflowing.
+pub type DurationMillis = u64 where self <= MAX_DURATION_MS
+
+/// Construct a `std.time.Duration` from validated `DurationMillis`.
+pub fn duration_from_millis(ms: DurationMillis) -> std.time.Duration ensures { d => d.ns >= 0 } {
+    std.time.millis(ms.to_i64())
+}
+
 /// Construct a `std.time.Duration` from milliseconds, clamping to `MAX_DURATION_MS` to prevent `i64` overflow traps.
-pub fn duration_from_millis_clamped(ms: u64) -> std.time.Duration {
-    let clamped = if ms > MAX_DURATION_MS { MAX_DURATION_MS } else { ms }
-    std.time.millis(clamped.to_i64())
+pub fn duration_from_millis_clamped(ms: u64) -> std.time.Duration ensures { d => d.ns >= 0 } {
+    let clamped: DurationMillis = if ms > MAX_DURATION_MS { MAX_DURATION_MS } else { ms }
+    duration_from_millis(clamped)
 }
 
 /// Saturating conversion from `u64` to `u32` (clamps values above `u32::MAX`).
@@ -14,40 +22,40 @@ pub fn clamp_u64_to_u32(v: u64) -> u32 {
     if v > std.u32.MAX.to_u64() { std.u32.MAX } else { v.to_u32() }
 }
 
-/// Rounded unsigned integer division `(a + b / 2) / b` without overflow.
-pub fn div_round(a: u64, b: u64) -> u64 {
-    if b == 0 {
-        return 0
-    }
-    let half = b >> 1
+/// Rounded unsigned integer division `(a + b / 2) / b` without overflow or division by zero.
+pub fn div_round(a: u64, b: std.NonZeroU64) -> u64 {
+    let denom: u64 = b
+    let half = denom >> 1
     if a > std.u64.MAX - half {
-        (a / b) + (((a % b) + half) / b)
+        (a / denom) + (((a % denom) + half) / denom)
     } else {
-        (a + half) / b
+        (a + half) / denom
     }
 }
 
-/// Overflow-safe unsigned `(a * mul) / div` (floor).
-pub fn mul_div_u64(a: u64, mul: u64, div: u64) -> u64 {
-    if div == 0 || a == 0 || mul == 0 {
+/// Overflow-safe unsigned `(a * mul) / div` (floor) with guaranteed non-zero divisor.
+pub fn mul_div_u64(a: u64, mul: u64, div: std.NonZeroU64) -> u64 {
+    if a == 0 || mul == 0 {
         return 0
     }
+    let denom: u64 = div
     if a <= std.u64.MAX / mul {
-        return (a * mul) / div
+        return (a * mul) / denom
     }
-    let res = (a.to_f64() * mul.to_f64()) / div.to_f64()
+    let res = (a.to_f64() * mul.to_f64()) / denom.to_f64()
     res.to_u64()
 }
 
-/// Overflow-safe unsigned rounded `(a * mul) / div`.
-pub fn mul_div_round_u64(a: u64, mul: u64, div: u64) -> u64 {
-    if div == 0 || a == 0 || mul == 0 {
+/// Overflow-safe unsigned rounded `(a * mul) / div` with guaranteed non-zero divisor.
+pub fn mul_div_round_u64(a: u64, mul: u64, div: std.NonZeroU64) -> u64 {
+    if a == 0 || mul == 0 {
         return 0
     }
     if a <= std.u64.MAX / mul {
         return div_round(a * mul, div)
     }
-    let res = ((a.to_f64() * mul.to_f64()) / div.to_f64()) + 0.5
+    let denom: u64 = div
+    let res = ((a.to_f64() * mul.to_f64()) / denom.to_f64()) + 0.5
     res.to_u64()
 }
 

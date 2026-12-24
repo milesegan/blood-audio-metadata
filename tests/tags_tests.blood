@@ -532,3 +532,53 @@ test "picture flac metadata block and ape cover art parsing" {
     assert ape_pic.mime_type == .Some(.Png)
     assert ape_pic.description == .Some("cover.png")
 }
+
+test "refinement types: Year, Timestamp constructors, GenreIndex, SynchsafeU32, channel masks, FLAC ranges" {
+    // Year & std.time.* refinements on Timestamp
+    assert Year.check(2026).is_some()
+    assert Year.check(10000).is_none()
+    let dt = Timestamp.from_date_time(2026, 12, 24, 19, 15, 30)
+    assert dt.to_str() == "2026-12-24T19:15:30"
+    let .Some(std_d) = dt.to_std_date() else { assert false; return }
+    assert std.time.format_date(std_d) == "2026-12-24"
+    // Invalid calendar date (Feb 30) returns .None from to_std_date()
+    let feb30 = Timestamp.from_date(2026, 2, 30)
+    assert feb30.to_std_date().is_none()
+
+    // ID3v1 GenreIndex (0..=191) total lookup
+    assert audio_metadata.id3v1.GenreIndex.check(191).is_some()
+    assert audio_metadata.id3v1.GenreIndex.check(192).is_none()
+    assert audio_metadata.id3v1.genre_name(17) == "Rock"
+    assert audio_metadata.id3v1.genre_name(191) == "Psybient"
+
+    // ID3v2 SynchsafeU32 (28-bit ceiling)
+    assert audio_metadata.id3v2.SynchsafeU32.check(0x0FFF_FFFF).is_some()
+    assert audio_metadata.id3v2.SynchsafeU32.check(0x1000_0000).is_none()
+    let decoded_max = audio_metadata.id3v2.unsynch_u32(0x7F7F_7F7F)
+    assert decoded_max == 0x0FFF_FFFF
+
+    // Total ChannelMask constructors via OpusChannels (1..=8) and Mp4Channels (1..=7)
+    assert OpusChannels.check(0).is_none()
+    assert OpusChannels.check(9).is_none()
+    assert ChannelMask.from_opus_channels(1) == ChannelMask.mono()
+    assert ChannelMask.from_opus_channels(2) == ChannelMask.stereo()
+    assert Mp4Channels.check(0).is_none()
+    assert Mp4Channels.check(8).is_none()
+    assert ChannelMask.from_mp4_channels(2) == ChannelMask.stereo()
+
+    // FLAC STREAMINFO refined field bounds
+    assert audio_metadata.flac.SampleRate.check(0x000F_FFFF).is_some()
+    assert audio_metadata.flac.SampleRate.check(0x0010_0000).is_none()
+    assert audio_metadata.flac.Channels.check(0).is_none()
+    assert audio_metadata.flac.Channels.check(8).is_some()
+    assert audio_metadata.flac.Channels.check(9).is_none()
+    assert audio_metadata.flac.BitDepth.check(0).is_none()
+    assert audio_metadata.flac.BitDepth.check(32).is_some()
+    assert audio_metadata.flac.BitDepth.check(33).is_none()
+
+    // DurationMillis & NonZeroU64 safe math
+    let dur = audio_metadata.internal.duration_from_millis(1500)
+    assert dur.ns == 1_500_000_000
+    assert audio_metadata.internal.div_round(15, 2) == 8
+    assert audio_metadata.internal.mul_div_u64(48000, 1000, 48000) == 1000
+}

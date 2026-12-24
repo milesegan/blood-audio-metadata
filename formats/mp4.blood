@@ -268,8 +268,9 @@ priv fn read_mp4_properties(
 
     let props = Properties {}
     let duration_ms: u64 = 0
-    if timescale > 0 {
-        duration_ms = audio_metadata.internal.mul_div_round_u64(mdhd_duration, 1000, timescale.to_u64())
+    let ts_u64 = timescale.to_u64()
+    if ts_u64 > 0 {
+        duration_ms = audio_metadata.internal.mul_div_round_u64(mdhd_duration, 1000, ts_u64)
         props.duration = audio_metadata.internal.duration_from_millis_clamped(duration_ms)
     }
 
@@ -305,7 +306,7 @@ priv fn read_mp4_properties(
         read_stsd(data, stsd.start + stsd.header_size(), stsd.end(), mut props, parse_mode)?
     }
 
-    if mdhd_duration > 0 {
+    if std.NonZeroU64.check(mdhd_duration) is .Some(nz_dur) {
         let .Some(mdat_len) = mdat_len_opt else {
             if parse_mode is .Strict {
                 fail audio_metadata.Error.file_decoding(.Mp4, "Failed to find \"mdat\" atom")
@@ -314,13 +315,13 @@ priv fn read_mp4_properties(
         }
         if stts_specifies_duration && timescale > 0 {
             let mdat_bits = if mdat_len <= std.u64.MAX / 8 { mdat_len * 8 } else { std.u64.MAX }
-            let bps = audio_metadata.internal.mul_div_u64(mdat_bits, timescale.to_u64(), mdhd_duration)
+            let bps = audio_metadata.internal.mul_div_u64(mdat_bits, timescale.to_u64(), nz_dur)
             props.audio_bitrate = audio_metadata.internal.clamp_u64_to_u32(bps / 1000)
         }
-        if duration_ms > 0 {
-            props.overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(file_length, 8, duration_ms))
+        if std.NonZeroU64.check(duration_ms) is .Some(nz_ms) {
+            props.overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(file_length, 8, nz_ms))
             if props.audio_bitrate == 0 {
-                props.audio_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(mdat_len, 8, duration_ms))
+                props.audio_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(mdat_len, 8, nz_ms))
             }
         }
     }
@@ -606,7 +607,8 @@ priv fn parse_flac_entry(
     if block_len >= 18 && dc.pos + block_len <= dfla.end() {
         let si_slice = dc.read_slice(data, block_len)?
         let fp = audio_metadata.flac.parse_streaminfo(si_slice, 0, 0)?
-        props.sample_rate = fp.sample_rate
+        let sr: u32 = fp.sample_rate
+        props.sample_rate = sr
         props.bit_depth = .Some(fp.bit_depth)
         props.channels = fp.channels
     }

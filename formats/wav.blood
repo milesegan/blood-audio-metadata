@@ -333,8 +333,10 @@ priv fn parse_wav_properties(
         0
     }
 
-    if sample_rate > 0 && total_samples > 0 {
-        let length_ms = audio_metadata.internal.mul_div_round_u64(total_samples.to_u64(), 1000, sample_rate.to_u64())
+    let sr_u64 = sample_rate.to_u64()
+    let bps_u64 = bytes_per_second.to_u64()
+    if sr_u64 > 0 && total_samples > 0 {
+        let length_ms = audio_metadata.internal.mul_div_round_u64(total_samples.to_u64(), 1000, sr_u64)
         duration = audio_metadata.internal.duration_from_millis_clamped(length_ms)
         if length_ms > 0 {
             overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_round_u64(file_length, 8, length_ms))
@@ -342,8 +344,8 @@ priv fn parse_wav_properties(
                 audio_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_round_u64(stream_len.to_u64(), 8, length_ms))
             }
         }
-    } else if stream_len > 0 && bytes_per_second > 0 {
-        let length_ms = audio_metadata.internal.mul_div_round_u64(stream_len.to_u64(), 1000, bytes_per_second.to_u64())
+    } else if stream_len > 0 && bps_u64 > 0 {
+        let length_ms = audio_metadata.internal.mul_div_round_u64(stream_len.to_u64(), 1000, bps_u64)
         duration = audio_metadata.internal.duration_from_millis_clamped(length_ms)
         if length_ms > 0 {
             overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_round_u64(file_length, 8, length_ms))

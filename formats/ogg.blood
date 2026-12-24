@@ -44,13 +44,13 @@ pub fn read_page_header(mut c: audio_metadata.internal.Cursor, data: [u8]) -> Pa
     PageHeader { start, header_type_flag, abgp, stream_serial, sequence_number, checksum, segments }
 }
 
-/// Read the first `count` complete packets from an Ogg bitstream.
-/// Returns `(first_page_header, packets, cursor_after_last_read_page)`.
+/// Read the first `count` complete packets from an Ogg bitstream (`count >= 1`).
+/// Returns `(first_page_header, packets, cursor_after_last_read_packet)`.
 pub fn read_packets(
     data: [u8],
-    count: u64,
+    count: std.NonZeroU64,
     max_alloc: u64
-) -> (PageHeader, Vec<Vec<u8>>, u64) fails { audio_metadata.Error } {
+) -> (PageHeader, Vec<Vec<u8>>, u64) fails { audio_metadata.Error } ensures { res => res.1.len() >= count } {
     let c = audio_metadata.internal.Cursor.new(data)
     let first_hdr = read_page_header(mut c, data)?
     let packets: Vec<Vec<u8>> = []
@@ -209,14 +209,15 @@ pub fn read_vorbis(data: [u8], options: audio_metadata.ParseOptions) -> VorbisFi
         let length_ms: u64 = 0
         let duration = std.time.Duration { ns: 0 }
         if find_last_page(data, first_hdr.stream_serial) is .Some(last_page) {
-            if sample_rate > 0 && last_page.abgp > first_hdr.abgp {
+            let sr_u64 = sample_rate.to_u64()
+            if sr_u64 > 0 && last_page.abgp > first_hdr.abgp {
                 let total_samples = last_page.abgp - first_hdr.abgp
-                length_ms = audio_metadata.internal.mul_div_round_u64(total_samples, 1000, sample_rate.to_u64())
+                length_ms = audio_metadata.internal.mul_div_round_u64(total_samples, 1000, sr_u64)
                 duration = audio_metadata.internal.duration_from_millis_clamped(length_ms)
             }
         }
-        let overall_bitrate: u32 = if length_ms > 0 {
-            audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(data.len(), 8, length_ms))
+        let overall_bitrate: u32 = if std.NonZeroU64.check(length_ms) is .Some(nz_ms) {
+            audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(data.len(), 8, nz_ms))
         } else {
             0
         }
@@ -315,7 +316,11 @@ pub fn read_opus(data: [u8], options: audio_metadata.ParseOptions) -> OpusFile f
             fail audio_metadata.Error.file_decoding(.Opus, "Invalid channel count for mapping family")
         }
         let channel_mask: Option<audio_metadata.ChannelMask> = if mapping_family == 0 || mapping_family == 1 {
-            audio_metadata.ChannelMask.from_opus_channels(channels)
+            if audio_metadata.OpusChannels.check(channels) is .Some(ch) {
+                .Some(audio_metadata.ChannelMask.from_opus_channels(ch))
+            } else {
+                .None
+            }
         } else {
             .None
         }
@@ -434,21 +439,22 @@ pub fn read_speex(data: [u8], options: audio_metadata.ParseOptions) -> SpeexFile
         let length_ms: u64 = 0
         let duration = std.time.Duration { ns: 0 }
         if find_last_page(data, first_hdr.stream_serial) is .Some(last_page) {
-            if sample_rate > 0 && last_page.abgp > first_hdr.abgp {
+            let sr_u64 = sample_rate.to_u64()
+            if sr_u64 > 0 && last_page.abgp > first_hdr.abgp {
                 let total_samples = last_page.abgp - first_hdr.abgp
-                length_ms = audio_metadata.internal.mul_div_round_u64(total_samples, 1000, sample_rate.to_u64())
+                length_ms = audio_metadata.internal.mul_div_round_u64(total_samples, 1000, sr_u64)
                 duration = audio_metadata.internal.duration_from_millis_clamped(length_ms)
             }
         }
-        let overall_bitrate: u32 = if length_ms > 0 {
-            audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(data.len(), 8, length_ms))
+        let overall_bitrate: u32 = if std.NonZeroU64.check(length_ms) is .Some(nz_ms) {
+            audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(data.len(), 8, nz_ms))
         } else {
             0
         }
         let audio_bitrate: u32 = if nominal_bitrate > 0 {
             audio_metadata.internal.clamp_u64_to_u32(nominal_bitrate.to_u64() / 1000)
-        } else if length_ms > 0 {
-            audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(stream_len, 8, length_ms))
+        } else if std.NonZeroU64.check(length_ms) is .Some(nz_ms) {
+            audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(stream_len, 8, nz_ms))
         } else {
             0
         }

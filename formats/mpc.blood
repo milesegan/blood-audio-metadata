@@ -240,14 +240,17 @@ priv fn parse_sv8_properties(
         fail audio_metadata.Error.file_decoding(.Mpc, "Beginning silence is greater than total sample count")
     }
     let total_samples = sample_count - beginning_silence
-    if sample_rate > 0 && total_samples > 0 {
-        let length_ms = audio_metadata.internal.mul_div_round_u64(total_samples, 1000, sample_rate.to_u64())
+    let sr_u64 = sample_rate.to_u64()
+    if sr_u64 > 0 && total_samples > 0 {
+        let length_ms = audio_metadata.internal.mul_div_round_u64(total_samples, 1000, sr_u64)
         props.duration = audio_metadata.internal.duration_from_millis_clamped(length_ms)
         let denom = if total_samples <= std.u64.MAX / 1000 { total_samples * 1000 } else { std.u64.MAX }
         let stream_bits = if stream_length <= std.u64.MAX / 8 { stream_length * 8 } else { std.u64.MAX }
-        props.average_bitrate = audio_metadata.internal.clamp_u64_to_u32(
-            audio_metadata.internal.mul_div_u64(stream_bits, sample_rate.to_u64(), denom)
-        )
+        if denom > 0 {
+            props.average_bitrate = audio_metadata.internal.clamp_u64_to_u32(
+                audio_metadata.internal.mul_div_u64(stream_bits, sr_u64, denom)
+            )
+        }
     }
     props
 }
@@ -298,9 +301,11 @@ priv fn parse_sv7_properties(
         if total_samples > 0 {
             let denom = if total_samples <= std.u64.MAX / 1000 { total_samples * 1000 } else { std.u64.MAX }
             let stream_bits = if stream_length <= std.u64.MAX / 8 { stream_length * 8 } else { std.u64.MAX }
-            props.average_bitrate = audio_metadata.internal.clamp_u64_to_u32(
-            audio_metadata.internal.mul_div_u64(stream_bits, sample_rate.to_u64(), denom)
-        )
+            if denom > 0 {
+                props.average_bitrate = audio_metadata.internal.clamp_u64_to_u32(
+                    audio_metadata.internal.mul_div_u64(stream_bits, sample_rate.to_u64(), denom)
+                )
+            }
         }
     }
     props

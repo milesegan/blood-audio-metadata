@@ -18,13 +18,16 @@ pub struct Flags {
     pub restrictions: Option<u8> = .None
 }
 
+/// A 28-bit ID3v2 synchsafe integer (`0..=0x0FFF_FFFF`).
+pub type SynchsafeU32 = u32 where self <= 0x0FFF_FFFF
+
 /// Parsed ID3v2 header metadata.
 @derive(Copy, Eq, Show)
 pub struct Header {
     pub version: Version
     pub flags: Flags
     /// Tag payload size (excluding the 10-byte header and optional 10-byte footer).
-    pub size: u32
+    pub size: SynchsafeU32
     /// Size of the extended header already consumed from the stream (0 if absent or deferred for unsynced v2.3).
     pub extended_size: u32
     /// True when an ID3v2.3 tag has both unsynchronisation and extended-header flags set,
@@ -33,13 +36,13 @@ pub struct Header {
 }
 
 /// Total byte length of the ID3v2 tag in the stream (header + payload + optional footer).
-pub fn Header.full_tag_size(h: Header) -> u64 {
+pub fn Header.full_tag_size(h: Header) -> u64 ensures { sz => sz >= 10 } {
     let footer_len: u64 = if h.flags.footer { 10 } else { 0 }
     10 + h.size.to_u64() + footer_len
 }
 
 /// Unsynchronise a 32-bit big-endian synchsafe integer (4 x 7-bit bytes -> 28-bit value).
-pub fn unsynch_u32(n: u32) -> u32 {
+pub fn unsynch_u32(n: u32) -> SynchsafeU32 {
     let out: u32 = 0
     let mask: u32 = 0x7F000000
     while mask != 0 {
@@ -47,7 +50,7 @@ pub fn unsynch_u32(n: u32) -> u32 {
         out |= n & mask
         mask >>= 8
     }
-    out
+    SynchsafeU32(out & 0x0FFF_FFFF)
 }
 
 /// Remove ID3v2 unsynchronisation (`0xFF 0x00` -> `0xFF`) from a byte slice.
@@ -113,7 +116,8 @@ pub fn parse_header(mut c: audio_metadata.internal.Cursor, data: [u8]) -> Header
         } else if version is .V4 {
             let ext_start = c.pos
             let raw_ext = c.read_u32_be(data)?
-            extended_size = unsynch_u32(raw_ext)
+            let ext_synch = unsynch_u32(raw_ext)
+            extended_size = ext_synch.to_u64().to_u32()
             if extended_size < 6 || extended_size > size {
                 fail audio_metadata.Error.id3v2(.BadExtendedHeaderSize)
             }

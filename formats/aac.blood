@@ -80,6 +80,8 @@ pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
     audio_metadata.TaggedFile.new(.Aac, f.properties.to_file_properties(), move tags)
 }
 
+priv type AdtsFrameLen = u16 where self >= 7
+
 @derive(Copy, Eq, Show)
 priv struct AdtsHeader {
     version: audio_metadata.mpeg.Version
@@ -88,7 +90,7 @@ priv struct AdtsHeader {
     channels: u8
     copyright: bool
     original: bool
-    frame_len: u16
+    frame_len: AdtsFrameLen
     bitrate: u32
     raw_first4: u32
 }
@@ -115,8 +117,8 @@ priv fn parse_adts_header(data: [u8], pos: u64) -> Option<AdtsHeader> {
     let copyright = ((b3 >> 4) & 1) == 1
     let b4 = data[pos + 4]
     let b5 = data[pos + 5]
-    let frame_len: u16 = ((b3 & 0b11).to_u16() << 11) | (b4.to_u16() << 3) | (b5.to_u16() >> 5)
-    if frame_len < 7 {
+    let raw_frame_len: u16 = ((b3 & 0b11).to_u16() << 11) | (b4.to_u16() << 3) | (b5.to_u16() >> 5)
+    let .Some(frame_len) = AdtsFrameLen.check(raw_frame_len) else {
         return .None
     }
     let bitrate = ((frame_len.to_u32() * sample_rate / 1024) * 8) / 1024
@@ -234,9 +236,16 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
         let avg_bitrate = (total_bitrate / frame_count).to_u32()
 
         let duration = std.time.Duration { ns: 0 }
-        if avg_bitrate > 0 {
-            let ms = audio_metadata.internal.mul_div_u64(stream_len, 8, avg_bitrate.to_u64())
+        let br_u64 = avg_bitrate.to_u64()
+        if br_u64 > 0 {
+            let ms = audio_metadata.internal.mul_div_u64(stream_len, 8, br_u64)
             duration = audio_metadata.internal.duration_from_millis_clamped(ms)
+        }
+
+        let channel_mask: Option<audio_metadata.ChannelMask> = if audio_metadata.Mp4Channels.check(fh.channels) is .Some(ch) {
+            .Some(audio_metadata.ChannelMask.from_mp4_channels(ch))
+        } else {
+            .None
         }
 
         file.properties = Properties {
@@ -247,7 +256,7 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
             audio_bitrate: avg_bitrate,
             sample_rate: fh.sample_rate,
             channels: fh.channels,
-            channel_mask: audio_metadata.ChannelMask.from_mp4_channels(fh.channels),
+            channel_mask,
             copyright: fh.copyright,
             original: fh.original
         }

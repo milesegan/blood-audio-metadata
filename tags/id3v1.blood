@@ -196,6 +196,14 @@ pub const GENRES: [str; 192] = [
     "Psybient"
 ]
 
+/// A valid ID3v1 genre table index (`0..=191`).
+pub type GenreIndex = u8 where self < 192
+
+/// Look up an ID3v1 genre name by a validated `GenreIndex` (guaranteed in bounds).
+pub fn genre_name(index: GenreIndex) -> str {
+    GENRES[index.to_u64()].clone()
+}
+
 /// An ID3v1 / ID3v1.1 tag.
 @derive(Eq, Show)
 pub struct Tag {
@@ -219,11 +227,8 @@ pub fn Tag.is_empty(t: Tag) -> bool {
 }
 
 pub fn Tag.genre_name(t: Tag) -> Option<str> {
-    let g = t.genre?
-    if g.to_u64() < GENRES.len() {
-        return .Some(GENRES[g.to_u64()].clone())
-    }
-    .None
+    let idx = GenreIndex.check(t.genre?)?
+    .Some(genre_name(idx))
 }
 
 /// Parse a 128-byte ID3v1 tag slice.
@@ -248,9 +253,9 @@ pub fn parse(bytes: [u8], parse_mode: audio_metadata.ParsingMode) -> Tag fails {
         decode_id3v1_text(body[94..124])
     }
 
-    let genre_byte = body[124]
-    let genre: Option<u8> = if genre_byte.to_u64() < GENRES.len() {
-        .Some(genre_byte)
+    let genre: Option<u8> = if GenreIndex.check(body[124]) is .Some(idx) {
+        let g: u8 = idx
+        .Some(g)
     } else {
         .None
     }
@@ -335,5 +340,10 @@ priv fn parse_id3v1_year(input: [u8], parse_mode: audio_metadata.ParsingMode) ->
         }
         return .None
     }
-    .Some(year)
+    if audio_metadata.Year.check(year) is .Some(y) {
+        let yr: u16 = y
+        .Some(yr)
+    } else {
+        .None
+    }
 }

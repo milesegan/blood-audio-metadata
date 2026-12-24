@@ -125,13 +125,15 @@ priv const SIDE_INFO_SIZES: [[u32; 4]; 2] = [
 
 priv const PADDING_SIZES: [u32; 3] = [4, 1, 1]
 
+priv type FrameLen = u32 where self >= 4
+
 @derive(Copy, Eq, Show)
 priv struct FrameHeader {
-    sample_rate: u32
-    len: u32
+    sample_rate: std.NonZeroU32
+    len: FrameLen
     data_start: u32
     samples: u16
-    bitrate: u32
+    bitrate: std.NonZeroU32
     version: Version
     layer: Layer
     channel_mode: ChannelMode
@@ -169,15 +171,16 @@ priv fn parse_frame_header(raw: u32) -> Option<FrameHeader> {
         .Layer3 => 2
     }
     let bitrate_idx = ((raw >> 12) & 0xF).to_u64()
-    let bitrate = BITRATES[version_idx][layer_idx][bitrate_idx]
-    if bitrate == 0 {
+    let .Some(bitrate) = std.NonZeroU32.check(BITRATES[version_idx][layer_idx][bitrate_idx]) else {
         return .None
     }
     let sr_idx = ((raw >> 10) & 0b11).to_u64()
     if sr_idx == 3 {
         return .None
     }
-    let sample_rate = SAMPLE_RATES[sr_ver_idx][sr_idx]
+    let .Some(sample_rate) = std.NonZeroU32.check(SAMPLE_RATES[sr_ver_idx][sr_idx]) else {
+        return .None
+    }
     let pad_bit: u32 = if ((raw >> 9) & 1) == 1 { 1 } else { 0 }
 
     let cm_bits = ((raw >> 6) & 0b11).to_u64()
@@ -203,10 +206,15 @@ priv fn parse_frame_header(raw: u32) -> Option<FrameHeader> {
 
     let data_start = SIDE_INFO_SIZES[version_idx][cm_bits] + 4
     let samples = SAMPLES[layer_idx][version_idx]
-    let frame_len = if layer is .Layer1 {
-        (((12 * bitrate * 1000) / sample_rate) + pad_bit) * 4
+    let br_raw: u32 = bitrate
+    let sr_raw: u32 = sample_rate
+    let raw_frame_len = if layer is .Layer1 {
+        (((12 * br_raw * 1000) / sr_raw) + pad_bit) * 4
     } else {
-        (samples.to_u32() * bitrate * 125 / sample_rate) + (pad_bit * PADDING_SIZES[layer_idx])
+        (samples.to_u32() * br_raw * 125 / sr_raw) + (pad_bit * PADDING_SIZES[layer_idx])
+    }
+    let .Some(frame_len) = FrameLen.check(raw_frame_len) else {
+        return .None
     }
 
     .Some(FrameHeader {
@@ -254,7 +262,7 @@ priv fn find_first_mpeg_frame(data: [u8], start: u64, end: u64) -> Option<(Frame
         let raw = std.bytes.load_u32_be(data, sync_pos)
         if parse_frame_header(raw) is .Some(hdr) {
             let next_pos = sync_pos + hdr.len.to_u64()
-            if hdr.len >= 4 && next_pos + 4 <= limit {
+            if next_pos + 4 <= limit {
                 let next_raw = std.bytes.load_u32_be(data, next_pos)
                 if (raw & HEADER_MASK) == (next_raw & HEADER_MASK) {
                     return .Some((hdr, sync_pos))
@@ -429,9 +437,6 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
         }
         let fh = pair.0
         let first_off = pair.1
-        if fh.sample_rate == 0 {
-            fail audio_metadata.Error.file_decoding(.Mpeg, "Sample rate is 0")
-        }
 
         let props = Properties {
             version: fh.version,
@@ -467,30 +472,35 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
             let length_ms = audio_metadata.internal.mul_div_round_u64(
                 fh.samples.to_u64() * vbr.frames.to_u64(),
                 1000,
-                fh.sample_rate.to_u64()
+                std.NonZeroU64(fh.sample_rate.to_u64())
             )
             props.duration = audio_metadata.internal.duration_from_millis_clamped(length_ms)
-            if length_ms > 0 {
-                props.overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(data.len(), 8, length_ms))
-                props.audio_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(vbr.size.to_u64(), 8, length_ms))
+            if std.NonZeroU64.check(length_ms) is .Some(nz_ms) {
+                props.overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(data.len(), 8, nz_ms))
+                props.audio_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(vbr.size.to_u64(), 8, nz_ms))
             }
             file.properties = props
             return file
         }
 
-        if fh.bitrate > 0 {
-            props.audio_bitrate = fh.bitrate
-            if find_last_frame_header(data, fh, audio_end) is .Some(last_pair) {
-                let last_hdr = last_pair.0
-                let last_off = last_pair.1
-                let stream_end = last_off + last_hdr.len.to_u64()
-                if stream_end >= first_off {
-                    let stream_len = stream_end - first_off
-                    let length_ms = audio_metadata.internal.mul_div_round_u64(stream_len, 8, props.audio_bitrate.to_u64())
-                    if length_ms > 0 {
-                        props.overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(data.len(), 8, length_ms))
-                        props.duration = audio_metadata.internal.duration_from_millis_clamped(length_ms)
-                    }
+        let br_u32: u32 = fh.bitrate
+        props.audio_bitrate = br_u32
+        if find_last_frame_header(data, fh, audio_end) is .Some(last_pair) {
+            let last_hdr = last_pair.0
+            let last_off = last_pair.1
+            let stream_end = last_off + last_hdr.len.to_u64()
+            if stream_end >= first_off {
+                let stream_len = stream_end - first_off
+                let length_ms = audio_metadata.internal.mul_div_round_u64(
+                    stream_len,
+                    8,
+                    std.NonZeroU64(fh.bitrate.to_u64())
+                )
+                if std.NonZeroU64.check(length_ms) is .Some(nz_ms) {
+                    props.overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(
+                        audio_metadata.internal.mul_div_u64(data.len(), 8, nz_ms)
+                    )
+                    props.duration = audio_metadata.internal.duration_from_millis_clamped(length_ms)
                 }
             }
         }
