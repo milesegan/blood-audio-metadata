@@ -1,0 +1,25 @@
+namespace audio_metadata
+
+/// audio-metadata — audio metadata and properties reader ported to Blood.
+///
+/// Supports reading tags and audio properties from:
+/// - AAC (ADTS)
+/// - AIFF
+/// - APE (Monkey's Audio)
+/// - FLAC
+/// - MP4 / M4A
+/// - MPEG (MP1 / MP2 / MP3)
+/// - Musepack (SV4–SV8)
+/// - Ogg (Vorbis, Opus, Speex)
+/// - WAV (RIFF)
+/// - WavPack
+///
+/// Supported tag formats:
+/// - ID3v1 / ID3v1.1
+/// - ID3v2.2 / ID3v2.3 / ID3v2.4
+/// - APEv1 / APEv2
+/// - Vorbis Comments
+/// - MP4 iTunes-style ilst
+/// - RIFF INFO
+/// - AIFF Text Chunks
+pub const VERSION: str = "0.1.0"

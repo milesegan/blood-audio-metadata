@@ -1,0 +1,33 @@
+namespace audio_metadata.id3.v2
+
+/// Unsynchronise a 32-bit big-endian synchsafe integer (4 x 7-bit bytes -> 28-bit value).
+pub fn unsynch_u32(n: u32) -> u32 {
+    let out: u32 = 0
+    let mask: u32 = 0x7F000000
+    while mask != 0 {
+        out >>= 1
+        out |= n & mask
+        mask >>= 8
+    }
+    out
+}
+
+/// Remove ID3v2 unsynchronisation (`0xFF 0x00` -> `0xFF`) from a byte slice.
+pub fn unsynchronize_bytes(src: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(src.len())
+    let prev_ff = false
+    for i in 0..src.len() {
+        let b = src[i]
+        if prev_ff {
+            prev_ff = false
+            if b == 0 {
+                continue
+            }
+        }
+        out.push_byte(b)
+        if b == 0xFF {
+            prev_ff = true
+        }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}

@@ -1,0 +1,1033 @@
+namespace audio_metadata.id3.v2
+
+pub const MUSICBRAINZ_UFID_OWNER: str = "http://musicbrainz.org"
+
+/// Parse an ID3v2 tag whose header has already been parsed.
+/// `c.pos` should point immediately after the header (and extended header).
+/// Advances `c.pos` past the entire tag (including padding and optional footer).
+pub fn parse_id3v2(
+    mut c: audio_metadata.util.Cursor,
+    data: [u8],
+    header: Id3v2Header,
+    options: audio_metadata.ParseOptions
+) -> Id3v2Tag fails { audio_metadata.Error } {
+    if header.size < header.extended_size {
+        fail audio_metadata.Error.id3v2(.BadExtendedHeaderSize)
+    }
+    let payload_len = (header.size - header.extended_size).to_u64()
+    let raw_payload = c.read_slice(data, payload_len)?
+
+    // Skip optional 10-byte footer if present
+    if header.flags.footer {
+        if c.remaining() >= 10 {
+            c.skip(10)?
+        } else if options.parsing_mode is .Strict {
+            fail audio_metadata.Error.size_mismatch()
+        } else {
+            c.pos = data.len()
+        }
+    }
+
+    // In ID3v2.2 and ID3v2.3, unsynchronisation applies to the entire tag body (including v2.3 extended header).
+    // In ID3v2.4, unsynchronisation is applied per-frame (tag flag only indicates all frames are unsynced).
+    let effective_hdr = header
+    let tag = if header.flags.unsynchronisation && !(header.version is .V4) {
+        audio_metadata.util.check_alloc(raw_payload.len(), options.max_allocation_size)?
+        let unsynched = unsynchronize_bytes(raw_payload)
+        let uview = unsynched.view_of()
+        let frame_start: u64 = 0
+        if header.deferred_v3_extended {
+            let ec = audio_metadata.util.Cursor.new(uview)
+            let ext_res = parse_v3_extended_header(mut ec, uview, uview.len().to_u32())?
+            effective_hdr.flags.crc = ext_res.1
+            frame_start = ec.pos
+        }
+        read_all_frames(uview[frame_start..], effective_hdr, options)?
+    } else {
+        read_all_frames(raw_payload, header, options)?
+    }
+
+    // Merge ID3v2.3 TYER + TDAT + TIME into TDRC
+    if options.implicit_conversions && header.version is .V3 {
+        construct_tdrc_from_v3(mut tag)
+    }
+
+    tag
+}
+
+/// Skip an ID3v2 tag completely (after parsing its header).
+pub fn skip_id3v2(
+    mut c: audio_metadata.util.Cursor,
+    header: Id3v2Header,
+    parse_mode: audio_metadata.ParsingMode
+) fails { audio_metadata.Error } {
+    if header.size < header.extended_size {
+        fail audio_metadata.Error.id3v2(.BadExtendedHeaderSize)
+    }
+    let payload_len = (header.size - header.extended_size).to_u64()
+    c.skip(payload_len)?
+    if header.flags.footer {
+        if c.remaining() >= 10 {
+            c.skip(10)?
+        } else if parse_mode is .Strict {
+            fail audio_metadata.Error.size_mismatch()
+        } else {
+            c.pos = c.len
+        }
+    }
+}
+
+priv fn read_all_frames(
+    payload: [u8],
+    header: Id3v2Header,
+    options: audio_metadata.ParseOptions
+) -> Id3v2Tag fails { audio_metadata.Error } {
+    let tag = Id3v2Tag {
+        original_version: header.version,
+        flags: header.flags,
+        frames: []
+    }
+    let fc = audio_metadata.util.Cursor.new(payload)
+
+    while !fc.is_empty() {
+        let next = read_one_frame(mut fc, payload, header.version, header.flags.unsynchronisation, options)?
+        match next {
+            .Eof => break
+            .Skip => {}
+            .Next { frame } => {
+                let is_empty = frame.is_empty_content()
+                if tag.insert(move frame) is .Some(replaced) {
+                    if is_empty && !replaced.is_empty_content() {
+                        let _ = tag.insert(move replaced)
+                    }
+                }
+            }
+        }
+    }
+    tag
+}
+
+priv enum ParsedFrame {
+    Next { frame: Frame }
+    Skip
+    Eof
+}
+
+priv fn read_one_frame(
+    mut c: audio_metadata.util.Cursor,
+    data: [u8],
+    version: Id3v2Version,
+    tag_unsynch: bool,
+    options: audio_metadata.ParseOptions
+) -> ParsedFrame fails { audio_metadata.Error } {
+    let header_len: u64 = if version is .V2 { 6 } else { 10 }
+    if c.remaining() < header_len {
+        return .Eof
+    }
+    let raw_hdr = c.read_slice(data, header_len)?
+    // Leading 0 byte signals padding
+    if raw_hdr[0] == 0 {
+        return .Eof
+    }
+
+    let size: u32 = if version is .V2 {
+        std.bytes.load_u24_be(raw_hdr, 3)
+    } else if version is .V4 {
+        unsynch_u32(std.bytes.load_u32_be(raw_hdr, 4))
+    } else {
+        std.bytes.load_u32_be(raw_hdr, 4)
+    }
+
+    let id_res = parse_frame_id_from_header(raw_hdr, version, options)
+    let frame_id: FrameId = match id_res {
+        .Ok(fid) => fid
+        .Err(err) => {
+            if options.parsing_mode is .Strict {
+                fail err
+            }
+            let skip_len = if size.to_u64() > c.remaining() { c.remaining() } else { size.to_u64() }
+            c.skip(skip_len)?
+            return .Skip
+        }
+    }
+
+    let flags: FrameFlags = if version is .V2 {
+        FrameFlags {}
+    } else if version is .V4 {
+        FrameFlags.parse_id3v24(std.bytes.load_u16_be(raw_hdr, 8))
+    } else {
+        FrameFlags.parse_id3v23(std.bytes.load_u16_be(raw_hdr, 8))
+    }
+
+    if size == 0 {
+        if options.parsing_mode is .Strict {
+            fail audio_metadata.Error.id3v2(.EmptyFrame { id: frame_id.as_str() })
+        }
+        return .Skip
+    }
+
+    if size.to_u64() > c.remaining() {
+        if options.parsing_mode is .Strict {
+            fail audio_metadata.Error.id3v2(.BadFrameLength)
+        }
+        return .Eof
+    }
+
+    if !options.read_cover_art && frame_id.as_str() == "APIC" {
+        c.skip(size.to_u64())?
+        return .Skip
+    }
+
+    let frame_bytes = c.read_slice(data, size.to_u64())?
+    let bc = audio_metadata.util.Cursor.new(frame_bytes)
+    let rem_size = size
+
+    // Extra header fields indicated by flags:
+    // - ID3v2.3 (§3.3.1): decompressed_size (4B BE u32) -> encryption (1B) -> grouping_identity (1B)
+    // - ID3v2.4 (§4.1):   grouping_identity (1B) -> encryption (1B) -> data_length_indicator (4B synchsafe u32)
+    if version is .V3 {
+        if flags.compression {
+            if rem_size < 4 {
+                if options.parsing_mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                return .Skip
+            }
+            flags.data_length_indicator = .Some(bc.read_u32_be(frame_bytes)?)
+            rem_size -= 4
+        }
+        if flags.encryption.is_some() {
+            if rem_size < 1 {
+                if options.parsing_mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                return .Skip
+            }
+            flags.encryption = .Some(bc.read_u8(frame_bytes)?)
+            rem_size -= 1
+        }
+        if flags.grouping_identity.is_some() {
+            if rem_size < 1 {
+                if options.parsing_mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                return .Skip
+            }
+            flags.grouping_identity = .Some(bc.read_u8(frame_bytes)?)
+            rem_size -= 1
+        }
+    } else if version is .V4 {
+        if flags.grouping_identity.is_some() {
+            if rem_size < 1 {
+                if options.parsing_mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                return .Skip
+            }
+            flags.grouping_identity = .Some(bc.read_u8(frame_bytes)?)
+            rem_size -= 1
+        }
+        if flags.encryption.is_some() {
+            if rem_size < 1 {
+                if options.parsing_mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                return .Skip
+            }
+            flags.encryption = .Some(bc.read_u8(frame_bytes)?)
+            rem_size -= 1
+        }
+        if flags.data_length_indicator.is_some() {
+            if rem_size < 4 {
+                if options.parsing_mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                return .Skip
+            }
+            let dli = unsynch_u32(bc.read_u32_be(frame_bytes)?)
+            flags.data_length_indicator = .Some(dli)
+            rem_size -= 4
+        } else if flags.compression {
+            // ID3v2.4 §4.1 requires the Data Length Indicator flag whenever compression is set
+            if options.parsing_mode is .Strict {
+                fail audio_metadata.Error.id3v2(.MissingDataLengthIndicator)
+            }
+            return .Skip
+        }
+    }
+    if rem_size == 0 {
+        if options.parsing_mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+        return .Skip
+    }
+
+    audio_metadata.util.check_alloc(rem_size.to_u64(), options.max_allocation_size)?
+    let body = bc.read_to_end_slice(frame_bytes)
+
+    // Pipeline: unsynchronisation -> encryption check -> decompression -> parse content
+    // Per ID3v2, encryption is applied AFTER compression, so encrypted frames cannot be inflated.
+    let do_frame_unsynch = (version is .V4) && (flags.unsynchronisation || tag_unsynch)
+    let processed: Vec<u8> = if do_frame_unsynch {
+        unsynchronize_bytes(body)
+    } else {
+        audio_metadata.util.slice_to_vec(body)
+    }
+
+    if flags.encryption.is_some() {
+        return .Next { frame: .Binary { id: frame_id, flags, data: processed } }
+    }
+
+    if flags.compression {
+        let max_out = if options.max_allocation_size > 0 { options.max_allocation_size } else { 16_777_216 }
+        let inflate_opts = std.compress.deflate.Options { max_out, ..std.compress.deflate.Options.default() }
+        let inflated = try {
+            std.compress.deflate.inflate_zlib(processed.view_of(), inflate_opts)?
+        } catch {
+            _ => {
+                if options.parsing_mode is .Strict {
+                    fail audio_metadata.Error.id3v2(.Decompression { message: "Failed to decompress zlib ID3v2 frame" })
+                }
+                return .Skip
+            }
+        }
+        processed = inflated
+    }
+
+    let content_res = try parse_frame_content(processed.view_of(), frame_id, flags, version, options.parsing_mode)
+    match content_res {
+        .Ok(.Some(frame)) => .Next { frame }
+        .Ok(.None) => .Skip
+        .Err(err) => {
+            if options.parsing_mode is .Strict {
+                fail err
+            }
+            .Skip
+        }
+    }
+}
+
+priv fn parse_frame_id_from_header(
+    raw_hdr: [u8],
+    version: Id3v2Version,
+    options: audio_metadata.ParseOptions
+) -> Result<FrameId, audio_metadata.Error> {
+    if version is .V2 {
+        let id_bytes = raw_hdr[0..3]
+        let s_res = try audio_metadata.util.utf8_decode(id_bytes)
+        let .Ok(raw_id) = s_res else {
+            return .Err(audio_metadata.Error.id3v2(.BadFrameId { raw: audio_metadata.util.slice_to_vec(id_bytes) }))
+        }
+        let upgraded = upgrade_v2(raw_id) ?? raw_id
+        return try FrameId.parse(upgraded)
+    }
+
+    let invalid_v2_in_v3 = raw_hdr[3] == 0 && (version is .V3)
+    let id_end: u64 = if invalid_v2_in_v3 { 3 } else { 4 }
+    let id_bytes = raw_hdr[0..id_end]
+    let s_res = try audio_metadata.util.utf8_decode(id_bytes)
+    let .Ok(raw_id) = s_res else {
+        return .Err(audio_metadata.Error.id3v2(.BadFrameId { raw: audio_metadata.util.slice_to_vec(id_bytes) }))
+    }
+
+    let final_id = if invalid_v2_in_v3 {
+        upgrade_v2(raw_id) ?? raw_id
+    } else if (version is .V3) && options.implicit_conversions {
+        upgrade_v3(raw_id) ?? raw_id
+    } else {
+        raw_id
+    }
+    try FrameId.parse(final_id)
+}
+
+priv fn verify_encoding(enc_byte: u8, version: Id3v2Version) -> audio_metadata.TextEncoding fails { audio_metadata.Error } {
+    if version is .V2 && enc_byte != 0 && enc_byte != 1 {
+        fail audio_metadata.Error.id3v2(.V2InvalidTextEncoding)
+    }
+    let .Some(enc) = audio_metadata.TextEncoding.from_u8(enc_byte) else {
+        fail audio_metadata.Error.text_decode("Found invalid encoding")
+    }
+    enc
+}
+
+priv fn parse_frame_content(
+    body: [u8],
+    id: FrameId,
+    flags: FrameFlags,
+    version: Id3v2Version,
+    parse_mode: audio_metadata.ParsingMode
+) -> Option<Frame> fails { audio_metadata.Error } {
+    let id_str = id.as_str()
+    let c = audio_metadata.util.Cursor.new(body)
+
+    if id_str == "APIC" {
+        return .Some(parse_apic(mut c, body, flags, version)?)
+    }
+    if id_str == "TXXX" {
+        return parse_txxx(mut c, body, flags, version)?
+    }
+    if id_str == "WXXX" {
+        return parse_wxxx(mut c, body, flags, version)?
+    }
+    if id_str == "COMM" {
+        return parse_language_frame(mut c, body, flags, version, true)?
+    }
+    if id_str == "USLT" {
+        return parse_language_frame(mut c, body, flags, version, false)?
+    }
+    if id_str == "TIPL" || id_str == "TMCL" {
+        return parse_key_value_frame(mut c, body, id, flags, version)?
+    }
+    if id_str == "UFID" {
+        return parse_ufid(mut c, body, flags, parse_mode)?
+    }
+    if id_str == "PRIV" {
+        return parse_priv(mut c, body, flags)?
+    }
+    if id_str == "POPM" {
+        return .Some(parse_popm(mut c, body, flags)?)
+    }
+    if id_str == "TDEN" || id_str == "TDOR" || id_str == "TDRC" || id_str == "TDRL" || id_str == "TDTG" {
+        return parse_timestamp_frame(mut c, body, id, flags, version, parse_mode)?
+    }
+    if id_str.starts_with("T") || id_str == "GRP1" || id_str == "MVNM" || id_str == "MVIN" {
+        return parse_text_frame(mut c, body, id, flags, version)?
+    }
+    if id_str.starts_with("W") {
+        let content = audio_metadata.util.decode_text(
+            mut c,
+            body,
+            audio_metadata.util.TextDecodeOptions.new().with_encoding(.Latin1)
+        )?.content
+        return .Some(.Url { id: id.clone(), flags, content })
+    }
+    .Some(.Binary { id: id.clone(), flags, data: audio_metadata.util.slice_to_vec(body) })
+}
+
+priv fn parse_text_frame(
+    mut c: audio_metadata.util.Cursor,
+    body: [u8],
+    id: FrameId,
+    flags: FrameFlags,
+    version: Id3v2Version
+) -> Option<Frame> fails { audio_metadata.Error } {
+    if c.is_empty() {
+        return .None
+    }
+    let enc = verify_encoding(c.read_u8(body)?, version)?
+    let value = audio_metadata.util.decode_text(
+        mut c,
+        body,
+        audio_metadata.util.TextDecodeOptions.new().with_encoding(enc)
+    )?.content
+    .Some(.Text { id: id.clone(), flags, encoding: enc, value })
+}
+
+priv fn parse_txxx(
+    mut c: audio_metadata.util.Cursor,
+    body: [u8],
+    flags: FrameFlags,
+    version: Id3v2Version
+) -> Option<Frame> fails { audio_metadata.Error } {
+    if c.is_empty() {
+        return .None
+    }
+    let enc = verify_encoding(c.read_u8(body)?, version)?
+    let desc_res = audio_metadata.util.decode_text(
+        mut c,
+        body,
+        audio_metadata.util.TextDecodeOptions.new().with_encoding(enc).with_terminated(true)
+    )?
+    let content: str = if !(enc is .UTF16) {
+        audio_metadata.util.decode_text(
+            mut c,
+            body,
+            audio_metadata.util.TextDecodeOptions.new().with_encoding(enc)
+        )?.content
+    } else {
+        let rem = c.read_to_end_slice(body)
+        if rem.is_empty() {
+            ""
+        } else {
+            let bom = if rem.len() >= 2 && ((rem[0] == 0xFF && rem[1] == 0xFE) || (rem[0] == 0xFE && rem[1] == 0xFF)) {
+                [rem[0], rem[1]]
+            } else {
+                desc_res.bom
+            }
+            if bom[0] == 0xFF && bom[1] == 0xFE {
+                audio_metadata.util.utf16_decode_bytes(rem, false)?
+            } else if bom[0] == 0xFE && bom[1] == 0xFF {
+                audio_metadata.util.utf16_decode_bytes(rem, true)?
+            } else {
+                let all_zero = for zi in 0..rem.len() {
+                    if rem[zi] != 0 { break false }
+                } else { true }
+                if all_zero {
+                    ""
+                } else {
+                    fail audio_metadata.Error.text_decode("UTF-16 string has no BOM")
+                }
+            }
+        }
+    }
+    .Some(.UserText { flags, encoding: enc, description: desc_res.content, content })
+}
+
+priv fn parse_wxxx(
+    mut c: audio_metadata.util.Cursor,
+    body: [u8],
+    flags: FrameFlags,
+    version: Id3v2Version
+) -> Option<Frame> fails { audio_metadata.Error } {
+    if c.is_empty() {
+        return .None
+    }
+    let enc = verify_encoding(c.read_u8(body)?, version)?
+    let desc = audio_metadata.util.decode_text(
+        mut c,
+        body,
+        audio_metadata.util.TextDecodeOptions.new().with_encoding(enc).with_terminated(true)
+    )?.content
+    let content = audio_metadata.util.decode_text(
+        mut c,
+        body,
+        audio_metadata.util.TextDecodeOptions.new().with_encoding(.Latin1)
+    )?.content
+    .Some(.UserUrl { flags, encoding: enc, description: desc, content })
+}
+
+priv fn parse_language_frame(
+    mut c: audio_metadata.util.Cursor,
+    body: [u8],
+    flags: FrameFlags,
+    version: Id3v2Version,
+    is_comment: bool
+) -> Option<Frame> fails { audio_metadata.Error } {
+    if c.remaining() < 4 {
+        return .None
+    }
+    let enc = verify_encoding(c.read_u8(body)?, version)?
+    let lang_slice = c.read_slice(body, 3)?
+    let language: [u8; 3] = [lang_slice[0], lang_slice[1], lang_slice[2]]
+    let desc_res = audio_metadata.util.decode_text(
+        mut c,
+        body,
+        audio_metadata.util.TextDecodeOptions.new().with_encoding(enc).with_terminated(true)
+    )?
+    let content: str = if enc is .UTF16 {
+        let rem = c.read_to_end_slice(body)
+        if rem.is_empty() {
+            ""
+        } else if rem.len() >= 2 && rem[0] == 0xFE && rem[1] == 0xFF {
+            audio_metadata.util.utf16_decode_bytes_ordered(rem[2..], .BeWithBom)?
+        } else if rem.len() >= 2 && rem[0] == 0xFF && rem[1] == 0xFE {
+            audio_metadata.util.utf16_decode_bytes_ordered(rem[2..], .LeWithBom)?
+        } else if desc_res.bom[0] == 0xFE && desc_res.bom[1] == 0xFF {
+            audio_metadata.util.utf16_decode_bytes_ordered(rem, .BeWithBom)?
+        } else if desc_res.bom[0] == 0xFF && desc_res.bom[1] == 0xFE {
+            audio_metadata.util.utf16_decode_bytes_ordered(rem, .LeWithBom)?
+        } else {
+            let all_zero = for zi in 0..rem.len() {
+                if rem[zi] != 0 { break false }
+            } else { true }
+            if all_zero {
+                ""
+            } else {
+                fail audio_metadata.Error.text_decode("UTF-16 string missing a BOM")
+            }
+        }
+    } else {
+        audio_metadata.util.decode_text(
+            mut c,
+            body,
+            audio_metadata.util.TextDecodeOptions.new().with_encoding(enc)
+        )?.content
+    }
+    if is_comment {
+        .Some(.Comment { flags, encoding: enc, language, description: desc_res.content, content })
+    } else {
+        .Some(.UnsynchronizedText { flags, encoding: enc, language, description: desc_res.content, content })
+    }
+}
+
+priv fn parse_apic(
+    mut c: audio_metadata.util.Cursor,
+    body: [u8],
+    flags: FrameFlags,
+    version: Id3v2Version
+) -> Frame fails { audio_metadata.Error } {
+    let enc_byte = c.read_u8(body)?
+    let enc = verify_encoding(enc_byte, version)?
+    let mime_type: Option<audio_metadata.MimeType> = if version is .V2 {
+        let fmt = c.read_slice(body, 3)?
+        if fmt[0] == 'P' && fmt[1] == 'N' && fmt[2] == 'G' {
+            .Some(.Png)
+        } else if fmt[0] == 'J' && fmt[1] == 'P' && fmt[2] == 'G' {
+            .Some(.Jpeg)
+        } else {
+            let fmt_str = std.text.from_utf8_lossy(fmt)
+            fail audio_metadata.Error.id3v2(.BadPictureFormat { format: fmt_str })
+        }
+    } else {
+        let mime_res = audio_metadata.util.decode_text(
+            mut c,
+            body,
+            audio_metadata.util.TextDecodeOptions.new().with_encoding(.Latin1).with_terminated(true)
+        )?
+        match mime_res.text_or_none() {
+            .Some(s) => .Some(audio_metadata.MimeType.from_str(s))
+            .None => .None
+        }
+    }
+    let pic_type = audio_metadata.PictureType.from_u8(c.read_u8(body)?)
+    let desc_res = audio_metadata.util.decode_text(
+        mut c,
+        body,
+        audio_metadata.util.TextDecodeOptions.new().with_encoding(enc).with_terminated(true)
+    )?
+    let description = desc_res.text_or_none()
+    let pic_data = c.read_to_end_vec(body)
+    let picture = audio_metadata.Picture {
+        pic_type,
+        mime_type,
+        description,
+        data: pic_data
+    }
+    .Picture { flags, encoding: enc, picture }
+}
+
+priv fn parse_key_value_frame(
+    mut c: audio_metadata.util.Cursor,
+    body: [u8],
+    id: FrameId,
+    flags: FrameFlags,
+    version: Id3v2Version
+) -> Option<Frame> fails { audio_metadata.Error } {
+    if c.is_empty() {
+        return .None
+    }
+    let enc = verify_encoding(c.read_u8(body)?, version)?
+    let opts = audio_metadata.util.TextDecodeOptions.new().with_encoding(enc).with_terminated(true)
+    let first_key = audio_metadata.util.decode_text(mut c, body, opts)?
+    if first_key.bytes_read == 0 {
+        return .None
+    }
+    if enc is .UTF16 {
+        opts = opts.with_bom(first_key.bom)
+    }
+    let first_val = audio_metadata.util.decode_text(mut c, body, opts)?
+    let pairs: Vec<(str, str)> = []
+    pairs.push((first_key.content, first_val.content))
+    while !c.is_empty() {
+        let k = audio_metadata.util.decode_text(mut c, body, opts)?
+        if k.bytes_read == 0 {
+            break
+        }
+        if enc is .UTF16 && (k.bom[0] != 0 || k.bom[1] != 0) {
+            opts = opts.with_bom(k.bom)
+        }
+        if c.is_empty() && k.content.is_empty() {
+            break
+        }
+        let v = audio_metadata.util.decode_text(mut c, body, opts)?
+        if v.bytes_read == 0 || (k.content.is_empty() && v.content.is_empty()) {
+            break
+        }
+        if enc is .UTF16 && (v.bom[0] != 0 || v.bom[1] != 0) {
+            opts = opts.with_bom(v.bom)
+        }
+        pairs.push((k.content, v.content))
+    }
+    .Some(.KeyValue { id: id.clone(), flags, encoding: enc, pairs })
+}
+
+priv fn parse_ufid(
+    mut c: audio_metadata.util.Cursor,
+    body: [u8],
+    flags: FrameFlags,
+    parse_mode: audio_metadata.ParsingMode
+) -> Option<Frame> fails { audio_metadata.Error } {
+    let owner_res = audio_metadata.util.decode_text(
+        mut c,
+        body,
+        audio_metadata.util.TextDecodeOptions.new().with_encoding(.Latin1).with_terminated(true)
+    )?
+    let owner: str = match owner_res.text_or_none() {
+        .Some(v) => v
+        .None => {
+            if parse_mode is .BestAttempt {
+                ""
+            } else {
+                fail audio_metadata.Error.id3v2(.MissingUfidOwner)
+            }
+        }
+    }
+    let identifier = c.read_to_end_vec(body)
+    .Some(.UniqueFileIdentifier { flags, owner, identifier })
+}
+
+priv fn parse_priv(
+    mut c: audio_metadata.util.Cursor,
+    body: [u8],
+    flags: FrameFlags
+) -> Option<Frame> fails { audio_metadata.Error } {
+    let owner = audio_metadata.util.decode_text(
+        mut c,
+        body,
+        audio_metadata.util.TextDecodeOptions.new().with_encoding(.Latin1).with_terminated(true)
+    )?.content
+    let priv_data = c.read_to_end_vec(body)
+    .Some(.Private { flags, owner, data: priv_data })
+}
+
+priv fn parse_popm(
+    mut c: audio_metadata.util.Cursor,
+    body: [u8],
+    flags: FrameFlags
+) -> Frame fails { audio_metadata.Error } {
+    let email = audio_metadata.util.decode_text(
+        mut c,
+        body,
+        audio_metadata.util.TextDecodeOptions.new().with_encoding(.Latin1).with_terminated(true)
+    )?.content
+    let rating = c.read_u8(body)?
+    let rem = c.read_to_end_slice(body)
+    let counter: u64 = if rem.len() > 8 {
+        std.u64.MAX
+    } else {
+        let acc: u64 = 0
+        for i in 0..rem.len() {
+            acc = (acc << 8) | rem[i].to_u64()
+        }
+        acc
+    }
+    .Popularimeter { flags, email, rating, counter }
+}
+
+priv fn parse_timestamp_frame(
+    mut c: audio_metadata.util.Cursor,
+    body: [u8],
+    id: FrameId,
+    flags: FrameFlags,
+    version: Id3v2Version,
+    parse_mode: audio_metadata.ParsingMode
+) -> Option<Frame> fails { audio_metadata.Error } {
+    if c.is_empty() {
+        return .None
+    }
+    let enc_byte = c.read_u8(body)?
+    let enc_res = try verify_encoding(enc_byte, version)
+    let enc: audio_metadata.TextEncoding = match enc_res {
+        .Ok(e) => e
+        .Err(err) => {
+            if !(parse_mode is .Relaxed) {
+                fail err
+            }
+            return .None
+        }
+    }
+    let value = audio_metadata.util.decode_text(
+        mut c,
+        body,
+        audio_metadata.util.TextDecodeOptions.new().with_encoding(enc)
+    )?.content
+    if !std.bytes.is_ascii(value) {
+        if parse_mode is .Strict {
+            fail audio_metadata.Error.bad_timestamp("Timestamp contains non-ASCII characters")
+        }
+        return .None
+    }
+    let parsed = try audio_metadata.Timestamp.parse(value, parse_mode)
+    let ts_opt: Option<audio_metadata.Timestamp> = match parsed {
+        .Ok(opt) => opt
+        .Err(err) => {
+            if !(parse_mode is .Relaxed) {
+                fail err
+            }
+            return .None
+        }
+    }
+    let .Some(timestamp) = ts_opt else {
+        return .None
+    }
+    .Some(.Timestamp { id: id.clone(), flags, encoding: enc, timestamp })
+}
+
+priv fn construct_tdrc_from_v3(mut tag: Id3v2Tag) {
+    let .Some(year_frame) = tag.remove_by_id("TDRC") else {
+        return
+    }
+    let .Timestamp { flags, encoding, timestamp: year_ts, .. } = year_frame else {
+        let _ = tag.insert(move year_frame)
+        return
+    }
+    if year_ts.month.is_some() {
+        let _ = tag.insert(.Timestamp { id: .Valid { id: "TDRC" }, flags, encoding, timestamp: year_ts })
+        return
+    }
+
+    let tdrc = audio_metadata.Timestamp { year: year_ts.year }
+    let date_used = false
+    let time_used = false
+
+    if tag.get_text("TDAT") is .Some(date) {
+        if date.len() == 4 && std.bytes.is_ascii(date) {
+            let day_s: view str = date[0..2]
+            let mon_s: view str = date[2..4]
+            let day_opt = audio_metadata.util.parse_u32_opt(day_s.to_owned())
+            let mon_opt = audio_metadata.util.parse_u32_opt(mon_s.to_owned())
+            if day_opt is .Some(d) && mon_opt is .Some(m) && d >= 1 && d <= 31 && m >= 1 && m <= 12 {
+                tdrc.day = .Some(d.to_u8())
+                tdrc.month = .Some(m.to_u8())
+                date_used = true
+
+                if tag.get_text("TIME") is .Some(time_str) {
+                    if time_str.len() == 4 && std.bytes.is_ascii(time_str) {
+                        let hr_s: view str = time_str[0..2]
+                        let mn_s: view str = time_str[2..4]
+                        let hr_opt = audio_metadata.util.parse_u32_opt(hr_s.to_owned())
+                        let mn_opt = audio_metadata.util.parse_u32_opt(mn_s.to_owned())
+                        if hr_opt is .Some(h) && mn_opt is .Some(min) && h <= 23 && min <= 59 {
+                            tdrc.hour = .Some(h.to_u8())
+                            tdrc.minute = .Some(min.to_u8())
+                            time_used = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let _ = tag.insert(.Timestamp {
+        id: .Valid { id: "TDRC" },
+        flags,
+        encoding,
+        timestamp: tdrc
+    })
+    if date_used {
+        let _ = tag.remove_by_id("TDAT")
+    }
+    if time_used {
+        let _ = tag.remove_by_id("TIME")
+    }
+}
+
+/// Convert an Id3v2Tag into a format-agnostic Tag.
+pub fn Id3v2Tag.to_tag(t: Id3v2Tag) -> audio_metadata.Tag {
+    let tag = audio_metadata.Tag.new(.Id3v2)
+
+    for i in 0..t.frames.len() {
+        let frame = t.frames[i]
+        match frame {
+            .Text { id, value, .. } => {
+                let id_s = id.as_str()
+                if id_s == "TRCK" {
+                    if split_number_pair(value, mut tag, .TrackNumber, .TrackTotal) {
+                        continue
+                    }
+                } else if id_s == "TPOS" {
+                    if split_number_pair(value, mut tag, .DiscNumber, .DiscTotal) {
+                        continue
+                    }
+                } else if id_s == "MVIN" {
+                    if split_number_pair(value, mut tag, .MovementNumber, .MovementTotal) {
+                        continue
+                    }
+                } else if id_s == "TCON" {
+                    let genres = parse_id3v2_genres(value)
+                    for g in genres {
+                        tag.push_text(.Genre, g)
+                    }
+                    continue
+                }
+                if audio_metadata.ItemKey.from_key(.Id3v2, id_s) is .Some(item_key) {
+                    let parts = value.split("\0")
+                    for p in parts {
+                        tag.push_text(item_key, p)
+                    }
+                }
+            }
+            .UserText { description, content, .. } => {
+                if !description.is_empty() {
+                    if audio_metadata.ItemKey.from_key(.Id3v2, description) is .Some(item_key) {
+                        let parts = content.split("\0")
+                        for p in parts {
+                            tag.push_text(item_key, p)
+                        }
+                    }
+                }
+            }
+            .Url { id, content, .. } => {
+                if audio_metadata.ItemKey.from_key(.Id3v2, id.as_str()) is .Some(item_key) {
+                    tag.push_item(audio_metadata.TagItem.locator(item_key, content))
+                }
+            }
+            .UserUrl { description, content, .. } => {
+                if !description.is_empty() && description.len() != 4 {
+                    if audio_metadata.ItemKey.from_key(.Id3v2, description) is .Some(item_key) {
+                        let parts = content.split("\0")
+                        for p in parts {
+                            tag.push_item(audio_metadata.TagItem.locator(item_key, p))
+                        }
+                    }
+                }
+            }
+            .Comment { language, description, content, .. } => {
+                let parts = content.split("\0")
+                for p in parts {
+                    let item = audio_metadata.TagItem {
+                        lang: language,
+                        description: description.clone(),
+                        item_key: .Comment,
+                        item_value: .Text { value: p.clone() }
+                    }
+                    tag.push_item(move item)
+                }
+            }
+            .UnsynchronizedText { language, description, content, .. } => {
+                let parts = content.split("\0")
+                for p in parts {
+                    let item = audio_metadata.TagItem {
+                        lang: language,
+                        description: description.clone(),
+                        item_key: .Lyrics,
+                        item_value: .Text { value: p.clone() }
+                    }
+                    tag.push_item(move item)
+                }
+            }
+            .Picture { picture, .. } => {
+                tag.push_picture(picture.clone())
+            }
+            .Timestamp { id, timestamp, .. } => {
+                if audio_metadata.ItemKey.from_key(.Id3v2, id.as_str()) is .Some(item_key) {
+                    let verified = try timestamp.verify()
+                    if verified.is_ok() {
+                        tag.push_text(item_key, timestamp.to_str())
+                    }
+                }
+            }
+            .Popularimeter { email, rating, counter, .. } => {
+                let email_opt: Option<str> = if email.is_empty() { .None } else { .Some(email.clone()) }
+                let popm = audio_metadata.Popularimeter.from_raw(email_opt, .Id3v2, rating, counter)
+                tag.push_text(.Popularimeter, popm.to_str())
+            }
+            .KeyValue { id, pairs, .. } => {
+                if id.as_str() == "TIPL" {
+                    for j in 0..pairs.len() {
+                        let k = pairs[j].0
+                        let v = pairs[j].1
+                        if tipl_key_to_item_key(k) is .Some(ik) {
+                            tag.push_text(ik, v)
+                        }
+                    }
+                }
+            }
+            .UniqueFileIdentifier { owner, identifier, .. } => {
+                if owner == MUSICBRAINZ_UFID_OWNER {
+                    let rec_id = audio_metadata.util.latin1_decode(identifier.view_of())
+                    tag.push_text(.MusicBrainzRecordingId, rec_id)
+                }
+            }
+            .Private { .. } | .Binary { .. } => {}
+        }
+    }
+
+    tag
+}
+
+priv fn tipl_key_to_item_key(key: str) -> Option<audio_metadata.ItemKey> {
+    if key == "producer" { return .Some(.Producer) }
+    if key == "arranger" { return .Some(.Arranger) }
+    if key == "engineer" { return .Some(.Engineer) }
+    if key == "DJ-mix" { return .Some(.MixDj) }
+    if key == "mix" { return .Some(.MixEngineer) }
+    .None
+}
+
+priv fn split_number_pair(
+    content: str,
+    mut tag: audio_metadata.Tag,
+    number_key: audio_metadata.ItemKey,
+    total_key: audio_metadata.ItemKey
+) -> bool {
+    let sep_idx: Option<u64> = .None
+    for i in 0..content.len() {
+        let b = content.byte(i)
+        if b == '/' || b == 0 {
+            sep_idx = .Some(i)
+            break
+        }
+    }
+    match sep_idx {
+        .Some(idx) => {
+            let left_v: view str = content[..idx]
+            let right_v: view str = content[idx + 1..]
+            let left = left_v.trim()
+            let right = right_v.trim()
+            if audio_metadata.util.parse_u32_opt(left).is_none() {
+                return false
+            }
+            if !right.is_empty() && audio_metadata.util.parse_u32_opt(right).is_none() {
+                return false
+            }
+            tag.push_text(number_key, left)
+            if !right.is_empty() {
+                tag.push_text(total_key, right)
+            }
+            true
+        }
+        .None => {
+            let trimmed = content.trim()
+            if audio_metadata.util.parse_u32_opt(trimmed).is_none() {
+                return false
+            }
+            tag.push_text(number_key, trimmed)
+            true
+        }
+    }
+}
+
+/// Parse an ID3v2 TCON genre string into a list of resolved genre names.
+pub fn parse_id3v2_genres(value: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let segments = value.split("\0")
+    for seg in segments {
+        parse_genre_segment(seg, mut out)
+    }
+    out
+}
+
+priv fn parse_genre_segment(seg: str, mut out: Vec<str>) {
+    let pos: u64 = 0
+    while pos < seg.len() {
+        let rem: view str = seg[pos..]
+        if rem.starts_with("(") {
+            let close_res = try rem.find(")")
+            if close_res is .Ok(cidx) {
+                let start = pos + 1
+                let end = pos + cidx
+                pos = end + 1
+                if rem.starts_with("((") {
+                    end += 1
+                }
+                let inner: view str = seg[start..end]
+                let resolved = resolve_single_genre(inner.to_owned())
+                if !resolved.is_empty() {
+                    out.push(resolved)
+                }
+                continue
+            }
+        }
+        pos = seg.len()
+        let resolved = resolve_single_genre(rem.to_owned())
+        if !resolved.is_empty() {
+            out.push(resolved)
+        }
+    }
+}
+
+priv fn resolve_single_genre(genre: str) -> str {
+    if genre.len() > 3 {
+        return genre.clone()
+    }
+    if audio_metadata.util.parse_u32_opt(genre) is .Some(id) {
+        if id.to_u64() < audio_metadata.id3.v1.GENRES.len() {
+            return audio_metadata.id3.v1.GENRES[id.to_u64()].clone()
+        }
+        return genre.clone()
+    }
+    if genre == "RX" {
+        return "Remix"
+    }
+    if genre == "CR" {
+        return "Cover"
+    }
+    genre.clone()
+}
