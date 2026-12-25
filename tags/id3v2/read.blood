@@ -85,6 +85,7 @@ priv fn read_all_frames(
         flags: header.flags,
         frames: []
     }
+    let index = FrameIndex {}
     let fc = audio_metadata.internal.Cursor.new(payload)
 
     while !fc.is_empty() {
@@ -92,14 +93,7 @@ priv fn read_all_frames(
         match next {
             .Eof => break
             .Skip => {}
-            .Next { frame } => {
-                let is_empty = frame.is_empty_content()
-                if tag.insert(move frame) is .Some(replaced) {
-                    if is_empty && !replaced.is_empty_content() {
-                        let _ = tag.insert(move replaced)
-                    }
-                }
-            }
+            .Next { frame } => add_indexed_frame(mut index, mut tag, move frame, true)
         }
     }
     tag
@@ -175,9 +169,26 @@ priv fn read_one_frame(
         return .Skip
     }
 
-    let frame_bytes = c.read_slice(data, size.to_u64())?
+    let raw = c.read_slice(data, size.to_u64())?
+    // A stuffed zero may straddle an optional field and the content.
+    if version is .V4 && (flags.unsynchronisation || tag_unsynch) {
+        audio_metadata.internal.check_alloc(raw.len(), options.max_allocation_size)?
+        let decoded = unsynchronize_bytes(raw)
+        return decode_frame(decoded.view_of(), move frame_id, flags, version, options)?
+    }
+    decode_frame(raw, move frame_id, flags, version, options)?
+}
+
+priv fn decode_frame(
+    frame_bytes: [u8],
+    move frame_id: FrameId,
+    initial_flags: FrameFlags,
+    version: Version,
+    options: audio_metadata.ParseOptions
+) -> ParsedFrame fails { audio_metadata.Error } {
+    let flags = initial_flags
     let bc = audio_metadata.internal.Cursor.new(frame_bytes)
-    let rem_size = size
+    let rem_size = frame_bytes.len()
 
     // Extra header fields indicated by flags:
     // - ID3v2.3 (§3.3.1): decompressed_size (4B BE u32) -> encryption (1B) -> grouping_identity (1B)
@@ -244,26 +255,19 @@ priv fn read_one_frame(
         return .Skip
     }
 
-    audio_metadata.internal.check_alloc(rem_size.to_u64(), options.max_allocation_size)?
+    audio_metadata.internal.check_alloc(rem_size, options.max_allocation_size)?
     let body = bc.read_to_end_slice(frame_bytes)
 
-    // Pipeline: unsynchronisation -> encryption check -> decompression -> parse content
-    let do_frame_unsynch = (version is .V4) && (flags.unsynchronisation || tag_unsynch)
-    let processed: Vec<u8> = if do_frame_unsynch {
-        unsynchronize_bytes(body)
-    } else {
-        audio_metadata.internal.slice_to_vec(body)
-    }
-
     if flags.encryption.is_some() {
-        return .Next { frame: .Binary { id: frame_id, flags, data: processed } }
+        return .Next { frame: .Binary { id: frame_id, flags, data: audio_metadata.internal.slice_to_vec(body) } }
     }
 
+    let processed: Vec<u8> = []
     if flags.compression {
         let max_out = if options.max_allocation_size > 0 { options.max_allocation_size } else { 16_777_216 }
         let inflate_opts = std.compress.deflate.Options { max_out, ..std.compress.deflate.Options.default() }
         let inflated = try {
-            std.compress.deflate.inflate_zlib(processed.view_of(), inflate_opts)?
+            std.compress.deflate.inflate_zlib(body, inflate_opts)?
         } catch {
             _ => {
                 if options.parsing_mode is .Strict {
@@ -275,7 +279,8 @@ priv fn read_one_frame(
         processed = inflated
     }
 
-    let content_res = try parse_frame_content(processed.view_of(), frame_id, flags, version, options.parsing_mode)
+    let content = if flags.compression { processed.view_of() } else { body }
+    let content_res = try parse_frame_content(content, frame_id, flags, version, options.parsing_mode)
     match content_res {
         .Ok(.Some(frame)) => .Next { frame }
         .Ok(.None) => .Skip

@@ -38,33 +38,31 @@ pub fn FileType.primary_tag_type(ft: FileType) -> TagType {
 pub fn FileType.tag_support(ft: FileType, tag_type: TagType) -> TagSupport {
     match tag_type {
         .Ape => match ft {
-            .Ape | .Mpeg | .Mpc | .WavPack => .ReadWrite
+            .Ape | .Mpeg | .Mpc | .WavPack => .ReadOnly
             _ => .Unsupported
         }
         .Id3v1 => match ft {
-            .Aac | .Ape | .Mpeg | .WavPack => .ReadWrite
-            .Mpc => .ReadOnly
+            .Aac | .Ape | .Mpeg | .WavPack | .Mpc => .ReadOnly
             _ => .Unsupported
         }
         .Id3v2 => match ft {
-            .Aac | .Aiff | .Mpeg | .Wav => .ReadWrite
-            .Ape | .Flac | .Mpc => .ReadOnly
+            .Aac | .Aiff | .Mpeg | .Wav | .Ape | .Flac | .Mpc => .ReadOnly
             _ => .Unsupported
         }
         .Mp4Ilst => match ft {
-            .Mp4 => .ReadWrite
+            .Mp4 => .ReadOnly
             _ => .Unsupported
         }
         .VorbisComments => match ft {
-            .Flac | .Opus | .Vorbis | .Speex => .ReadWrite
+            .Flac | .Opus | .Vorbis | .Speex => .ReadOnly
             _ => .Unsupported
         }
         .RiffInfo => match ft {
-            .Wav => .ReadWrite
+            .Wav => .ReadOnly
             _ => .Unsupported
         }
         .AiffText => match ft {
-            .Aiff => .ReadWrite
+            .Aiff => .ReadOnly
             _ => .Unsupported
         }
     }
@@ -193,6 +191,19 @@ priv fn quick_type_guess(buf: [u8]) -> Option<FileType> {
     }
     if buf.len() >= 8 && buf[4] == 'f' && buf[5] == 't' && buf[6] == 'y' && buf[7] == 'p' {
         return .Some(.Mp4)
+    }
+    // Legacy Musepack has no magic. Require the complete header, VBR,
+    // a supported version, a one-frame block and a plausible frame count.
+    if buf.len() >= 32 {
+        let word = std.bytes.load_u32_le(buf, 0)
+        let version = (word >> 11) & 0x3FF
+        let count = std.bytes.load_u32_le(buf, 4)
+        if version >= 4 && version <= 6 && (word >> 22) == 0 && (word & 63) == 1 {
+            let frames = if version == 4 { count >> 16 } else { count }
+            if frames > 0 && (version == 6 || frames > 1) {
+                return .Some(.Mpc)
+            }
+        }
     }
     if (buf.len() >= 4 && buf[0] == 'M' && buf[1] == 'P' && buf[2] == 'C' && buf[3] == 'K')
         || (buf.len() >= 3 && buf[0] == 'M' && buf[1] == 'P' && buf[2] == '+') {

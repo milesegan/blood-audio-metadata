@@ -52,6 +52,7 @@ pub struct Properties {
 }
 
 pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.FileProperties {
+    if p.channels == 0 { return audio_metadata.FileProperties.empty() }
     let channel_mask: Option<audio_metadata.ChannelMask> = match p.channel_mode {
         .SingleChannel => .Some(audio_metadata.ChannelMask.mono())
         .Stereo | .JointStereo => .Some(audio_metadata.ChannelMask.stereo())
@@ -343,6 +344,7 @@ priv fn find_last_frame_header(data: [u8], first: FrameHeader, search_end: u64) 
 
 /// Read an MPEG (MP1/MP2/MP3) file from raw bytes.
 pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { audio_metadata.Error } {
+    let tags = audio_metadata.id3v2.TagMerger {}
     let file = File {}
     let c = audio_metadata.internal.Cursor.new(data)
 
@@ -355,16 +357,10 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
 
     while c.remaining() >= 4 {
         if data[c.pos] == 'I' && data[c.pos + 1] == 'D' && data[c.pos + 2] == '3' {
-            let hdr = audio_metadata.id3v2.parse_header(mut c, data)?
+            let hdr = audio_metadata.id3v2.read_header(mut c, data, options.read_tags)?
             if options.read_tags {
                 let id3 = audio_metadata.id3v2.parse(mut c, data, hdr, options)?
-                if file.id3v2_tag is .Some(_) {
-                    let .Some(existing) = std.mem.take(mut file.id3v2_tag) else { continue }
-                    existing.append_frames(move id3)
-                    file.id3v2_tag = .Some(existing)
-                } else {
-                    file.id3v2_tag = .Some(id3)
-                }
+                tags.merge(move id3)
             } else {
                 audio_metadata.id3v2.skip(mut c, hdr, options.parsing_mode)?
             }
@@ -384,41 +380,39 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
         }
 
         first_frame = find_first_mpeg_frame(data, c.pos, data.len())
-        if first_frame is .Some((_, frame_off)) {
-            // If no ID3v2 was found at 0, scan junk window before first frame (non-strict)
-            if file.id3v2_tag.is_none() && !(options.parsing_mode is .Strict) && frame_off > 0 {
-                let win = if frame_off < options.max_junk_bytes { frame_off } else { options.max_junk_bytes }
-                let idx = std.bytes.find(data, 0, win, b"ID3")
-                if idx < win && idx + 10 <= frame_off {
-                    let ic = audio_metadata.internal.Cursor.at(data, idx)
-                    let hdr_res = try audio_metadata.id3v2.parse_header(mut ic, data)
-                    if hdr_res is .Ok(hdr) {
-                        let tag_end = idx + hdr.full_tag_size()
-                        if options.read_tags {
-                            let id3_res = try audio_metadata.id3v2.parse(mut ic, data, hdr, options)
-                            if id3_res is .Ok(id3) {
-                                file.id3v2_tag = .Some(id3)
-                            }
+        break
+    }
+    file.id3v2_tag = tags.finish()
+
+    if first_frame is .Some((_, frame_off)) {
+        // If no ID3v2 was found at 0, scan junk window before first frame (non-strict)
+        if file.id3v2_tag.is_none() && !(options.parsing_mode is .Strict) && frame_off > 0 {
+            let win = if frame_off < options.max_junk_bytes { frame_off } else { options.max_junk_bytes }
+            let idx = std.bytes.find(data, 0, win, b"ID3")
+            if idx < win && idx + 10 <= frame_off {
+                let ic = audio_metadata.internal.Cursor.at(data, idx)
+                let hdr_res = try audio_metadata.id3v2.read_header(mut ic, data, options.read_tags)
+                if hdr_res is .Ok(hdr) {
+                    let tag_end = idx + hdr.full_tag_size()
+                    if options.read_tags {
+                        let id3_res = try audio_metadata.id3v2.parse(mut ic, data, hdr, options)
+                        if id3_res is .Ok(id3) {
+                            file.id3v2_tag = .Some(id3)
                         }
-                        if tag_end > frame_off && tag_end <= data.len() {
-                            first_frame = find_first_mpeg_frame(data, tag_end, data.len())
-                        }
+                    }
+                    if tag_end > frame_off && tag_end <= data.len() {
+                        first_frame = find_first_mpeg_frame(data, tag_end, data.len())
                     }
                 }
             }
         }
-        break
     }
 
     // Trailing tags: ID3v1 -> Lyrics3v2 -> APEv2
     let audio_end = data.len()
-    let id3v1_res = audio_metadata.id3v1.find(data, audio_end, options.parsing_mode)?
-    if id3v1_res.0 is .Some(v1) {
-        if options.read_tags {
-            file.id3v1_tag = .Some(v1)
-        }
-        audio_end = id3v1_res.1
-    }
+    let id3v1_res = audio_metadata.id3v1.find_with_options(data, audio_end, options)?
+    file.id3v1_tag = id3v1_res.0
+    audio_end = id3v1_res.1
 
     let lyrics3_sz = audio_metadata.internal.find_lyrics3v2_size(data, audio_end)
     if lyrics3_sz <= audio_end {

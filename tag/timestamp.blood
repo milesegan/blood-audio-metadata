@@ -158,6 +158,9 @@ pub fn Timestamp.parse(input: [u8], parse_mode: ParsingMode) -> Option<Timestamp
     }
 
     if parse_mode is .Strict {
+        if at != slice.len() {
+            fail Error.bad_timestamp("Unexpected trailing timestamp data")
+        }
         ts.verify()?
     }
     .Some(ts)
@@ -231,7 +234,7 @@ pub fn Timestamp.verify(ts: Timestamp) fails { Error } {
         fail Error.bad_timestamp("Timestamp month out of range (1..=12)")
     }
     if ts.day is .Some(d) {
-        if ts.month.is_none() || std.time.Day.check(d).is_none() {
+        if std.time.Day.check(d).is_none() || ts.to_std_date().is_none() {
             fail Error.bad_timestamp("Timestamp day invalid")
         }
     }

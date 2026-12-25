@@ -211,61 +211,54 @@ pub fn Frame.is_empty_content(f: Frame) -> bool {
     }
 }
 
+// Keep the index local to a parse or merge. Callers can edit Tag.frames directly.
+@derive(Eq, Hash)
+priv enum FrameKey {
+    Single { id: str }
+    Named { id: str, name: str }
+    Language { id: str, language: [u8; 3], description: str }
+    Picture { kind: audio_metadata.PictureType, description: Option<str> }
+    Private { owner: str, data: Vec<u8> }
+    Binary { id: str, data: Vec<u8> }
+}
+
+priv fn frame_key(frame: Frame) -> FrameKey {
+    let id = frame.id_str()
+    match frame {
+        .UserText { description, .. } | .UserUrl { description, .. } =>
+            .Named { id, name: description.clone() }
+        .Comment { language, description, .. } | .UnsynchronizedText { language, description, .. } =>
+            .Language { id, language, description: description.clone() }
+        .Picture { picture, .. } => .Picture { kind: picture.pic_type, description: picture.description.clone() }
+        .Popularimeter { email, .. } => .Named { id, name: email.clone() }
+        .UniqueFileIdentifier { owner, .. } => .Named { id, name: owner.clone() }
+        .Private { owner, data, .. } => .Private { owner: owner.clone(), data: data.clone() }
+        .Url { content, .. } if id == "WOAR" || id == "WCOM" => .Named { id, name: content.clone() }
+        .Binary { data, .. } => .Binary { id, data: data.clone() }
+        _ => .Single { id }
+    }
+}
+
 /// Check if two frames have the same identity key for replacement/deduplication.
 pub fn Frame.same_key(a: Frame, b: Frame) -> bool {
-    let id_a = a.id_str()
-    let id_b = b.id_str()
-    if id_a != id_b {
-        return false
-    }
-    match a {
-        .UserText { description: da, .. } => match b {
-            .UserText { description: db, .. } => da == db
-            _ => false
+    a.id_str() == b.id_str() && frame_key(a) == frame_key(b)
+}
+
+/// Temporary index for merging consecutive ID3 tags in file order.
+priv struct FrameIndex {
+    positions: Map<FrameKey, u64> = Map.new()
+}
+
+priv fn add_indexed_frame(mut index: FrameIndex, mut tag: Tag, move frame: Frame, keep_nonempty: bool) {
+    let key = frame_key(frame)
+    if index.positions.lookup(key) is .Some(pos) {
+        if keep_nonempty && frame.is_empty_content() && !tag.frames[pos].is_empty_content() {
+            return
         }
-        .UserUrl { description: da, .. } => match b {
-            .UserUrl { description: db, .. } => da == db
-            _ => false
-        }
-        .Comment { language: la, description: da, .. } => match b {
-            .Comment { language: lb, description: db, .. } => la == lb && da == db
-            _ => false
-        }
-        .UnsynchronizedText { language: la, description: da, .. } => match b {
-            .UnsynchronizedText { language: lb, description: db, .. } => la == lb && da == db
-            _ => false
-        }
-        .Picture { picture: pa, .. } => match b {
-            .Picture { picture: pb, .. } => pa.description == pb.description && pa.pic_type == pb.pic_type
-            _ => false
-        }
-        .Popularimeter { email: ea, .. } => match b {
-            .Popularimeter { email: eb, .. } => ea == eb
-            _ => false
-        }
-        .UniqueFileIdentifier { owner: oa, .. } => match b {
-            .UniqueFileIdentifier { owner: ob, .. } => oa == ob
-            _ => false
-        }
-        .Private { owner: oa, data: da, .. } => match b {
-            .Private { owner: ob, data: db, .. } => oa == ob && da == db
-            _ => false
-        }
-        .Url { id: ida, content: ca, .. } => {
-            if ida.as_str() == "WOAR" || ida.as_str() == "WCOM" {
-                match b {
-                    .Url { content: cb, .. } => ca == cb
-                    _ => false
-                }
-            } else {
-                true
-            }
-        }
-        .Binary { data: da, .. } => match b {
-            .Binary { data: db, .. } => da == db
-            _ => false
-        }
-        _ => true
+        let _ = std.mem.replace(mut tag.frames[pos], move frame)
+    } else {
+        index.positions.insert(move key, tag.frames.len())
+        tag.frames.push(move frame)
     }
 }
 
@@ -314,10 +307,39 @@ pub fn Tag.insert(mut t: Tag, move frame: Frame) -> Option<Frame> {
     .None
 }
 
-pub fn Tag.append_frames(mut t: Tag, move other: Tag) {
-    for f in move other.frames {
-        let _ = t.insert(move f)
+priv fn FrameIndex.append(mut index: FrameIndex, mut tag: Tag, move other: Tag) {
+    if index.positions.is_empty() {
+        for i in 0..tag.frames.len() {
+            index.positions.insert(frame_key(tag.frames[i]), i)
+        }
     }
+    for frame in move other.frames {
+        add_indexed_frame(mut index, mut tag, move frame, false)
+    }
+}
+
+pub fn Tag.append_frames(mut t: Tag, move other: Tag) {
+    let index = FrameIndex {}
+    index.append(mut t, move other)
+}
+
+/// Collect consecutive tags without rescanning previously merged frames.
+pub struct TagMerger {
+    index: FrameIndex = FrameIndex {}
+    tag: Option<Tag> = .None
+}
+
+pub fn TagMerger.merge(mut merger: TagMerger, move other: Tag) {
+    if std.mem.take(mut merger.tag) is .Some(existing) {
+        merger.index.append(mut existing, move other)
+        merger.tag = .Some(existing)
+    } else {
+        merger.tag = .Some(other)
+    }
+}
+
+pub fn TagMerger.finish(move merger: TagMerger) -> Option<Tag> {
+    merger.tag
 }
 
 pub fn Tag.remove_by_id(mut t: Tag, id: str) -> Option<Frame> {

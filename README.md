@@ -78,11 +78,9 @@ let wav = audio_metadata.wav.read(wav_bytes, audio_metadata.ParseOptions.new())?
 
 ## Development
 
-```sh
-blood check
-blood test
-blood lint
-```
+Run `make check` from the package root (requires Blood and Python 3). This is the default verification command. It runs the compiler checks, lint with naming checks enabled, and the test suite with both guard orientations. Any compiler or lint warning fails the command.
+
+Blood 0.0.23 runs lint separately from `blood check`. Use `make check` for the complete warning policy. The library has no ambient host capabilities. Callers supply filesystem access for path reads, and tests have filesystem access for fixtures.
 
 ## Credits
 

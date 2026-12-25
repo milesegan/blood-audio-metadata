@@ -51,6 +51,18 @@ pub fn read_packets(
     count: std.NonZeroU64,
     max_alloc: u64
 ) -> (PageHeader, Vec<Vec<u8>>, u64) fails { audio_metadata.Error } ensures { res => res.1.len() >= count } {
+    let result = collect_packets(data, count, max_alloc, true)?
+    (result.0, result.1, result.2)
+}
+
+// Count skipped comment bytes for bitrate calculations without buffering them.
+priv fn collect_packets(
+    data: [u8],
+    count: std.NonZeroU64,
+    max_alloc: u64,
+    keep_comments: bool
+) -> (PageHeader, Vec<Vec<u8>>, u64, u64) fails { audio_metadata.Error } {
+    let header_bytes: u64 = 0
     let c = audio_metadata.internal.Cursor.new(data)
     let first_hdr = read_page_header(mut c, data)?
     let packets: Vec<Vec<u8>> = []
@@ -65,11 +77,18 @@ pub fn read_packets(
         for i in 0..segs.len() {
             let seg_len = segs[i].to_u64()
             if seg_len > c.remaining() {
+                if !keep_comments && packets.len() == 1 {
+                    return (first_hdr, packets, c.pos, header_bytes)
+                }
                 fail audio_metadata.Error.ogg_page("Truncated Ogg page segment")
             }
-            audio_metadata.internal.check_alloc(cur_packet.len() + seg_len, max_alloc)?
-            let chunk = c.read_slice(data, seg_len)?
-            cur_packet.push_bytes(chunk)
+            header_bytes += seg_len
+            if !keep_comments && packets.len() == 1 {
+                c.skip(seg_len)?
+            } else {
+                audio_metadata.internal.check_alloc(cur_packet.len() + seg_len, max_alloc)?
+                cur_packet.push_bytes(c.read_slice(data, seg_len)?)
+            }
             if seg_len < 255 {
                 let pkt = std.bytes.Bytes.into_vec(move cur_packet)
                 cur_packet = std.bytes.Bytes.new()
@@ -102,10 +121,10 @@ pub fn read_packets(
         }
     }
 
-    if packets.len() < count {
+    if packets.len() < count && (keep_comments || packets.is_empty()) {
         fail audio_metadata.Error.ogg_page("Not enough Ogg packets in stream")
     }
-    (first_hdr, packets, c.pos)
+    (first_hdr, packets, c.pos, header_bytes)
 }
 
 /// Scan backwards from the end of `data` to locate the last valid Ogg page header.
@@ -178,7 +197,7 @@ pub fn VorbisFile.to_tagged_file(f: VorbisFile) -> audio_metadata.TaggedFile {
 
 /// Read an Ogg Vorbis file from raw bytes.
 pub fn read_vorbis(data: [u8], options: audio_metadata.ParseOptions) -> VorbisFile fails { audio_metadata.Error } {
-    let res = read_packets(data, 2, options.max_allocation_size)?
+    let res = collect_packets(data, 2, options.max_allocation_size, options.read_tags)?
     let first_hdr = res.0
     let packets = res.1
 
@@ -286,7 +305,7 @@ pub fn OpusFile.to_tagged_file(f: OpusFile) -> audio_metadata.TaggedFile {
 
 /// Read an Ogg Opus file from raw bytes.
 pub fn read_opus(data: [u8], options: audio_metadata.ParseOptions) -> OpusFile fails { audio_metadata.Error } {
-    let res = read_packets(data, 2, options.max_allocation_size)?
+    let res = collect_packets(data, 2, options.max_allocation_size, options.read_tags)?
     let first_hdr = res.0
     let packets = res.1
 
@@ -335,7 +354,7 @@ pub fn read_opus(data: [u8], options: audio_metadata.ParseOptions) -> OpusFile f
                 let length_ms = audio_metadata.internal.mul_div_round_u64(total_samples, 1000, 48000)
                 duration = audio_metadata.internal.duration_from_millis_clamped(length_ms)
                 if length_ms > 0 {
-                    let header_size = id_pkt.len() + packets[1].len()
+                    let header_size = res.3
                     let stream_len = if data.len() > header_size { data.len() - header_size } else { 0 }
                     overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(data.len(), 8, length_ms))
                     audio_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(stream_len, 8, length_ms))
@@ -402,7 +421,7 @@ pub fn SpeexFile.to_tagged_file(f: SpeexFile) -> audio_metadata.TaggedFile {
 
 /// Read an Ogg Speex file from raw bytes.
 pub fn read_speex(data: [u8], options: audio_metadata.ParseOptions) -> SpeexFile fails { audio_metadata.Error } {
-    let res = read_packets(data, 2, options.max_allocation_size)?
+    let res = collect_packets(data, 2, options.max_allocation_size, options.read_tags)?
     let first_hdr = res.0
     let packets = res.1
 
@@ -433,7 +452,7 @@ pub fn read_speex(data: [u8], options: audio_metadata.ParseOptions) -> SpeexFile
         let nominal_bitrate = std.bytes.load_i32_le(id_pkt, 52)
         let vbr = std.bytes.load_u32_le(id_pkt, 60) == 1
 
-        let meta_len = id_pkt.len() + packets[1].len()
+        let meta_len = res.3
         let stream_len = if data.len() > meta_len { data.len() - meta_len } else { 0 }
 
         let length_ms: u64 = 0

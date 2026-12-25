@@ -114,21 +114,16 @@ pub fn parse_streaminfo(
 
 /// Read a FLAC file from raw bytes.
 pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { audio_metadata.Error } {
+    let tags = audio_metadata.id3v2.TagMerger {}
     let c = audio_metadata.internal.Cursor.new(data)
     let file = File {}
 
     // Optional leading ID3v2 tag(s) (non-standard but exists in the wild)
     while c.remaining() >= 10 && data[c.pos] == 'I' && data[c.pos + 1] == 'D' && data[c.pos + 2] == '3' {
-        let hdr = audio_metadata.id3v2.parse_header(mut c, data)?
+        let hdr = audio_metadata.id3v2.read_header(mut c, data, options.read_tags)?
         if options.read_tags {
             let id3 = audio_metadata.id3v2.parse(mut c, data, hdr, options)?
-            if file.id3v2_tag is .Some(_) {
-                let .Some(existing) = std.mem.take(mut file.id3v2_tag) else { continue }
-                existing.append_frames(move id3)
-                file.id3v2_tag = .Some(existing)
-            } else {
-                file.id3v2_tag = .Some(id3)
-            }
+            tags.merge(move id3)
         } else {
             audio_metadata.id3v2.skip(mut c, hdr, options.parsing_mode)?
         }
@@ -152,6 +147,9 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
         fail audio_metadata.Error.file_decoding(.Flac, "File has an invalid STREAMINFO block size")
     }
     let streaminfo_slice = c.read_slice(data, first_len)?
+    if options.parsing_mode is .Strict {
+        validate_streaminfo(streaminfo_slice)?
+    }
 
     // Walk remaining metadata blocks
     while !last_block && c.remaining() >= 4 {
@@ -201,5 +199,22 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
         file.properties = parse_streaminfo(streaminfo_slice, stream_length, data.len())?
     }
 
+    file.id3v2_tag = tags.finish()
     file
+}
+
+/// Validate the mandatory fixed-size STREAMINFO fields before decoding properties.
+pub fn validate_streaminfo(info: [u8]) fails { audio_metadata.Error } {
+    if info.len() != 34 {
+        fail audio_metadata.Error.file_decoding(.Flac, "STREAMINFO must contain exactly 34 bytes")
+    }
+    let min_block = std.bytes.load_u16_be(info, 0)
+    let max_block = std.bytes.load_u16_be(info, 2)
+    let min_frame = std.bytes.load_u24_be(info, 4)
+    let max_frame = std.bytes.load_u24_be(info, 7)
+    let packed = std.bytes.load_u32_be(info, 10)
+    if min_block < 16 || max_block < min_block || (max_frame != 0 && min_frame > max_frame)
+        || (packed >> 12) == 0 || ((packed >> 4) & 31) < 3 {
+        fail audio_metadata.Error.file_decoding(.Flac, "Invalid STREAMINFO field range")
+    }
 }

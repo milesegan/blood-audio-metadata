@@ -22,11 +22,11 @@ namespace audio_metadata
 /// - MP4 iTunes-style ilst
 /// - RIFF INFO
 /// - AIFF Text Chunks
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 
 /// Read an audio buffer with an explicit `FileType` and `ParseOptions`.
 pub fn read_bytes_as(data: [u8], file_type: FileType, options: ParseOptions) -> TaggedFile fails { Error } {
-    match file_type {
+    let file = match file_type {
         .Aac => audio_metadata.aac.read(data, options)?.to_tagged_file()
         .Aiff => audio_metadata.aiff.read(data, options)?.to_tagged_file()
         .Ape => audio_metadata.ape.read(data, options)?.to_tagged_file()
@@ -40,6 +40,10 @@ pub fn read_bytes_as(data: [u8], file_type: FileType, options: ParseOptions) -> 
         .Wav => audio_metadata.wav.read(data, options)?.to_tagged_file()
         .WavPack => audio_metadata.wavpack.read(data, options)?.to_tagged_file()
     }
+    if !options.read_properties {
+        file.properties = FileProperties.empty()
+    }
+    file
 }
 
 /// Read tags and properties from a byte slice by guessing the file format from its contents.

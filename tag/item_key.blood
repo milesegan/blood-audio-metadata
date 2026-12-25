@@ -73,6 +73,7 @@ pub enum ItemKey {
     Lyricist
     MixDj
     MixEngineer
+    /// One TMCL pair per item. The description names the instrument and the text names the performer.
     MusicianCredits
     Performer
     Producer

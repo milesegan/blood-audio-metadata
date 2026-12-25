@@ -52,7 +52,7 @@ pub fn ChannelMask.bitand(a: ChannelMask, b: ChannelMask) -> ChannelMask {
 /// Valid channel count for standard Opus channel mapping families 0 and 1 (`1..=8`).
 pub type OpusChannels = u8 where self >= 1 && self <= 8
 
-/// Valid channel count for standard MPEG-4 / AAC channel configurations (`1..=7`).
+/// Standard MPEG-4 / AAC channel configuration code (`1..=7`).
 pub type Mp4Channels = u8 where self >= 1 && self <= 7
 
 /// Create a channel mask from a validated Opus channel count (RFC 7845 section 5.1.1.2).
@@ -70,17 +70,17 @@ pub fn ChannelMask.from_opus_channels(channels: OpusChannels) -> ChannelMask {
     }
 }
 
-/// Create a channel mask from a validated MP4 / AAC channel count.
+/// Create a channel mask from a validated MP4 / AAC configuration code.
 pub fn ChannelMask.from_mp4_channels(channels: Mp4Channels) -> ChannelMask {
     let ls = ChannelMask.linear_surround().bits
     match channels {
         1 => ChannelMask.mono()
         2 => ChannelMask.stereo()
         3 => ChannelMask { bits: ls }
-        4 => ChannelMask { bits: CHANNEL_FRONT_LEFT.bits | CHANNEL_FRONT_RIGHT.bits | CHANNEL_BACK_LEFT.bits | CHANNEL_BACK_RIGHT.bits }
+        4 => ChannelMask { bits: ls | CHANNEL_BACK_CENTER.bits }
         5 => ChannelMask { bits: ls | CHANNEL_BACK_LEFT.bits | CHANNEL_BACK_RIGHT.bits }
         6 => ChannelMask { bits: ls | CHANNEL_BACK_LEFT.bits | CHANNEL_BACK_RIGHT.bits | CHANNEL_LOW_FREQUENCY.bits }
-        _ => ChannelMask { bits: ls | CHANNEL_SIDE_LEFT.bits | CHANNEL_SIDE_RIGHT.bits | CHANNEL_BACK_LEFT.bits | CHANNEL_BACK_RIGHT.bits | CHANNEL_LOW_FREQUENCY.bits }
+        _ => ChannelMask { bits: ls | CHANNEL_FRONT_LEFT_OF_CENTER.bits | CHANNEL_FRONT_RIGHT_OF_CENTER.bits | CHANNEL_BACK_LEFT.bits | CHANNEL_BACK_RIGHT.bits | CHANNEL_LOW_FREQUENCY.bits }
     }
 }
 

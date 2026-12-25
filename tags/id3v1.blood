@@ -266,12 +266,18 @@ pub fn parse(bytes: [u8], parse_mode: audio_metadata.ParsingMode) -> Tag fails {
 /// Inspect the last 128 bytes of a file buffer for an ID3v1 tag.
 /// Returns `(.Some(tag), new_end_offset)` if found, or `(.None, end_offset)` otherwise.
 pub fn find(data: [u8], end: u64, parse_mode: audio_metadata.ParsingMode) -> (Option<Tag>, u64) fails { audio_metadata.Error } {
+    find_with_options(data, end, audio_metadata.ParseOptions { parsing_mode: parse_mode })?
+}
+
+/// Locate the trailer even when its fields are not requested.
+pub fn find_with_options(data: [u8], end: u64, options: audio_metadata.ParseOptions) -> (Option<Tag>, u64) fails { audio_metadata.Error } {
     if end < 128 || end > data.len() {
         return (.None, end)
     }
     let start = end - 128
     if data[start] == 'T' && data[start + 1] == 'A' && data[start + 2] == 'G' {
-        let tag = parse(data[start..end], parse_mode)?
+        if !options.read_tags { return (.None, start) }
+        let tag = parse(data[start..end], options.parsing_mode)?
         return (.Some(tag), start)
     }
     (.None, end)

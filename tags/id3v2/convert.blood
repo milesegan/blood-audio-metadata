@@ -130,28 +130,17 @@ pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
                 }
             }
             .Comment { language, description, content, .. } => {
-                let parts = content.split("\0")
-                for p in parts {
-                    let item = audio_metadata.TagItem {
-                        lang: language,
-                        description: description.clone(),
-                        item_key: .Comment,
-                        item_value: .Text { value: p.clone() }
-                    }
-                    tag.push_item(move item)
-                }
+                // COMM and USLT each describe one text, even with embedded NULs.
+                tag.push_item(audio_metadata.TagItem {
+                    lang: language, description: description.clone(), item_key: .Comment,
+                    item_value: .Text { value: content.clone() }
+                })
             }
             .UnsynchronizedText { language, description, content, .. } => {
-                let parts = content.split("\0")
-                for p in parts {
-                    let item = audio_metadata.TagItem {
-                        lang: language,
-                        description: description.clone(),
-                        item_key: .Lyrics,
-                        item_value: .Text { value: p.clone() }
-                    }
-                    tag.push_item(move item)
-                }
+                tag.push_item(audio_metadata.TagItem {
+                    lang: language, description: description.clone(), item_key: .Lyrics,
+                    item_value: .Text { value: content.clone() }
+                })
             }
             .Picture { picture, .. } => {
                 tag.push_picture(picture.clone())
@@ -170,7 +159,13 @@ pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
                 tag.push_text(.Popularimeter, popm.to_str())
             }
             .KeyValue { id, pairs, .. } => {
-                if id.as_str() == "TIPL" {
+                if id.as_str() == "TMCL" {
+                    for pair in pairs {
+                        let item = audio_metadata.TagItem.text(.MusicianCredits, pair.1)
+                        item.description = pair.0.clone()
+                        tag.push_item(move item)
+                    }
+                } else if id.as_str() == "TIPL" {
                     for j in 0..pairs.len() {
                         let k = pairs[j].0
                         let v = pairs[j].1

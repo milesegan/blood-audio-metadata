@@ -178,6 +178,7 @@ pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
 
 /// Read a WAV (RIFF WAVE) file from raw bytes.
 pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { audio_metadata.Error } {
+    let tags = audio_metadata.id3v2.TagMerger {}
     if data.len() < 12 {
         fail audio_metadata.Error.file_decoding(.Wav, "WAV file is too short")
     }
@@ -195,7 +196,6 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
     let total_samples: u32 = 0
 
     let riff_info = RiffInfoList.new()
-    let id3v2_tag: Option<audio_metadata.id3v2.Tag> = .None
 
     let pos: u64 = 12
     while pos + 8 <= data.len() {
@@ -235,18 +235,13 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
             let ic = audio_metadata.internal.Cursor.new(chunk_slice)
             let hdr = audio_metadata.id3v2.parse_header(mut ic, chunk_slice)?
             let parsed = audio_metadata.id3v2.parse(mut ic, chunk_slice, hdr, options)?
-            if id3v2_tag is .Some(_) {
-                let .Some(existing) = std.mem.take(mut id3v2_tag) else { pos = next_pos; continue }
-                existing.append_frames(move parsed)
-                id3v2_tag = .Some(existing)
-            } else {
-                id3v2_tag = .Some(parsed)
-            }
+            tags.merge(move parsed)
         }
 
         pos = next_pos
     }
 
+    let id3v2_tag = tags.finish()
     let properties = if options.read_properties {
         if !has_fmt {
             fail audio_metadata.Error.file_decoding(.Wav, "File does not contain a valid \"fmt \" chunk")

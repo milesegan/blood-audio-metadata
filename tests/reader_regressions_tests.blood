@@ -1,0 +1,359 @@
+namespace audio_metadata
+
+priv fn push_synchsafe(mut buf: std.bytes.Bytes, n: u64) {
+    let shifts: [u64; 4] = [21, 14, 7, 0]
+    for shift in shifts {
+        buf.push_byte(((n >> shift) & 127).to_u8())
+    }
+}
+
+priv fn push_frame(mut buf: std.bytes.Bytes, id: str, flags: u16, body: [u8]) {
+    buf.push_str(id)
+    push_synchsafe(mut buf, body.len())
+    buf.push_u16_be(flags)
+    buf.push_bytes(body)
+}
+
+priv fn parse_frames(frames: [u8]) -> audio_metadata.id3v2.Tag fails { Error } {
+    let raw = std.bytes.Bytes.new()
+    raw.push_bytes(b"ID3\x04\0\0")
+    push_synchsafe(mut raw, frames.len())
+    raw.push_bytes(frames)
+    let c = audio_metadata.internal.Cursor.new(raw.view_of())
+    let hdr = audio_metadata.id3v2.parse_header(mut c, raw.view_of())?
+    audio_metadata.id3v2.parse(mut c, raw.view_of(), hdr, ParseOptions.new())?
+}
+
+test "COMM and USLT keep one description each with embedded NULs" {
+    let body = std.bytes.Bytes.new()
+    body.push_bytes(b"\x03eng")
+    for _ in 0..1024 { body.push_byte('D') }
+    for _ in 0..1024 { body.push_bytes(b"\0x") }
+    let frames = std.bytes.Bytes.new()
+    push_frame(mut frames, "COMM", 0, body.view_of())
+    push_frame(mut frames, "USLT", 0, body.view_of())
+    let tag = parse_frames(frames.view_of())?.to_tag()
+    assert tag.item_count() == 2
+    for i in 0..2 {
+        assert tag.items[i].description.len() == 1024
+        assert tag.items[i].lang == ['e', 'n', 'g']
+    }
+    let .Some(comment) = tag.comment() else { assert false; return }
+    assert comment.len() == 2047 && comment.byte(1) == 0
+    assert tag.get_string(.Lyrics) == .Some(comment)
+}
+
+test "ADTS uses complete frames and raw block counts independently of tags" {
+    let raw = std.bytes.Bytes.new()
+    raw.push_bytes(b"ID3\x04\0\0\0\0\0\0")
+    // 48 kHz stereo. 100 bytes with one block, then 300 bytes with two.
+    raw.push_bytes([0xFF, 0xF1, 0x4C, 0x80, 12, 0x9F, 0xFC])
+    for _ in 0..93 { raw.push_byte(0) }
+    raw.push_bytes([0xFF, 0xF1, 0x4C, 0x80, 37, 0x9F, 0xFD])
+    for _ in 0..293 { raw.push_byte(0) }
+    let file = read_from_bytes(raw.view_of())?
+    assert file.properties.duration_ms() == 64
+    assert file.properties.audio_bitrate == .Some(50)
+    assert file.properties.overall_bitrate == .Some(51)
+    let last = read_from_bytes(raw.view_of()[110..])?
+    assert last.properties.duration_ms() == 43
+}
+
+test "ADTS channel configuration seven represents eight speakers" {
+    let file = read_from_bytes([0xFF, 0xF1, 0x4D, 0xC0, 1, 0x1F, 0xFC, 0])?
+    assert file.properties.channels == .Some(8)
+    assert file.properties.channel_mask == .Some(ChannelMask.from_mp4_channels(7))
+    assert audio_metadata.aac.channel_layout(12).0 == 8
+    assert audio_metadata.aac.channel_layout(11).0 == 7
+    assert audio_metadata.aac.channel_layout(0).1.is_none()
+}
+
+test "ID3v2.4 reverses unsynchronisation across the grouping boundary" {
+    let frames = std.bytes.Bytes.new()
+    push_frame(mut frames, "TIT2", 0x42, b"\xff\0\0Hello")
+    push_frame(mut frames, "TALB", 0, b"\0Next")
+    let tag = parse_frames(frames.view_of())?.to_tag()
+    assert tag.title() == .Some("Hello")
+    assert tag.get_strings(.TrackTitle).len() == 1
+    assert tag.album() == .Some("Next")
+}
+
+test "disabled properties are empty across all file types" {
+    provide { std.sys.Host } {
+        let options = ParseOptions.new().with_read_properties(false)
+        for name in ["full_test.mp3", "full_test.aac", "full_test.aiff", "full_test.ape",
+                    "full_test.flac", "m4a_codec_aac.m4a", "mpc_sv5.mpc", "full_test.ogg",
+                    "full_test.opus", "full_test.spx", "wav_format_pcm.wav", "full_test.wv"] {
+            let file = read_from_path_with("tests/assets/minimal/$name", options)?
+            assert file.properties == FileProperties.empty()
+        }
+        let mp3 = std.sys.Fs.read("tests/assets/minimal/full_test.mp3")?
+        assert audio_metadata.mpeg.read(mp3.view_of(), options)?.to_tagged_file().properties.is_empty()
+    }
+}
+
+test "disabled tags skip invalid ID3 fields and large Ogg comments" {
+    provide { std.sys.Host } {
+        let options = ParseOptions.new().with_read_tags(false).with_parsing_mode(.Strict)
+        let mp3 = std.sys.Fs.read("tests/assets/minimal/full_test.mp3")?
+        let raw = std.bytes.Bytes.new()
+        raw.push_bytes(b"ID3\x04\0\x40\0\0\0\0")
+        raw.push_bytes(mp3.view_of()[..mp3.len() - 128])
+        raw.push_str("TAG")
+        for _ in 0..125 { raw.push_byte(0) }
+        let file = read_from_bytes_with(raw.view_of(), options)?
+        assert !file.contains_tag()
+        assert file.properties.duration_ms() == 1464
+        let opus = std.sys.Fs.read("tests/assets/minimal/full_test.opus")?
+        let head = read_from_bytes_with(opus.view_of()[..47], options)?
+        assert head.properties.channels == .Some(2)
+        for name in ["full_test.opus", "full_test.ogg", "full_test.spx"] {
+            let path = "tests/assets/minimal/$name"
+            let reference = read_from_path(path)?
+            let limit: u64 = if name == "full_test.spx" { 80 } else { 32 }
+            let skipped = read_from_path_with(path, options.with_max_allocation_size(limit))?
+            assert !skipped.contains_tag()
+            assert skipped.properties == reference.properties
+        }
+    }
+}
+
+test "legacy Musepack detection works after ID3 and rejects unrelated data" {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Fs.read("tests/assets/minimal/mpc_sv5.mpc")?
+        let file = read_from_bytes(bytes.view_of())?
+        assert file.file_type == .Mpc
+        assert file.properties.duration_ms() == 26347
+        assert FileType.from_buffer(bytes.view_of()[31..]) == .Some(.Mpc)
+        let legacy = std.bytes.Bytes.new()
+        legacy.push_u32_le((4 << 11) | 1)
+        legacy.push_u32_le(12 << 16)
+        for _ in 0..24 { legacy.push_byte(0) }
+        assert read_from_bytes(legacy.view_of())?.file_type == .Mpc
+        let sv6 = std.bytes.Bytes.into_vec(move legacy)
+        sv6[1] = 6 << 3
+        assert read_from_bytes(sv6.view_of())?.file_type == .Mpc
+        let noise: Vec<u8> = Vec.filled(32, 0)
+        noise[1] = 0x28
+        assert FileType.from_buffer(noise.view_of()).is_none()
+    }
+}
+
+test "strict WavPack checks payload bounds even without extended metadata" {
+    let block = std.bytes.Bytes.new()
+    block.push_str("wvpk")
+    block.push_u32_le(1024)
+    block.push_u32_le(0x410)
+    block.push_u32_le(48000)
+    block.push_u32_le(0)
+    block.push_u32_le(48000)
+    block.push_u32_le(0x1801 | (10 << 23))
+    block.push_u32_le(0)
+    let strict = ParseOptions.new().with_parsing_mode(.Strict)
+    let result = try read_from_bytes_with(block.view_of(), strict)
+    assert result.is_err()
+    let stream = std.bytes.Bytes.new()
+    stream.push_str("wvpk")
+    stream.push_u32_le(24)
+    stream.push_bytes(block.view_of()[8..])
+    assert read_from_bytes_with(stream.view_of(), strict)?.properties.duration_ms() == 1000
+    stream.push_bytes(block.view_of())
+    let later = try read_from_bytes_with(stream.view_of(), strict)
+    assert later.is_err()
+}
+
+test "strict FLAC requires a complete STREAMINFO with valid fields" {
+    let strict = ParseOptions.new().with_parsing_mode(.Strict)
+    let sizes: [u64; 4] = [18, 33, 34, 35]
+    for size in sizes {
+        let data = std.bytes.Bytes.new()
+        data.push_str("fLaC")
+        data.push_u32_be(0x80000000 | size.to_u32())
+        data.push_u16_be(4096)
+        data.push_u16_be(4096)
+        for _ in 0..6 { data.push_byte(0) }
+        data.push_u32_be((48000 << 12) | (15 << 4))
+        for _ in 14..size { data.push_byte(0) }
+        let result = try read_from_bytes_with(data.view_of(), strict)
+        if size == 34 { assert result.is_ok() } else { assert result.is_err() }
+    }
+    let zeros: Vec<u8> = Vec.filled(34, 0)
+    let invalid_fields = try audio_metadata.flac.validate_streaminfo(zeros.view_of())
+    assert invalid_fields.is_err()
+    provide { std.sys.Host } {
+        let file = read_from_path_with("tests/assets/minimal/full_test.flac", strict)?
+        assert file.properties.sample_rate == .Some(48000)
+    }
+}
+
+test "TMCL preserves each instrument and performer in order" {
+    let frames = std.bytes.Bytes.new()
+    push_frame(mut frames, "TMCL", 0, b"\x03guitar\0Jane\0bass\0Alex")
+    let tag = parse_frames(frames.view_of())?.to_tag()
+    assert tag.get_strings(.MusicianCredits) == ["Jane", "Alex"]
+    assert tag.items[0].description == "guitar"
+    assert tag.items[1].description == "bass"
+}
+
+test "strict timestamps reject impossible dates and leftover characters" {
+    for value in ["2023-02-29", "2024-04-31", "20240101T120000ZZ"] {
+        let result = try Timestamp.parse(value, .Strict)
+        assert result.is_err()
+    }
+    assert Timestamp.parse("2024-02-29", .Strict)?.is_some()
+    assert Timestamp.parse("2024-02", .Strict)?.is_some()
+}
+
+test "all supported tag combinations advertise reading only" {
+    let kinds: Vec<TagType> = [.Id3v1, .Id3v2, .Ape, .Mp4Ilst, .AiffText, .RiffInfo, .VorbisComments]
+    for ext in EXTENSIONS {
+        let .Some(ft) = FileType.from_ext(ext) else { assert false; return }
+        assert ft.tag_support(ft.primary_tag_type()).is_readable()
+        for kind in kinds {
+            assert !ft.tag_support(kind).is_writable()
+        }
+    }
+    assert FileType.Mpeg.tag_support(.RiffInfo) == .Unsupported
+}
+
+priv fn push_atom(mut out: std.bytes.Bytes, name: str, payload: [u8]) {
+    out.push_u32_be((payload.len() + 8).to_u32())
+    out.push_str(name)
+    out.push_bytes(payload)
+}
+
+// A video track followed by 10 ms of audio, sharing two media-data atoms.
+priv fn multiplexed_mp4(table_type: str, fixed_or_width: u32, entries: [u8]) -> std.bytes.Bytes {
+    let sizes = std.bytes.Bytes.new()
+    sizes.push_u32_be(0)
+    sizes.push_u32_be(fixed_or_width)
+    sizes.push_u32_be(3)
+    sizes.push_bytes(entries)
+    let stbl = std.bytes.Bytes.new()
+    push_atom(mut stbl, table_type, sizes.view_of())
+    let minf = std.bytes.Bytes.new()
+    push_atom(mut minf, "stbl", stbl.view_of())
+    let header = std.bytes.Bytes.new()
+    for _ in 0..3 { header.push_u32_be(0) }
+    header.push_u32_be(48000)
+    header.push_u32_be(480)
+    header.push_u32_be(0)
+    let audio = std.bytes.Bytes.new()
+    push_atom(mut audio, "mdhd", header.view_of())
+    push_atom(mut audio, "hdlr", b"\0\0\0\0\0\0\0\0soun")
+    push_atom(mut audio, "minf", minf.view_of())
+    let video = std.bytes.Bytes.new()
+    push_atom(mut video, "hdlr", b"\0\0\0\0\0\0\0\0vide")
+    let vtrack = std.bytes.Bytes.new()
+    push_atom(mut vtrack, "mdia", video.view_of())
+    let atrack = std.bytes.Bytes.new()
+    push_atom(mut atrack, "mdia", audio.view_of())
+    let movie = std.bytes.Bytes.new()
+    push_atom(mut movie, "trak", vtrack.view_of())
+    push_atom(mut movie, "trak", atrack.view_of())
+    let raw = std.bytes.Bytes.new()
+    push_atom(mut raw, "ftyp", b"isom\0\0\0\0")
+    push_atom(mut raw, "moov", movie.view_of())
+    let data: Vec<u8> = Vec.filled(100, 0)
+    push_atom(mut raw, "mdat", data.view_of())
+    push_atom(mut raw, "mdat", data.view_of())
+    raw
+}
+
+test "MP4 audio bitrate counts only the selected track for stsz and stz2" {
+    // Three samples of 5, 10 and 15 bytes or three fixed 10-byte samples.
+    for raw in [
+        multiplexed_mp4("stsz", 10, b""),
+        multiplexed_mp4("stsz", 0, b"\0\0\0\x05\0\0\0\x0a\0\0\0\x0f"),
+        multiplexed_mp4("stz2", 4, b"\x5a\xf0"),
+        multiplexed_mp4("stz2", 8, b"\x05\x0a\x0f"),
+        multiplexed_mp4("stz2", 16, b"\0\x05\0\x0a\0\x0f")
+    ] {
+        let file = read_from_bytes(raw.view_of())?
+        assert file.properties.audio_bitrate == .Some(24)
+        assert file.properties.duration_ms() == 10
+    }
+    let truncated = multiplexed_mp4("stz2", 16, b"\0\x05")
+    let strict = try read_from_bytes_with(truncated.view_of(), ParseOptions.new().with_parsing_mode(.Strict))
+    assert strict.is_err()
+    assert read_from_bytes(truncated.view_of())?.properties.audio_bitrate == .Some(0)
+}
+
+test "MP4 sample entry supplies the rate when esds is unavailable" {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Fs.read("tests/assets/minimal/m4a_codec_aac.m4a")?
+        let pos = std.bytes.find(bytes.view_of(), 0, bytes.len(), b"esds")
+        assert pos + 4 <= bytes.len()
+        bytes[pos] = 'f'
+        bytes[pos + 1] = 'r'
+        bytes[pos + 2] = 'e'
+        bytes[pos + 3] = 'e'
+        assert read_from_bytes(bytes.view_of())?.properties.sample_rate == .Some(48000)
+    }
+}
+
+test "MP4 AAC configuration twelve decodes to eight channels" {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Fs.read("tests/assets/minimal/m4a_codec_aac.m4a")?
+        let pos = std.bytes.find(bytes.view_of(), 0, bytes.len(), b"\x05\x11\x90\x56\xe5\0")
+        assert pos + 6 <= bytes.len()
+        bytes[pos + 2] = 0xE0
+        let file = read_from_bytes(bytes.view_of())?
+        assert file.properties.channels == .Some(8)
+        assert file.properties.channel_mask == .Some(ChannelMask.from_opus_channels(8))
+    }
+}
+
+priv fn push_ape_item(mut buf: std.bytes.Bytes, key: str, value: str) {
+    buf.push_u32_le(value.len().to_u32())
+    buf.push_u32_le(0)
+    buf.push_str(key)
+    buf.push_byte(0)
+    buf.push_str(value)
+}
+
+test "indexed ID3 and APE parsing preserves order and duplicate rules on large tags" {
+    check_large_tags()?
+}
+
+// Leave headroom for decoding while catching a return to scanning 8M key pairs per format.
+@budget(max_steps: 150_000_000)
+priv fn check_large_tags() fails { Error } {
+    let frames = std.bytes.Bytes.new()
+    let items = std.bytes.Bytes.new()
+    for i in 0..4096 {
+        let key = "Key$i"
+        let value = "value$i"
+        let body = std.bytes.Bytes.new()
+        body.push_byte(3)
+        body.push_str(key)
+        body.push_byte(0)
+        body.push_str(value)
+        push_frame(mut frames, "TXXX", 0, body.view_of())
+        push_ape_item(mut items, key, value)
+    }
+    push_frame(mut frames, "TXXX", 0, b"\x03Key0\0updated")
+    push_frame(mut frames, "TXXX", 0, b"\x03Key0\0")
+    let tag = parse_frames(frames.view_of())?
+    assert tag.len() == 4096
+    let .UserText { content, .. } = tag.frames[0] else { assert false; return }
+    assert content == "updated"
+    let .UserText { description, .. } = tag.frames[4095] else { assert false; return }
+    assert description == "Key4095"
+
+    push_ape_item(mut items, "kEY0", "updated")
+    let buf = std.bytes.Bytes.new()
+    buf.push_str("APETAGEX")
+    buf.push_u32_le(2000)
+    buf.push_u32_le(items.len().to_u32())
+    buf.push_u32_le(4097)
+    buf.push_u32_le(0xE0000000)
+    buf.push_u64_le(0)
+    buf.push_bytes(items.view_of())
+    let c = audio_metadata.internal.Cursor.new(buf.view_of())
+    let result = audio_metadata.ape.read_tag(mut c, buf.view_of(), false, ParseOptions.new())?
+    let .Some(ape) = result.0 else { assert false; return }
+    assert ape.len() == 4096
+    assert ape.items[0].value.text() == .Some("updated")
+    assert ape.items[4095].key == "Key4095"
+}

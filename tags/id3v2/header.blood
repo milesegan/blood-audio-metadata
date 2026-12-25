@@ -76,6 +76,11 @@ pub fn unsynchronize_bytes(src: [u8]) -> Vec<u8> {
 /// Parse an ID3v2 header (and optional extended header) from cursor `c`.
 /// On success, `c.pos` points to the start of the first frame.
 pub fn parse_header(mut c: audio_metadata.internal.Cursor, data: [u8]) -> Header fails { audio_metadata.Error } {
+    read_header(mut c, data, true)?
+}
+
+/// When skipping a tag, only the fixed header is needed to locate its end.
+pub fn read_header(mut c: audio_metadata.internal.Cursor, data: [u8], read_fields: bool) -> Header fails { audio_metadata.Error } {
     let header = c.read_slice(data, 10)?
     if !(header[0] == 'I' && header[1] == 'D' && header[2] == '3') {
         fail audio_metadata.Error.fake_tag()
@@ -89,7 +94,7 @@ pub fn parse_header(mut c: audio_metadata.internal.Cursor, data: [u8]) -> Header
     }
 
     let flags_byte = header[5]
-    if version is .V2 && (flags_byte & 0x40) == 0x40 {
+    if read_fields && version is .V2 && (flags_byte & 0x40) == 0x40 {
         fail audio_metadata.Error.id3v2(.V2Compression)
     }
 
@@ -108,7 +113,7 @@ pub fn parse_header(mut c: audio_metadata.internal.Cursor, data: [u8]) -> Header
     let deferred_v3_extended = false
 
     let has_extended = is_v3_or_v4 && (flags_byte & 0x40) == 0x40
-    if has_extended {
+    if read_fields && has_extended {
         if version is .V3 && flags.unsynchronisation {
             // In ID3v2.3, tag-level unsynchronisation covers the extended header too,
             // so parse it after unsynchronisation is removed in `parse`.

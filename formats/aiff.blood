@@ -107,6 +107,7 @@ pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
 
 /// Read an AIFF / AIFC file from raw bytes.
 pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { audio_metadata.Error } {
+    let tags = audio_metadata.id3v2.TagMerger {}
     if data.len() < 12 {
         fail audio_metadata.Error.unknown_format()
     }
@@ -125,7 +126,6 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
     let stream_len: u32 = 0
 
     let text_chunks = TextChunks.new()
-    let id3v2_tag: Option<audio_metadata.id3v2.Tag> = .None
 
     let pos: u64 = 12
     while pos + 8 <= data.len() {
@@ -147,13 +147,7 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
             let ic = audio_metadata.internal.Cursor.new(chunk_slice)
             let hdr = audio_metadata.id3v2.parse_header(mut ic, chunk_slice)?
             let parsed = audio_metadata.id3v2.parse(mut ic, chunk_slice, hdr, options)?
-            if id3v2_tag is .Some(_) {
-                let .Some(existing) = std.mem.take(mut id3v2_tag) else { pos = next_pos; continue }
-                existing.append_frames(move parsed)
-                id3v2_tag = .Some(existing)
-            } else {
-                id3v2_tag = .Some(parsed)
-            }
+            tags.merge(move parsed)
         } else if std.bytes.eq(fourcc, b"COMM") && options.read_properties && !has_comm {
             if avail < 18 {
                 fail audio_metadata.Error.file_decoding(.Aiff, "File has an invalid \"COMM\" chunk size (< 18)")
@@ -203,6 +197,7 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
         pos = next_pos
     }
 
+    let id3v2_tag = tags.finish()
     let properties = if options.read_properties {
         if !has_comm {
             fail audio_metadata.Error.file_decoding(.Aiff, "File does not contain a \"COMM\" chunk")

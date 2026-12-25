@@ -97,9 +97,9 @@ test "aac full_test and untagged properties and tags" {
     provide { std.sys.Host } {
         let f = read_fixture("minimal/full_test.aac")?
         assert f.file_type == .Aac
-        assert f.properties.duration_ms() == 1474
-        assert f.properties.overall_bitrate == .Some(117)
-        assert f.properties.audio_bitrate == .Some(117)
+        assert f.properties.duration_ms() == 1451
+        assert f.properties.overall_bitrate == .Some(120)
+        assert f.properties.audio_bitrate == .Some(119)
         assert f.properties.sample_rate == .Some(48000)
         assert f.properties.channels == .Some(2)
         assert f.properties.channel_mask == .Some(ChannelMask.stereo())

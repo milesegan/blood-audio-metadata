@@ -21,6 +21,7 @@ pub struct Properties {
     pub sample_rate: u32 = 0
     pub bit_depth: Option<u8> = .None
     pub channels: u8 = 0
+    pub channel_mask: Option<audio_metadata.ChannelMask> = .None
     pub drm_protected: bool = false
 }
 
@@ -32,7 +33,7 @@ pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.FileProper
         sample_rate: .Some(p.sample_rate),
         bit_depth: p.bit_depth,
         channels: .Some(p.channels),
-        channel_mask: .None
+        channel_mask: p.channel_mask
     }
 }
 
@@ -79,7 +80,7 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
 
     // Scan top-level atoms for `moov` and `mdat`
     let moov_opt: Option<AtomInfo> = .None
-    let mdat_len: Option<u64> = .None
+    let mdat_len: u64 = 0
 
     while c.pos < data.len() {
         let atom_opt = read_atom_info(mut c, data, data.len(), parse_mode)?
@@ -90,11 +91,8 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
         if atom.ident is .Fourcc { bytes } {
             if std.bytes.eq(bytes, b"moov") && moov_opt.is_none() {
                 moov_opt = .Some(atom)
-            } else if std.bytes.eq(bytes, b"mdat") && mdat_len.is_none() {
-                let payload_len = atom.len - atom.header_size()
-                if payload_len > 0 {
-                    mdat_len = .Some(payload_len)
-                }
+            } else if std.bytes.eq(bytes, b"mdat") {
+                mdat_len += atom.len - atom.header_size()
             }
         }
         c.pos = atom_end
@@ -163,8 +161,8 @@ priv fn find_child_fourcc(
         let .Some(atom) = opt else {
             return .None
         }
-        if atom.ident is .Fourcc { bytes } && std.bytes.eq(bytes, target) {
-            return .Some(atom)
+        if atom.ident is .Fourcc { bytes } {
+            if std.bytes.eq(bytes, target) { return .Some(atom) }
         }
         c.pos = atom.end()
     }
@@ -202,7 +200,7 @@ priv fn parse_ilst_from_udta(
 priv fn read_mp4_properties(
     data: [u8],
     mdias: [AtomInfo],
-    mdat_len_opt: Option<u64>,
+    mdat_len: u64,
     file_length: u64,
     parse_mode: audio_metadata.ParsingMode
 ) -> Properties fails { audio_metadata.Error } {
@@ -284,49 +282,68 @@ priv fn read_mp4_properties(
 
     let stbl_pay = stbl.start + stbl.header_size()
     let stsd_opt = find_child_fourcc(data, stbl_pay, stbl.end(), b"stsd", parse_mode)?
-    let stts_opt = find_child_fourcc(data, stbl_pay, stbl.end(), b"stts", parse_mode)?
-
-    let stts_specifies_duration = false
-    if stts_opt is .Some(stts) {
-        let tc = audio_metadata.internal.Cursor.at(data, stts.start + stts.header_size())
-        if stts.end() - tc.pos >= 8 {
-            tc.skip(4)?
-            let entry_count = tc.read_u32_be(data)?
-            if entry_count == 1 && stts.end() - tc.pos >= 8 {
-                let _sc = tc.read_u32_be(data)?
-                let sd = tc.read_u32_be(data)?
-                stts_specifies_duration = sd != 1
-            } else if entry_count > 1 {
-                stts_specifies_duration = true
-            }
-        }
-    }
-
     if stsd_opt is .Some(stsd) {
         read_stsd(data, stsd.start + stsd.header_size(), stsd.end(), mut props, parse_mode)?
     }
 
+    if std.NonZeroU64.check(duration_ms) is .Some(nz_ms) {
+        props.overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(
+            audio_metadata.internal.mul_div_u64(file_length, 8, nz_ms)
+        )
+    }
     if std.NonZeroU64.check(mdhd_duration) is .Some(nz_dur) {
-        let .Some(mdat_len) = mdat_len_opt else {
-            if parse_mode is .Strict {
-                fail audio_metadata.Error.file_decoding(.Mp4, "Failed to find \"mdat\" atom")
-            }
-            return props
+        if mdat_len == 0 && parse_mode is .Strict {
+            fail audio_metadata.Error.file_decoding(.Mp4, "Missing media data")
         }
-        if stts_specifies_duration && timescale > 0 {
-            let mdat_bits = if mdat_len <= std.u64.MAX / 8 { mdat_len * 8 } else { std.u64.MAX }
-            let bps = audio_metadata.internal.mul_div_u64(mdat_bits, timescale.to_u64(), nz_dur)
+        // Only the selected track's size table can separate interleaved tracks.
+        let sizes = find_child_fourcc(data, stbl_pay, stbl.end(), b"stsz", parse_mode)?
+        let compact = sizes.is_none()
+        if compact {
+            sizes = find_child_fourcc(data, stbl_pay, stbl.end(), b"stz2", parse_mode)?
+        }
+        let audio_bytes: u64 = 0
+        if sizes is .Some(table) {
+            let payload = data[table.start + table.header_size()..table.end()]
+            if sample_bytes(payload, compact) is .Some(total) && total <= mdat_len {
+                audio_bytes = total
+            } else if parse_mode is .Strict {
+                fail audio_metadata.Error.bad_atom("Invalid sample size table")
+            }
+        }
+        if audio_bytes == 0 && props.audio_bitrate == 0 && mdias.len() == 1 {
+            audio_bytes = mdat_len
+        }
+        if audio_bytes > 0 && timescale > 0 {
+            let bps = audio_metadata.internal.mul_div_u64(audio_bytes, timescale.to_u64() * 8, nz_dur)
             props.audio_bitrate = audio_metadata.internal.clamp_u64_to_u32(bps / 1000)
         }
-        if std.NonZeroU64.check(duration_ms) is .Some(nz_ms) {
-            props.overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(file_length, 8, nz_ms))
-            if props.audio_bitrate == 0 {
-                props.audio_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(mdat_len, 8, nz_ms))
+    }
+    props
+}
+
+// Sum stsz or compact stz2 entries in place. Validate the count before looping.
+priv fn sample_bytes(payload: [u8], compact: bool) -> Option<u64> {
+    if payload.len() < 12 { return .None }
+    let count = std.bytes.load_u32_be(payload, 8).to_u64()
+    let fixed = std.bytes.load_u32_be(payload, 4).to_u64()
+    if !compact && fixed != 0 { return .Some(count * fixed) }
+    let bits: u64 = if compact { payload[7].to_u64() } else { 32 }
+    if compact && bits != 4 && bits != 8 && bits != 16 { return .None }
+    let entries = payload[12..]
+    if (count * bits + 7) / 8 > entries.len() { return .None }
+    let total: u64 = 0
+    for i in 0..count {
+        total += match bits {
+            4 => {
+                let pair = entries[i / 2]
+                if i % 2 == 0 { (pair >> 4).to_u64() } else { (pair & 15).to_u64() }
             }
+            8 => entries[i].to_u64()
+            16 => std.bytes.load_u16_be(entries, i * 2).to_u64()
+            _ => std.bytes.load_u32_be(entries, i * 4).to_u64()
         }
     }
-
-    props
+    .Some(total)
 }
 
 priv fn read_stsd(
@@ -417,7 +434,7 @@ priv fn parse_mp4a_entry(
     c.skip(16)?
     let ch_u16 = c.read_u16_be(data)?
     props.channels = if ch_u16 > 255 { 255 } else { ch_u16.to_u8() }
-    c.skip(4)?
+    c.skip(6)?
     let raw_sr = c.read_u32_be(data)?
     props.sample_rate = raw_sr >> 16
     // Seek to start of sub-atoms (28/44/64 bytes into AudioSampleEntry depending on version)
@@ -522,8 +539,10 @@ priv fn parse_mp4a_entry(
                 chan_conf = ((bb & 1) << 3) | (bc >> 5)
             }
         }
-        if chan_conf > 0 {
-            props.channels = chan_conf
+        let layout = audio_metadata.aac.channel_layout(chan_conf)
+        if layout.0 > 0 {
+            props.channels = layout.0
+            props.channel_mask = layout.1
         }
         if obj_type == 36 && esds_end - ec.pos >= 15 {
             let als_sig = ec.read_slice(data, 5)?
@@ -598,14 +617,19 @@ priv fn parse_flac_entry(
     }
     let dc = audio_metadata.internal.Cursor.at(data, dfla.start + dfla.header_size())
     if dfla.end() - dc.pos < 26 {
+        if parse_mode is .Strict { fail audio_metadata.Error.size_mismatch() }
         return
     }
     // Version (1) + Flags (3) + FLAC metadata block header (4)
     dc.skip(4)?
     let block_hdr = dc.read_u32_be(data)?
     let block_len = (block_hdr & 0xFFFFFF).to_u64()
+    if parse_mode is .Strict && (block_len != 34 || dc.pos + block_len > dfla.end()) {
+        fail audio_metadata.Error.size_mismatch()
+    }
     if block_len >= 18 && dc.pos + block_len <= dfla.end() {
         let si_slice = dc.read_slice(data, block_len)?
+        if parse_mode is .Strict { audio_metadata.flac.validate_streaminfo(si_slice)? }
         let fp = audio_metadata.flac.parse_streaminfo(si_slice, 0, 0)?
         let sr: u32 = fp.sample_rate
         props.sample_rate = sr

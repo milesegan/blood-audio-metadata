@@ -77,16 +77,11 @@ pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
 /// Read a WavPack file from raw bytes.
 pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { audio_metadata.Error } {
     let end = data.len()
-    let id3v1_tag: Option<audio_metadata.id3v1.Tag> = .None
     let ape_tag: Option<audio_metadata.ape.Tag> = .None
 
-    let id3v1_res = audio_metadata.id3v1.find(data, end, options.parsing_mode)?
-    if id3v1_res.0 is .Some(v1) {
-        if options.read_tags {
-            id3v1_tag = .Some(v1)
-        }
-        end = id3v1_res.1
-    }
+    let id3v1_res = audio_metadata.id3v1.find_with_options(data, end, options)?
+    let id3v1_tag = id3v1_res.0
+    end = id3v1_res.1
 
     let l3 = audio_metadata.internal.find_lyrics3v2_size(data, end)
     if l3 <= end {
@@ -116,10 +111,15 @@ priv fn parse_wavpack_properties(
     let props = Properties {}
     let offset: u64 = 0
     let total_samples: u32 = 0
+    let have_properties = false
 
     let bound = if stream_length <= data.len() { stream_length } else { data.len() }
 
-    while offset + 32 <= bound {
+    while offset < bound {
+        if bound - offset < 32 {
+            if parse_mode is .Strict { fail audio_metadata.Error.size_mismatch() }
+            break
+        }
         if !std.bytes.eq(data[offset..offset + 4], b"wvpk") {
             if parse_mode is .Strict {
                 fail audio_metadata.Error.unknown_format()
@@ -132,6 +132,18 @@ priv fn parse_wavpack_properties(
                 fail audio_metadata.Error.file_decoding(.WavPack, "WavPack block has an invalid size")
             }
             break
+        }
+        if block_size.to_u64() + 8 > bound - offset {
+            if parse_mode is .Strict {
+                fail audio_metadata.Error.file_decoding(.WavPack, "Block size mismatch")
+            }
+            break
+        }
+        // Strict mode checks the rest of the stream without overwriting the
+        // properties from the first complete group of channel blocks.
+        if have_properties {
+            offset += block_size.to_u64() + 8
+            continue
         }
         let version = std.bytes.load_u16_le(data, offset + 8)
         let block_total_samples = std.bytes.load_u32_le(data, offset + 12)
@@ -149,16 +161,12 @@ priv fn parse_wavpack_properties(
 
         if needs_meta {
             let meta_len = (block_size - 24).to_u64()
-            if offset + 32 + meta_len <= bound {
-                let res = try parse_wv_extended_meta(data[offset + 32..offset + 32 + meta_len], mut props, parse_mode)
-                if res is .Err(err) {
-                    if parse_mode is .Strict {
-                        fail err
-                    }
-                    break
+            let res = try parse_wv_extended_meta(data[offset + 32..offset + 32 + meta_len], mut props, parse_mode)
+            if res is .Err(err) {
+                if parse_mode is .Strict {
+                    fail err
                 }
-            } else if parse_mode is .Strict {
-                fail audio_metadata.Error.file_decoding(.WavPack, "Block size mismatch")
+                break
             }
             if sr_idx == 15 && props.sample_rate == 0 && parse_mode is .Strict {
                 fail audio_metadata.Error.file_decoding(.WavPack, "Expected custom sample rate")
@@ -190,14 +198,11 @@ priv fn parse_wavpack_properties(
             }
         }
 
-        if block_samples == 0 {
-            offset += block_size.to_u64() + 8
-            continue
-        }
-        if is_final {
-            break
-        }
         offset += block_size.to_u64() + 8
+        if block_samples > 0 && is_final {
+            if !(parse_mode is .Strict) { break }
+            have_properties = true
+        }
     }
 
     if total_samples == std.u32.MAX {

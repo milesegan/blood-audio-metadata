@@ -60,6 +60,7 @@ pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
 
 /// Read a Musepack (MPC SV4–SV8) file from raw bytes.
 pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { audio_metadata.Error } {
+    let tags = audio_metadata.id3v2.TagMerger {}
     let file = File {}
     let c = audio_metadata.internal.Cursor.new(data)
     let stream_length = data.len()
@@ -67,7 +68,7 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
     // Optional leading ID3v2 and/or APEv2 tag(s)
     while c.remaining() >= 8 {
         if c.remaining() >= 10 && data[c.pos] == 'I' && data[c.pos + 1] == 'D' && data[c.pos + 2] == '3' {
-            let hdr = audio_metadata.id3v2.parse_header(mut c, data)?
+            let hdr = audio_metadata.id3v2.read_header(mut c, data, options.read_tags)?
             let full_sz = hdr.full_tag_size()
             if full_sz > stream_length {
                 fail audio_metadata.Error.size_mismatch()
@@ -75,13 +76,7 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
             stream_length -= full_sz
             if options.read_tags {
                 let id3 = audio_metadata.id3v2.parse(mut c, data, hdr, options)?
-                if file.id3v2_tag is .Some(_) {
-                    let .Some(existing) = std.mem.take(mut file.id3v2_tag) else { continue }
-                    existing.append_frames(move id3)
-                    file.id3v2_tag = .Some(existing)
-                } else {
-                    file.id3v2_tag = .Some(id3)
-                }
+                tags.merge(move id3)
             } else {
                 audio_metadata.id3v2.skip(mut c, hdr, options.parsing_mode)?
             }
@@ -109,14 +104,12 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
 
     // Trailing tags: ID3v1 -> Lyrics3v2 -> APEv2
     let end = data.len()
-    let id3v1_res = audio_metadata.id3v1.find(data, end, options.parsing_mode)?
-    if id3v1_res.0 is .Some(v1) {
-        if options.read_tags {
-            file.id3v1_tag = .Some(v1)
-        }
+    let id3v1_res = audio_metadata.id3v1.find_with_options(data, end, options)?
+    file.id3v1_tag = id3v1_res.0
+    if id3v1_res.1 < end {
         if stream_length >= 128 { stream_length -= 128 } else { stream_length = 0 }
-        end = id3v1_res.1
     }
+    end = id3v1_res.1
 
     let l3 = audio_metadata.internal.find_lyrics3v2_size(data, end)
     if l3 <= end { end -= l3 }
@@ -148,6 +141,7 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
         }
     }
 
+    file.id3v2_tag = tags.finish()
     file
 }
 

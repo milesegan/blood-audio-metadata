@@ -111,6 +111,7 @@ pub fn read_tag_with_header(
     options: audio_metadata.ParseOptions
 ) -> Tag fails { audio_metadata.Error } {
     let tag = Tag.new()
+    let positions: Map<str, u64> = Map.new()
     let items_start = c.pos
     let remaining: u64 = header.items_size.to_u64()
 
@@ -190,7 +191,14 @@ pub fn read_tag_with_header(
             _ => fail audio_metadata.Error.file_decoding(.Ape, "APE tag item contains an invalid item type")
         }
 
-        tag.insert(Item { read_only, key, value: parsed_val })
+        let normalized = audio_metadata.internal.ascii_to_lower(key)
+        let item = Item { read_only, key, value: parsed_val }
+        if positions.lookup(normalized) is .Some(pos) {
+            let _ = std.mem.replace(mut tag.items[pos], move item)
+        } else {
+            positions.insert(move normalized, tag.items.len())
+            tag.items.push(move item)
+        }
     }
 
     // Advance past any unconsumed item bytes and optional 32-byte footer
