@@ -97,7 +97,7 @@ pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
                     }
                     continue
                 }
-                if audio_metadata.ItemKey.from_key(.Id3v2, id_s) is .Some(item_key) {
+                if audio_metadata.Key.from_key(.Id3v2, id_s) is .Some(item_key) {
                     let parts = value.split("\0")
                     for p in parts {
                         tag.push_text(item_key, p)
@@ -106,7 +106,7 @@ pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
             }
             .UserText { description, content, .. } => {
                 if !description.is_empty() {
-                    if audio_metadata.ItemKey.from_key(.Id3v2, description) is .Some(item_key) {
+                    if audio_metadata.Key.from_key(.Id3v2, description) is .Some(item_key) {
                         let parts = content.split("\0")
                         for p in parts {
                             tag.push_text(item_key, p)
@@ -115,29 +115,29 @@ pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
                 }
             }
             .Url { id, content, .. } => {
-                if audio_metadata.ItemKey.from_key(.Id3v2, id.as_str()) is .Some(item_key) {
-                    tag.push_item(audio_metadata.TagItem.locator(item_key, content))
+                if audio_metadata.Key.from_key(.Id3v2, id.as_str()) is .Some(item_key) {
+                    tag.push_item(audio_metadata.Item.locator(item_key, content))
                 }
             }
             .UserUrl { description, content, .. } => {
                 if !description.is_empty() && description.len() != 4 {
-                    if audio_metadata.ItemKey.from_key(.Id3v2, description) is .Some(item_key) {
+                    if audio_metadata.Key.from_key(.Id3v2, description) is .Some(item_key) {
                         let parts = content.split("\0")
                         for p in parts {
-                            tag.push_item(audio_metadata.TagItem.locator(item_key, p))
+                            tag.push_item(audio_metadata.Item.locator(item_key, p))
                         }
                     }
                 }
             }
             .Comment { language, description, content, .. } => {
                 // COMM and USLT each describe one text, even with embedded NULs.
-                tag.push_item(audio_metadata.TagItem {
+                tag.push_item(audio_metadata.Item {
                     lang: language, description: description.clone(), item_key: .Comment,
                     item_value: .Text { value: content.clone() }
                 })
             }
             .UnsynchronizedText { language, description, content, .. } => {
-                tag.push_item(audio_metadata.TagItem {
+                tag.push_item(audio_metadata.Item {
                     lang: language, description: description.clone(), item_key: .Lyrics,
                     item_value: .Text { value: content.clone() }
                 })
@@ -146,7 +146,7 @@ pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
                 tag.push_picture(picture.clone())
             }
             .Timestamp { id, timestamp, .. } => {
-                if audio_metadata.ItemKey.from_key(.Id3v2, id.as_str()) is .Some(item_key) {
+                if audio_metadata.Key.from_key(.Id3v2, id.as_str()) is .Some(item_key) {
                     let verified = try timestamp.verify()
                     if verified.is_ok() {
                         tag.push_text(item_key, timestamp.to_str())
@@ -161,7 +161,7 @@ pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
             .KeyValue { id, pairs, .. } => {
                 if id.as_str() == "TMCL" {
                     for pair in pairs {
-                        let item = audio_metadata.TagItem.text(.MusicianCredits, pair.1)
+                        let item = audio_metadata.Item.text(.MusicianCredits, pair.1)
                         item.description = pair.0.clone()
                         tag.push_item(move item)
                     }
@@ -188,7 +188,7 @@ pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
     tag
 }
 
-priv fn tipl_key_to_item_key(key: str) -> Option<audio_metadata.ItemKey> {
+priv fn tipl_key_to_item_key(key: str) -> Option<audio_metadata.Key> {
     if key == "producer" { return .Some(.Producer) }
     if key == "arranger" { return .Some(.Arranger) }
     if key == "engineer" { return .Some(.Engineer) }
@@ -200,8 +200,8 @@ priv fn tipl_key_to_item_key(key: str) -> Option<audio_metadata.ItemKey> {
 priv fn split_number_pair(
     content: str,
     mut tag: audio_metadata.Tag,
-    number_key: audio_metadata.ItemKey,
-    total_key: audio_metadata.ItemKey
+    number_key: audio_metadata.Key,
+    total_key: audio_metadata.Key
 ) -> bool {
     let sep_idx: Option<u64> = .None
     for i in 0..content.len() {

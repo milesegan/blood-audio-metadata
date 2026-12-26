@@ -30,16 +30,16 @@ test "strict WavPack checks payload bounds even without extended metadata" {
     block.push_u32_le(48000)
     block.push_u32_le(0x1801 | (10 << 23))
     block.push_u32_le(0)
-    let strict = ParseOptions.new().with_parsing_mode(.Strict)
-    let result = try read_from_bytes_with(block.view_of(), strict)
+    let strict = ReadOptions { mode: .Strict }
+    let result = try read_with(block.view_of(), strict)
     assert result.is_err()
     let stream = std.bytes.Bytes.new()
     stream.push_str("wvpk")
     stream.push_u32_le(24)
     stream.push_bytes(block.view_of()[8..])
-    assert read_from_bytes_with(stream.view_of(), strict)?.properties.duration_ms() == 1000
+    assert read_with(stream.view_of(), strict)?.properties.duration_ms() == 1000
     stream.push_bytes(block.view_of())
-    let later = try read_from_bytes_with(stream.view_of(), strict)
+    let later = try read_with(stream.view_of(), strict)
     assert later.is_err()
 }
 
@@ -82,7 +82,7 @@ test "wavpack multichannel 1B/6B/7B, custom sample rate persistence, and stream_
     wv.push_u32_le(0x0000_1000) // final block, sr_idx = 0
     wv.push_u32_le(0)
 
-    let parsed = audio_metadata.wavpack.read(wv.view_of(), ParseOptions.new())?
+    let parsed = audio_metadata.wavpack.read(wv.view_of(), ReadOptions {})?
     assert parsed.properties.sample_rate == 96000
     assert parsed.properties.channels == 300
     assert parsed.properties.to_file_properties().channels == .Some(255)
@@ -112,7 +112,7 @@ test "wavpack multichannel 1B/6B/7B, custom sample rate persistence, and stream_
     wv1.push_u32_le(44100)
     wv1.push_u32_le(0x0000_1000 | (8 << 23)) // final
     wv1.push_u32_le(0)
-    let parsed1 = audio_metadata.wavpack.read(wv1.view_of(), ParseOptions.new())?
+    let parsed1 = audio_metadata.wavpack.read(wv1.view_of(), ReadOptions {})?
     assert parsed1.properties.channels == 3
 }
 
@@ -133,7 +133,7 @@ test "DSD multiplier applies before a custom WavPack sample rate" {
     wv_dsd.push_bytes([0x0E, 1, 3, 0])
     // Meta 2: ID_NON_STANDARD_SAMPLE_RATE (0x27 | ODD=0x67), words=2 (3 bytes = 44100 = 0x00AC44)
     wv_dsd.push_bytes([0x27 | 0x40, 2, 0x44, 0xAC, 0x00, 0x00])
-    let parsed_dsd = audio_metadata.wavpack.read(wv_dsd.view_of(), ParseOptions.new())?
+    let parsed_dsd = audio_metadata.wavpack.read(wv_dsd.view_of(), ReadOptions {})?
     assert parsed_dsd.properties.sample_rate == 44100 * 8
 }
 

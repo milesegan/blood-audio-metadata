@@ -8,17 +8,17 @@ pub struct File {
     pub properties: Properties = Properties {}
 }
 
-pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
+pub fn File.to_audio_file(f: File) -> audio_metadata.AudioFile {
     let tags: Vec<audio_metadata.Tag> = []
     if f.ilst_tag is .Some(ilst) {
         tags.push(ilst.to_tag())
     }
-    audio_metadata.TaggedFile.new(.Mp4, f.properties.to_file_properties(), move tags)
+    audio_metadata.AudioFile.new(.Mp4, f.properties.to_file_properties(), move tags)
 }
 
 /// Read an MP4 / M4A file from raw bytes.
-pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { audio_metadata.Error } {
-    let parse_mode = options.parsing_mode
+pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { audio_metadata.Error } {
+    let parse_mode = options.mode
     let c = audio_metadata.internal.Cursor.new(data)
 
     // Verify first atom is `ftyp`
@@ -81,11 +81,11 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
         let child_end = child.end()
         let child_payload = child.start + child.header_size()
         if child.ident is .Fourcc { bytes } {
-            if std.bytes.eq(bytes, b"trak") && options.read_properties {
+            if std.bytes.eq(bytes, b"trak") && options.properties {
                 if find_child_fourcc(data, child_payload, child_end, b"mdia", parse_mode)? is .Some(mdia) {
                     mdia_list.push(move mdia)
                 }
-            } else if std.bytes.eq(bytes, b"udta") && options.read_tags {
+            } else if std.bytes.eq(bytes, b"udta") && options.tags {
                 if parse_ilst_from_udta(data, child_payload, child_end, options)? is .Some(parsed) {
                     if ilst_tag is .Some(existing) {
                         let merged = existing.clone()
@@ -102,7 +102,7 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
         mc.pos = child_end
     }
 
-    let properties = if options.read_properties {
+    let properties = if options.properties {
         read_mp4_properties(data, mdia_list.view_of(), mdat_len, data.len(), parse_mode)?
     } else {
         Properties {}
@@ -115,9 +115,9 @@ priv fn parse_ilst_from_udta(
     data: [u8],
     start: u64,
     end: u64,
-    options: audio_metadata.ParseOptions
+    options: audio_metadata.ReadOptions
 ) -> Option<Ilst> fails { audio_metadata.Error } {
-    let .Some(meta) = find_child_fourcc(data, start, end, b"meta", options.parsing_mode)? else {
+    let .Some(meta) = find_child_fourcc(data, start, end, b"meta", options.mode)? else {
         return .None
     }
     let meta_payload = meta.start + meta.header_size()
@@ -131,7 +131,7 @@ priv fn parse_ilst_from_udta(
         && data[meta_payload + 2] == 0
         && data[meta_payload + 3] == 0
     let search_start = if is_full { meta_payload + 4 } else { meta_payload }
-    let .Some(ilst_atom) = find_child_fourcc(data, search_start, meta_end, b"ilst", options.parsing_mode)? else {
+    let .Some(ilst_atom) = find_child_fourcc(data, search_start, meta_end, b"ilst", options.mode)? else {
         return .None
     }
     let ilst_start = ilst_atom.start + ilst_atom.header_size()

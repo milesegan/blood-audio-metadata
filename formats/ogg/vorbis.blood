@@ -13,8 +13,8 @@ pub struct VorbisProperties {
     pub bitrate_minimum: i32 = 0
 }
 
-pub fn VorbisProperties.to_file_properties(p: VorbisProperties) -> audio_metadata.FileProperties {
-    audio_metadata.FileProperties {
+pub fn VorbisProperties.to_file_properties(p: VorbisProperties) -> audio_metadata.Properties {
+    audio_metadata.Properties {
         duration: p.duration,
         overall_bitrate: .Some(p.overall_bitrate),
         audio_bitrate: .Some(p.audio_bitrate),
@@ -31,17 +31,17 @@ pub struct VorbisFile {
     pub properties: VorbisProperties = VorbisProperties {}
 }
 
-pub fn VorbisFile.to_tagged_file(f: VorbisFile) -> audio_metadata.TaggedFile {
+pub fn VorbisFile.to_audio_file(f: VorbisFile) -> audio_metadata.AudioFile {
     let tags: Vec<audio_metadata.Tag> = []
     if f.vorbis_comments_tag is .Some(vc) {
         tags.push(vc.to_tag())
     }
-    audio_metadata.TaggedFile.new(.Vorbis, f.properties.to_file_properties(), move tags)
+    audio_metadata.AudioFile.new(.Vorbis, f.properties.to_file_properties(), move tags)
 }
 
 /// Read an Ogg Vorbis file from raw bytes.
-pub fn read_vorbis(data: [u8], options: audio_metadata.ParseOptions) -> VorbisFile fails { audio_metadata.Error } {
-    let res = collect_packets(data, 2, options.max_allocation_size, options.read_tags)?
+pub fn read_vorbis(data: [u8], options: audio_metadata.ReadOptions) -> VorbisFile fails { audio_metadata.Error } {
+    let res = collect_packets(data, 2, options.max_allocation_size, options.tags)?
     let first_hdr = res.0
     let packets = res.1
 
@@ -51,7 +51,7 @@ pub fn read_vorbis(data: [u8], options: audio_metadata.ParseOptions) -> VorbisFi
     }
 
     let tag: Option<VorbisComments> = .None
-    if options.read_tags {
+    if options.tags {
         let meta_pkt = packets[1].view_of()
         if meta_pkt.len() < 7 || meta_pkt[0] != 3 || !std.bytes.eq(meta_pkt[1..7], b"vorbis") {
             fail audio_metadata.Error.file_decoding(.Vorbis, "Invalid Vorbis comment header")
@@ -61,7 +61,7 @@ pub fn read_vorbis(data: [u8], options: audio_metadata.ParseOptions) -> VorbisFi
     }
 
     let props = VorbisProperties {}
-    if options.read_properties {
+    if options.properties {
         let version = std.bytes.load_u32_le(id_pkt, 7)
         let channels = id_pkt[11]
         let sample_rate = std.bytes.load_u32_le(id_pkt, 12)

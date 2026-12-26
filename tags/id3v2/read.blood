@@ -7,7 +7,7 @@ pub fn parse(
     mut c: audio_metadata.internal.Cursor,
     data: [u8],
     header: Header,
-    options: audio_metadata.ParseOptions
+    options: audio_metadata.ReadOptions
 ) -> Tag fails { audio_metadata.Error } {
     if header.size < header.extended_size {
         fail audio_metadata.Error.id3v2(.BadExtendedHeaderSize)
@@ -19,7 +19,7 @@ pub fn parse(
     if header.flags.footer {
         if c.remaining() >= 10 {
             c.skip(10)?
-        } else if options.parsing_mode is .Strict {
+        } else if options.mode is .Strict {
             fail audio_metadata.Error.size_mismatch()
         } else {
             c.pos = data.len()
@@ -57,7 +57,7 @@ pub fn parse(
 pub fn skip(
     mut c: audio_metadata.internal.Cursor,
     header: Header,
-    parse_mode: audio_metadata.ParsingMode
+    parse_mode: audio_metadata.ReadMode
 ) fails { audio_metadata.Error } {
     if header.size < header.extended_size {
         fail audio_metadata.Error.id3v2(.BadExtendedHeaderSize)
@@ -78,7 +78,7 @@ pub fn skip(
 priv fn read_all_frames(
     payload: [u8],
     header: Header,
-    options: audio_metadata.ParseOptions
+    options: audio_metadata.ReadOptions
 ) -> Tag fails { audio_metadata.Error } {
     let tag = Tag {
         original_version: header.version,
@@ -110,7 +110,7 @@ priv fn read_one_frame(
     data: [u8],
     version: Version,
     tag_unsynch: bool,
-    options: audio_metadata.ParseOptions
+    options: audio_metadata.ReadOptions
 ) -> ParsedFrame fails { audio_metadata.Error } {
     let header_len: u64 = if version is .V2 { 6 } else { 10 }
     if c.remaining() < header_len {
@@ -133,7 +133,7 @@ priv fn read_one_frame(
     let frame_id: FrameId = match id_res {
         .Ok(fid) => fid
         .Err(err) => {
-            if options.parsing_mode is .Strict {
+            if options.mode is .Strict {
                 fail err
             }
             let skip_len = if size.to_u64() > c.remaining() { c.remaining() } else { size.to_u64() }
@@ -151,20 +151,20 @@ priv fn read_one_frame(
     }
 
     if size == 0 {
-        if options.parsing_mode is .Strict {
+        if options.mode is .Strict {
             fail audio_metadata.Error.id3v2(.EmptyFrame { id: frame_id.as_str() })
         }
         return .Skip
     }
 
     if size.to_u64() > c.remaining() {
-        if options.parsing_mode is .Strict {
+        if options.mode is .Strict {
             fail audio_metadata.Error.id3v2(.BadFrameLength)
         }
         return .Eof
     }
 
-    if !options.read_cover_art && frame_id.as_str() == "APIC" {
+    if !options.cover_art && frame_id.as_str() == "APIC" {
         c.skip(size.to_u64())?
         return .Skip
     }
@@ -184,7 +184,7 @@ priv fn decode_frame(
     move frame_id: FrameId,
     initial_flags: FrameFlags,
     version: Version,
-    options: audio_metadata.ParseOptions
+    options: audio_metadata.ReadOptions
 ) -> ParsedFrame fails { audio_metadata.Error } {
     let flags = initial_flags
     let bc = audio_metadata.internal.Cursor.new(frame_bytes)
@@ -196,7 +196,7 @@ priv fn decode_frame(
     if version is .V3 {
         if flags.compression {
             if rem_size < 4 {
-                if options.parsing_mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                if options.mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
                 return .Skip
             }
             flags.data_length_indicator = .Some(bc.read_u32_be(frame_bytes)?)
@@ -204,7 +204,7 @@ priv fn decode_frame(
         }
         if flags.encryption.is_some() {
             if rem_size < 1 {
-                if options.parsing_mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                if options.mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
                 return .Skip
             }
             flags.encryption = .Some(bc.read_u8(frame_bytes)?)
@@ -212,7 +212,7 @@ priv fn decode_frame(
         }
         if flags.grouping_identity.is_some() {
             if rem_size < 1 {
-                if options.parsing_mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                if options.mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
                 return .Skip
             }
             flags.grouping_identity = .Some(bc.read_u8(frame_bytes)?)
@@ -221,7 +221,7 @@ priv fn decode_frame(
     } else if version is .V4 {
         if flags.grouping_identity.is_some() {
             if rem_size < 1 {
-                if options.parsing_mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                if options.mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
                 return .Skip
             }
             flags.grouping_identity = .Some(bc.read_u8(frame_bytes)?)
@@ -229,7 +229,7 @@ priv fn decode_frame(
         }
         if flags.encryption.is_some() {
             if rem_size < 1 {
-                if options.parsing_mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                if options.mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
                 return .Skip
             }
             flags.encryption = .Some(bc.read_u8(frame_bytes)?)
@@ -237,21 +237,21 @@ priv fn decode_frame(
         }
         if flags.data_length_indicator.is_some() {
             if rem_size < 4 {
-                if options.parsing_mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                if options.mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
                 return .Skip
             }
             let dli = unsynch_u32(bc.read_u32_be(frame_bytes)?)
             flags.data_length_indicator = .Some(dli)
             rem_size -= 4
         } else if flags.compression {
-            if options.parsing_mode is .Strict {
+            if options.mode is .Strict {
                 fail audio_metadata.Error.id3v2(.MissingDataLengthIndicator)
             }
             return .Skip
         }
     }
     if rem_size == 0 {
-        if options.parsing_mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+        if options.mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
         return .Skip
     }
 
@@ -270,7 +270,7 @@ priv fn decode_frame(
             std.compress.deflate.inflate_zlib(body, inflate_opts)?
         } catch {
             _ => {
-                if options.parsing_mode is .Strict {
+                if options.mode is .Strict {
                     fail audio_metadata.Error.id3v2(.Decompression { message: "Failed to decompress zlib ID3v2 frame" })
                 }
                 return .Skip
@@ -280,12 +280,12 @@ priv fn decode_frame(
     }
 
     let content = if flags.compression { processed.view_of() } else { body }
-    let content_res = try parse_frame_content(content, frame_id, flags, version, options.parsing_mode)
+    let content_res = try parse_frame_content(content, frame_id, flags, version, options.mode)
     match content_res {
         .Ok(.Some(frame)) => .Next { frame }
         .Ok(.None) => .Skip
         .Err(err) => {
-            if options.parsing_mode is .Strict {
+            if options.mode is .Strict {
                 fail err
             }
             .Skip
@@ -296,7 +296,7 @@ priv fn decode_frame(
 priv fn parse_frame_id_from_header(
     raw_hdr: [u8],
     version: Version,
-    options: audio_metadata.ParseOptions
+    options: audio_metadata.ReadOptions
 ) -> Result<FrameId, audio_metadata.Error> {
     if version is .V2 {
         let id_bytes = raw_hdr[0..3]

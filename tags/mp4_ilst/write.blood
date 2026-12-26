@@ -8,7 +8,7 @@ priv fn put_data_atom(mut out: std.bytes.Bytes, code: u32, payload: [u8]) fails 
     out.push_bytes(payload)
 }
 
-priv fn mp4_number(t: Tag, key: ItemKey) -> u16 fails { Error } {
+priv fn mp4_number(t: Tag, key: Key) -> u16 fails { Error } {
     if !t.contains(key) { return 0 }
     let values = t.get_strings(key)
     if values.len() != 1 { fail Error.bad_atom("Expected one numeric value") }
@@ -25,7 +25,7 @@ priv fn encode_ilst(t: Tag) -> Vec<u8> fails { Error } {
             fail Error.bad_atom("Expected numeric text")
         }
     }
-    let pairs: [(ItemKey, ItemKey); 2] = [(.TrackNumber, .TrackTotal), (.DiscNumber, .DiscTotal)]
+    let pairs: [(Key, Key); 2] = [(.TrackNumber, .TrackTotal), (.DiscNumber, .DiscTotal)]
     for pair in pairs {
         if !t.contains(pair.0) && !t.contains(pair.1) { continue }
         let payload = std.bytes.Bytes.new()

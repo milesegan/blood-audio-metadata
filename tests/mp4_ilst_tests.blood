@@ -80,12 +80,12 @@ test "mp4 ilst synthetic atoms: trkn, disk, gnre upgrade, cpil, rtng, freeform, 
     ilst_buf.push_u32_be(0)
     ilst_buf.push_str(val_str)
 
-    let ilst = audio_metadata.mp4.parse_ilst(ilst_buf.view_of(), 0, ilst_buf.len(), ParseOptions.new())?
+    let ilst = audio_metadata.mp4.parse_ilst(ilst_buf.view_of(), 0, ilst_buf.len(), ReadOptions {})?
     let tag = ilst.to_tag()
     assert tag.track() == .Some(5)
     assert tag.track_total() == .Some(12)
-    assert tag.disk() == .Some(2)
-    assert tag.disk_total() == .Some(3)
+    assert tag.disc() == .Some(2)
+    assert tag.disc_total() == .Some(3)
     assert tag.genre() == .Some("Rock")
     assert tag.get_string(.FlagCompilation) == .Some("1")
     assert tag.get_string(.ParentalAdvisory) == .Some("1")
@@ -106,14 +106,14 @@ test "mp4 extended data subatom does not underflow, gnre high byte, and covr all
         buf.view_of(),
         0,
         buf.len(),
-        ParseOptions.new().with_parsing_mode(.Strict)
+        ReadOptions { mode: .Strict }
     )
     assert strict_res.is_err()
     let relaxed_tag = audio_metadata.mp4.parse_ilst(
         buf.view_of(),
         0,
         buf.len(),
-        ParseOptions.new().with_parsing_mode(.BestAttempt)
+        ReadOptions { mode: .BestAttempt }
     )?
     assert relaxed_tag.is_empty()
 
@@ -126,7 +126,7 @@ test "mp4 extended data subatom does not underflow, gnre high byte, and covr all
     gnre_buf.push_u32_be(0)
     gnre_buf.push_u32_be(0)
     gnre_buf.push_bytes([0x01, 0x01])
-    let gnre_ilst = audio_metadata.mp4.parse_ilst(gnre_buf.view_of(), 0, gnre_buf.len(), ParseOptions.new())?
+    let gnre_ilst = audio_metadata.mp4.parse_ilst(gnre_buf.view_of(), 0, gnre_buf.len(), ReadOptions {})?
     assert gnre_ilst.to_tag().genre().is_none()
 
     // covr enforces max_allocation_size
@@ -142,7 +142,7 @@ test "mp4 extended data subatom does not underflow, gnre high byte, and covr all
         covr_buf.view_of(),
         0,
         covr_buf.len(),
-        ParseOptions.new().with_max_allocation_size(8)
+        ReadOptions { max_allocation_size: 8 }
     )
     assert covr_res.is_err()
 }
@@ -178,7 +178,7 @@ test "MP4 short track atoms, QuickTime integers and ratings" {
     ilst_buf.push_u32_be(0)
     ilst_buf.push_str("Test")
 
-    let ilst = audio_metadata.mp4.parse_ilst(ilst_buf.view_of(), 0, ilst_buf.len(), ParseOptions.new())?
+    let ilst = audio_metadata.mp4.parse_ilst(ilst_buf.view_of(), 0, ilst_buf.len(), ReadOptions {})?
     let tag = ilst.to_tag()
     assert tag.track() == .Some(7)
     assert tag.track_total().is_none()
@@ -192,7 +192,7 @@ test "MP4 numeric fields keep their sign and value" {
     provide { std.sys.Host } {
         let tag = Tag.new(.Mp4Ilst)
         tag.push_text(.MovementNumber, "40000")
-        let file = read_from_bytes(tag.write_to_bytes(source_bytes("m4a_codec_aac.m4a")?)?)?
+        let file = read(tag.write(source_bytes("m4a_codec_aac.m4a")?)?)?
         let .Some(found) = file.primary_tag() else { assert false; return }
         assert found.get_string(.MovementNumber) == .Some("40000")
     }

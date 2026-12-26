@@ -10,9 +10,9 @@ test "mpeg mp3 full_test tags and exact properties" {
         assert f.properties.sample_rate == .Some(48000)
         assert f.properties.channels == .Some(2)
 
-        assert f.contains_tag_type(.Id3v2)
-        assert f.contains_tag_type(.Id3v1)
-        assert f.contains_tag_type(.Ape)
+        assert f.has_tag(.Id3v2)
+        assert f.has_tag(.Id3v1)
+        assert f.has_tag(.Ape)
 
         let .Some(id3v2) = f.tag(.Id3v2) else { assert false; return }
         assert id3v2.artist() == .Some("Foo artist")
@@ -65,10 +65,10 @@ test "MPEG removal also handles an ID3 tag after junk" {
         let input = std.bytes.Bytes.new()
         input.push_str("junk")
         input.push_bytes(source_bytes("full_test.mp3")?)
-        let original = read_from_bytes(input)?
-        assert original.contains_tag_type(.Id3v2)
+        let original = read(input)?
+        assert original.has_tag(.Id3v2)
         let stripped = TagType.Id3v2.remove_from_bytes(input)?
-        assert !read_from_bytes(stripped)?.contains_tag_type(.Id3v2)
+        assert !read(stripped)?.has_tag(.Id3v2)
         assert std.bytes.eq(stripped.view_of()[..4], b"junk")
     }
 }

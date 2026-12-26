@@ -2,7 +2,7 @@ namespace audio_metadata
 
 priv fn put_aiff_text(mut body: std.bytes.Bytes, t: Tag) fails { Error } {
     if !t.pictures.is_empty() { fail Error.unsupported_tag() }
-    let seen: Set<ItemKey> = Set.new()
+    let seen: Set<Key> = Set.new()
     for item in t.items {
         if item.item_key != .Comment && !seen.insert(item.item_key) { fail Error.unsupported_tag() }
         let .Some(id) = item.item_key.map_key(.AiffText) else { fail Error.unsupported_tag() }

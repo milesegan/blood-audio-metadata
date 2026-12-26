@@ -94,14 +94,14 @@ test "MP4 audio bitrate counts only the selected track for stsz and stz2" {
         multiplexed_mp4("stz2", 8, b"\x05\x0a\x0f"),
         multiplexed_mp4("stz2", 16, b"\0\x05\0\x0a\0\x0f")
     ] {
-        let file = read_from_bytes(raw.view_of())?
+        let file = read(raw.view_of())?
         assert file.properties.audio_bitrate == .Some(24)
         assert file.properties.duration_ms() == 10
     }
     let truncated = multiplexed_mp4("stz2", 16, b"\0\x05")
-    let strict = try read_from_bytes_with(truncated.view_of(), ParseOptions.new().with_parsing_mode(.Strict))
+    let strict = try read_with(truncated.view_of(), ReadOptions { mode: .Strict })
     assert strict.is_err()
-    assert read_from_bytes(truncated.view_of())?.properties.audio_bitrate == .Some(0)
+    assert read(truncated.view_of())?.properties.audio_bitrate == .Some(0)
 }
 
 test "MP4 sample entry supplies the rate when esds is unavailable" {
@@ -113,7 +113,7 @@ test "MP4 sample entry supplies the rate when esds is unavailable" {
         bytes[pos + 1] = 'r'
         bytes[pos + 2] = 'e'
         bytes[pos + 3] = 'e'
-        assert read_from_bytes(bytes.view_of())?.properties.sample_rate == .Some(48000)
+        assert read(bytes.view_of())?.properties.sample_rate == .Some(48000)
     }
 }
 
@@ -123,7 +123,7 @@ test "MP4 AAC configuration twelve decodes to eight channels" {
         let pos = std.bytes.find(bytes.view_of(), 0, bytes.len(), b"\x05\x11\x90\x56\xe5\0")
         assert pos + 6 <= bytes.len()
         bytes[pos + 2] = 0xE0
-        let file = read_from_bytes(bytes.view_of())?
+        let file = read(bytes.view_of())?
         assert file.properties.channels == .Some(8)
         assert file.properties.channel_mask == .Some(ChannelMask.from_opus_channels(8))
     }
@@ -219,7 +219,7 @@ test "MP4 ES descriptor with optional URL and OCR fields" {
     mp4_file.push_str("mdat")
     mp4_file.push_u64_be(0)
 
-    let parsed_mp4 = audio_metadata.mp4.read(mp4_file.view_of(), ParseOptions.new())?
+    let parsed_mp4 = audio_metadata.mp4.read(mp4_file.view_of(), ReadOptions {})?
     assert parsed_mp4.properties.sample_rate == 48000
     assert parsed_mp4.properties.channels == 2
     assert parsed_mp4.properties.audio_bitrate == 128
@@ -273,7 +273,7 @@ test "MP4 protects non-iTunes metadata and uses canonical identifiers" {
     push_atom(mut meta, "ilst", b"other metadata")
     let result = try rewrite_children(meta, 2, b"")
     assert result.is_err()
-    assert ItemKey.MusicBrainzRecordingId.map_key(.Mp4Ilst) == .Some("----:com.apple.iTunes:MusicBrainz Track Id")
+    assert Key.MusicBrainzRecordingId.map_key(.Mp4Ilst) == .Some("----:com.apple.iTunes:MusicBrainz Track Id")
 }
 
 test "zero-size MP4 siblings do not swallow appended metadata" {

@@ -11,8 +11,8 @@ pub struct OpusProperties {
     pub input_sample_rate: u32 = 0
 }
 
-pub fn OpusProperties.to_file_properties(p: OpusProperties) -> audio_metadata.FileProperties {
-    audio_metadata.FileProperties {
+pub fn OpusProperties.to_file_properties(p: OpusProperties) -> audio_metadata.Properties {
+    audio_metadata.Properties {
         duration: p.duration,
         overall_bitrate: .Some(p.overall_bitrate),
         audio_bitrate: .Some(p.audio_bitrate),
@@ -29,17 +29,17 @@ pub struct OpusFile {
     pub properties: OpusProperties = OpusProperties {}
 }
 
-pub fn OpusFile.to_tagged_file(f: OpusFile) -> audio_metadata.TaggedFile {
+pub fn OpusFile.to_audio_file(f: OpusFile) -> audio_metadata.AudioFile {
     let tags: Vec<audio_metadata.Tag> = []
     if f.vorbis_comments_tag is .Some(vc) {
         tags.push(vc.to_tag())
     }
-    audio_metadata.TaggedFile.new(.Opus, f.properties.to_file_properties(), move tags)
+    audio_metadata.AudioFile.new(.Opus, f.properties.to_file_properties(), move tags)
 }
 
 /// Read an Ogg Opus file from raw bytes.
-pub fn read_opus(data: [u8], options: audio_metadata.ParseOptions) -> OpusFile fails { audio_metadata.Error } {
-    let res = collect_packets(data, 2, options.max_allocation_size, options.read_tags)?
+pub fn read_opus(data: [u8], options: audio_metadata.ReadOptions) -> OpusFile fails { audio_metadata.Error } {
+    let res = collect_packets(data, 2, options.max_allocation_size, options.tags)?
     let first_hdr = res.0
     let packets = res.1
 
@@ -49,7 +49,7 @@ pub fn read_opus(data: [u8], options: audio_metadata.ParseOptions) -> OpusFile f
     }
 
     let tag: Option<VorbisComments> = .None
-    if options.read_tags {
+    if options.tags {
         let meta_pkt = packets[1].view_of()
         if meta_pkt.len() < 8 || !std.bytes.eq(meta_pkt[0..8], b"OpusTags") {
             fail audio_metadata.Error.file_decoding(.Opus, "Invalid OpusTags metadata packet")
@@ -59,7 +59,7 @@ pub fn read_opus(data: [u8], options: audio_metadata.ParseOptions) -> OpusFile f
     }
 
     let props = OpusProperties {}
-    if options.read_properties {
+    if options.properties {
         let version = id_pkt[8]
         let channels = id_pkt[9]
         let pre_skip = std.bytes.load_u16_le(id_pkt, 10).to_u64()

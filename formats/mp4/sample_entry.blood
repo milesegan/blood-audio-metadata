@@ -5,7 +5,7 @@ priv fn read_stsd(
     start: u64,
     end: u64,
     mut props: Properties,
-    parse_mode: audio_metadata.ParsingMode
+    parse_mode: audio_metadata.ReadMode
 ) fails { audio_metadata.Error } {
     let c = audio_metadata.internal.Cursor.at(data, start)
     if end - c.pos < 8 {
@@ -78,7 +78,7 @@ priv fn parse_mp4a_entry(
     start: u64,
     end: u64,
     mut props: Properties,
-    parse_mode: audio_metadata.ParsingMode
+    parse_mode: audio_metadata.ReadMode
 ) fails { audio_metadata.Error } {
     props.codec = .Aac
     let .Some(hdr_len) = sound_sample_entry_header_len(data, start, end) else {
@@ -220,7 +220,7 @@ priv fn parse_alac_entry(
     start: u64,
     end: u64,
     mut props: Properties,
-    parse_mode: audio_metadata.ParsingMode
+    parse_mode: audio_metadata.ReadMode
 ) fails { audio_metadata.Error } {
     props.codec = .Alac
     let .Some(hdr_len) = sound_sample_entry_header_len(data, start, end) else {
@@ -250,7 +250,7 @@ priv fn parse_flac_entry(
     start: u64,
     end: u64,
     mut props: Properties,
-    parse_mode: audio_metadata.ParsingMode
+    parse_mode: audio_metadata.ReadMode
 ) fails { audio_metadata.Error } {
     props.codec = .Flac
     let .Some(hdr_len) = sound_sample_entry_header_len(data, start, end) else {

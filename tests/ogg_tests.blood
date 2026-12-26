@@ -90,7 +90,7 @@ test "Opus mapping family 255 and interleaved Ogg streams" {
     ogg.push_byte(vc_pkt.len().to_u8())
     ogg.push_bytes(vc_pkt.view_of())
 
-    let opus = audio_metadata.ogg.read_opus(ogg.view_of(), ParseOptions.new())?
+    let opus = audio_metadata.ogg.read_opus(ogg.view_of(), ReadOptions {})?
     assert opus.properties.channel_mask.is_none()
     let .Some(vc) = opus.vorbis_comments_tag else { assert false; return }
     assert vc.to_tag().title() == .Some("MuxOK")
@@ -133,7 +133,7 @@ test "empty Ogg end page supplies the final granule position" {
     ogg0.push_u32_le(2)
     ogg0.push_u32_le(0)
     ogg0.push_byte(0) // 0 segments!
-    let opus0 = audio_metadata.ogg.read_opus(ogg0.view_of(), ParseOptions.new())?
+    let opus0 = audio_metadata.ogg.read_opus(ogg0.view_of(), ReadOptions {})?
     assert opus0.properties.duration.ns / 1_000_000 == 2000
 }
 
@@ -156,8 +156,8 @@ test "write Ogg comments spanning pages retains setup and audio packets" {
         let large = ""
         for _ in 0..7000 { large.push("0123456789") }
         tag.push_text(.Comment, large)
-        let output = tag.write_to_bytes(bytes)?
-        let parsed = read_from_bytes(output)?
+        let output = tag.write(bytes)?
+        let parsed = read(output)?
         let .Some(found) = parsed.primary_tag() else { assert false; return }
         assert found.comment() == .Some(large)
         let old = audio_metadata.ogg.read_packets(bytes, 4, DEFAULT_MAX_ALLOCATION_SIZE)?

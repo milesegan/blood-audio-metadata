@@ -19,7 +19,7 @@ test "aac full_test and untagged properties and tags" {
 
         let untagged = read_fixture_by_content("minimal/untagged.aac")?
         assert untagged.file_type == .Aac
-        assert !untagged.contains_tag()
+        assert !untagged.has_tags()
         assert untagged.properties.sample_rate == .Some(48000)
     }
 }
@@ -32,16 +32,16 @@ test "ADTS uses complete frames and raw block counts independently of tags" {
     for _ in 0..93 { raw.push_byte(0) }
     raw.push_bytes([0xFF, 0xF1, 0x4C, 0x80, 37, 0x9F, 0xFD])
     for _ in 0..293 { raw.push_byte(0) }
-    let file = read_from_bytes(raw.view_of())?
+    let file = read(raw.view_of())?
     assert file.properties.duration_ms() == 64
     assert file.properties.audio_bitrate == .Some(50)
     assert file.properties.overall_bitrate == .Some(51)
-    let last = read_from_bytes(raw.view_of()[110..])?
+    let last = read(raw.view_of()[110..])?
     assert last.properties.duration_ms() == 43
 }
 
 test "ADTS channel configuration seven represents eight speakers" {
-    let file = read_from_bytes([0xFF, 0xF1, 0x4D, 0xC0, 1, 0x1F, 0xFC, 0])?
+    let file = read([0xFF, 0xF1, 0x4D, 0xC0, 1, 0x1F, 0xFC, 0])?
     assert file.properties.channels == .Some(8)
     assert file.properties.channel_mask == .Some(ChannelMask.from_mp4_channels(7))
     assert audio_metadata.aac.channel_layout(12).0 == 8

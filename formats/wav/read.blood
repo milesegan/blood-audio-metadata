@@ -25,8 +25,8 @@ pub struct Properties {
     pub channel_mask: Option<audio_metadata.ChannelMask> = .None
 }
 
-pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.FileProperties {
-    audio_metadata.FileProperties {
+pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.Properties {
+    audio_metadata.Properties {
         duration: p.duration,
         overall_bitrate: .Some(p.overall_bitrate),
         audio_bitrate: .Some(p.audio_bitrate),
@@ -45,7 +45,7 @@ pub struct File {
     pub id3v2_tag: Option<audio_metadata.id3v2.Tag> = .None
 }
 
-pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
+pub fn File.to_audio_file(f: File) -> audio_metadata.AudioFile {
     let tags: Vec<audio_metadata.Tag> = []
     if f.id3v2_tag is .Some(t) {
         tags.push(t.to_tag())
@@ -53,11 +53,11 @@ pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
     if f.riff_info_tag is .Some(t) {
         tags.push(t.to_tag())
     }
-    audio_metadata.TaggedFile.new(.Wav, f.properties.to_file_properties(), move tags)
+    audio_metadata.AudioFile.new(.Wav, f.properties.to_file_properties(), move tags)
 }
 
 /// Read a WAV (RIFF WAVE) file from raw bytes.
-pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { audio_metadata.Error } {
+pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { audio_metadata.Error } {
     let tags = audio_metadata.id3v2.TagMerger {}
     if data.len() < 12 {
         fail audio_metadata.Error.file_decoding(.Wav, "WAV file is too short")
@@ -89,25 +89,25 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
             next_pos += 1
         }
 
-        if std.bytes.eq(fourcc, b"fmt ") && options.read_properties && !has_fmt {
+        if std.bytes.eq(fourcc, b"fmt ") && options.properties && !has_fmt {
             fmt_start = content_start
             fmt_len = avail
             has_fmt = true
-        } else if std.bytes.eq(fourcc, b"fact") && options.read_properties && total_samples == 0 && avail >= 4 {
+        } else if std.bytes.eq(fourcc, b"fact") && options.properties && total_samples == 0 && avail >= 4 {
             total_samples = std.bytes.load_u32_le(data, content_start)
-        } else if std.bytes.eq(fourcc, b"data") && options.read_properties && stream_len == 0 {
+        } else if std.bytes.eq(fourcc, b"data") && options.properties && stream_len == 0 {
             stream_len = avail.to_u32()
         } else if std.bytes.eq(fourcc, b"LIST") {
             if avail < 4 {
                 fail audio_metadata.Error.file_decoding(.Wav, "Invalid LIST chunk size")
             }
-            if std.bytes.eq(data[content_start..content_start + 4], b"INFO") && options.read_tags {
+            if std.bytes.eq(data[content_start..content_start + 4], b"INFO") && options.tags {
                 if chunk_size > rem {
                     fail audio_metadata.Error.size_mismatch()
                 }
                 parse_riff_info(data, content_start + 4, content_start + chunk_size, mut riff_info, options)?
             }
-        } else if (std.bytes.eq(fourcc, b"ID3 ") || std.bytes.eq(fourcc, b"id3 ")) && options.read_tags {
+        } else if (std.bytes.eq(fourcc, b"ID3 ") || std.bytes.eq(fourcc, b"id3 ")) && options.tags {
             if chunk_size > rem {
                 fail audio_metadata.Error.size_mismatch()
             }
@@ -122,7 +122,7 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
     }
 
     let id3v2_tag = tags.finish()
-    let properties = if options.read_properties {
+    let properties = if options.properties {
         if !has_fmt {
             fail audio_metadata.Error.file_decoding(.Wav, "File does not contain a valid \"fmt \" chunk")
         }

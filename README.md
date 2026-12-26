@@ -28,7 +28,7 @@ All listed combinations support writing except legacy ID3v2 on APE, FLAC, and Mu
 ### Reading from a file path
 
 ```blood
-let file = audio_metadata.read_from_path("song.flac")?
+let file = audio_metadata.open("song.flac")?
 let props = file.properties
 
 if file.primary_tag() is .Some(tag) {
@@ -43,23 +43,25 @@ if file.primary_tag() is .Some(tag) {
 ### Reading from bytes with content-based detection
 
 ```blood
-let file = audio_metadata.read_from_bytes(raw_bytes)?
+let file = audio_metadata.read(raw_bytes)?
 ```
+
+Both readers return an `AudioFile` with `Properties` and tags. Use `open_with(path, options)` or `read_with(bytes, options)` for custom settings. For a known container, use `read_as(bytes, .Mpeg, options)`. To identify the format alone, use `detect(bytes)` or `detect_with_limit(bytes, max_junk_bytes)`. Path reads use the extension when available and inspect the content for ambiguous Ogg files.
 
 ### Editing and saving tags
 
 Start with a copy of the existing tag to keep its other fields and artwork.
 
 ```blood
-let file = audio_metadata.read_from_path("song.flac")?
+let file = audio_metadata.open("song.flac")?
 let tag = if file.primary_tag() is .Some(existing) {
     existing.clone()
 } else {
     audio_metadata.Tag.new(file.primary_tag_type())
 }
 tag.set_text(.TrackTitle, "New title")
-tag.remove_key(.Comment)
-tag.save_to_path("song.flac")?
+tag.remove(.Comment)
+tag.save("song.flac")?
 ```
 
 `set_text` replaces every value for a key. Use `push_text` to append a value and `push_picture` to add artwork. Path operations require `std.sys.Fs`. Saving reads the entire file and atomically replaces the regular file at that path using a sibling temporary file. Symlinks are rejected. Other hard links still point to the previous file.
@@ -71,26 +73,23 @@ let tag = audio_metadata.Tag.new(.Id3v2)
 tag.push_text(.TrackTitle, "First track")
 tag.push_text(.TrackNumber, "1")
 tag.push_text(.TrackTotal, "12")
-let updated = tag.write_to_bytes(mp3_bytes)?
+let updated = tag.write(mp3_bytes)?
 let without_legacy = audio_metadata.TagType.Id3v1.remove_from_bytes(updated)?
 ```
 
-Use `tag.write_bytes_as(data, file_type)` for an explicit container and `TagType.remove_from_path(path)` on a specific tag type for file removal. An empty tag also removes that type. Ogg retains its mandatory vendor packet.
+Use `tag.write_as(data, file_type)` for an explicit container and `TagType.remove_from_path(path)` on a specific tag type for file removal. An empty tag also removes that type. Ogg retains its mandatory vendor packet.
 
 Each write replaces the **entire selected tag** and keeps other tag types. Fields the generic reader cannot represent, and artwork skipped by parse options, will be lost when replacing that tag. Writers emit ID3v2.4, APEv2, or the container's native metadata. ID3v1 uses fixed-width Latin-1 fields and truncates long text. MP4 writing supports unfragmented files with iTunes metadata. Replacing or removing an APE tag with read-only items returns an error. Duplicate values that conflict in a single-value field may also return an error.
 
 ### Custom parse options
 
 ```blood
-let opts = audio_metadata.ParseOptions.new()
-    .with_read_properties(false)
-    .with_read_cover_art(false)
-    .with_parsing_mode(.Strict)
-
-let file = audio_metadata.Probe.open("track.mp3")?
-    .with_options(opts)
-    .guess_file_type()
-    .read()?
+let opts = audio_metadata.ReadOptions {
+    properties: false,
+    cover_art: false,
+    mode: .Strict,
+}
+let file = audio_metadata.open_with("track.mp3", opts)?
 ```
 
 ### Format-specific readers
@@ -98,8 +97,8 @@ let file = audio_metadata.Probe.open("track.mp3")?
 Each container format lives in a flat, non-stuttering namespace (`audio_metadata.<format>.File`, `.Properties`, `.read`; `audio_metadata.ogg` groups Vorbis, Opus, and Speex via `read_vorbis`, `read_opus`, and `read_speex`):
 
 ```blood
-let flac = audio_metadata.flac.read(raw_bytes, audio_metadata.ParseOptions.new())?
-let wav = audio_metadata.wav.read(wav_bytes, audio_metadata.ParseOptions.new())?
+let flac = audio_metadata.flac.read(raw_bytes, audio_metadata.ReadOptions {})?
+let wav = audio_metadata.wav.read(wav_bytes, audio_metadata.ReadOptions {})?
 ```
 
 ## API and layout

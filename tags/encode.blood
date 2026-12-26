@@ -10,7 +10,7 @@ priv fn picture_mime(pic: Picture) -> MimeType fails { Error } {
     Picture.mimetype_from_bin(pic.data)?
 }
 
-priv fn text_value(item: TagItem) -> str fails { Error } {
+priv fn text_value(item: Item) -> str fails { Error } {
     match item.item_value {
         .Text { value } | .Locator { value } => value.clone()
         .Binary { .. } => fail Error.unsupported_tag()
@@ -28,10 +28,10 @@ priv fn latin_field(mut out: std.bytes.Bytes, s: str, width: u64) fails { Error 
 }
 
 /// ID3v2.4 and APEv2 both store number/total pairs and NUL-separated text.
-priv fn frame_items(t: Tag) -> Vec<TagItem> fails { Error } {
-    let result: Vec<TagItem> = []
-    let seen: Set<ItemKey> = Set.new()
-    let joined: Set<ItemKey> = Set.new()
+priv fn frame_items(t: Tag) -> Vec<Item> fails { Error } {
+    let result: Vec<Item> = []
+    let seen: Set<Key> = Set.new()
+    let joined: Set<Key> = Set.new()
     for item in t.items {
         let k = item.item_key
         if k is .TrackNumber | .TrackTotal | .DiscNumber | .DiscTotal | .MovementNumber | .MovementTotal {
@@ -45,13 +45,13 @@ priv fn frame_items(t: Tag) -> Vec<TagItem> fails { Error } {
             if item.item_value is .Text { .. } {
                 if k == .Year && t.contains(.RecordingDate) { continue }
                 let _ = joined.insert(k)
-                result.push(TagItem.text(k, std.text.join(t.get_strings(k), "\0")))
+                result.push(Item.text(k, std.text.join(t.get_strings(k), "\0")))
             } else { result.push(item.clone()) }
         } else if !joined.contains(k) || !(item.item_value is .Text { .. }) {
             fail Error.unsupported_tag()
         }
     }
-    let pairs: [(ItemKey, ItemKey); 3] = [(.TrackNumber, .TrackTotal), (.DiscNumber, .DiscTotal), (.MovementNumber, .MovementTotal)]
+    let pairs: [(Key, Key); 3] = [(.TrackNumber, .TrackTotal), (.DiscNumber, .DiscTotal), (.MovementNumber, .MovementTotal)]
     for pair in pairs {
         if t.contains(pair.0) || t.contains(pair.1) {
             let s = t.get_string(pair.0).unwrap_or("0")
@@ -61,7 +61,7 @@ priv fn frame_items(t: Tag) -> Vec<TagItem> fails { Error } {
                 }
                 s.push("/$total")
             }
-            result.push(TagItem.text(pair.0, s))
+            result.push(Item.text(pair.0, s))
         }
     }
     result

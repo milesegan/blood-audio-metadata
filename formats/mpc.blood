@@ -23,8 +23,8 @@ pub struct Properties {
     pub channels: u8 = 0
 }
 
-pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.FileProperties {
-    audio_metadata.FileProperties {
+pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.Properties {
+    audio_metadata.Properties {
         duration: p.duration,
         overall_bitrate: .Some(p.average_bitrate),
         audio_bitrate: .Some(p.average_bitrate),
@@ -44,7 +44,7 @@ pub struct File {
     pub properties: Properties = Properties {}
 }
 
-pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
+pub fn File.to_audio_file(f: File) -> audio_metadata.AudioFile {
     let tags: Vec<audio_metadata.Tag> = []
     if f.ape_tag is .Some(t) {
         tags.push(t.to_tag())
@@ -55,11 +55,11 @@ pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
     if f.id3v1_tag is .Some(t) {
         tags.push(t.to_tag())
     }
-    audio_metadata.TaggedFile.new(.Mpc, f.properties.to_file_properties(), move tags)
+    audio_metadata.AudioFile.new(.Mpc, f.properties.to_file_properties(), move tags)
 }
 
 /// Read a Musepack (MPC SV4–SV8) file from raw bytes.
-pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { audio_metadata.Error } {
+pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { audio_metadata.Error } {
     let tags = audio_metadata.id3v2.TagMerger {}
     let file = File {}
     let c = audio_metadata.internal.Cursor.new(data)
@@ -68,17 +68,17 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
     // Optional leading ID3v2 and/or APEv2 tag(s)
     while c.remaining() >= 8 {
         if c.remaining() >= 10 && data[c.pos] == 'I' && data[c.pos + 1] == 'D' && data[c.pos + 2] == '3' {
-            let hdr = audio_metadata.id3v2.read_header(mut c, data, options.read_tags)?
+            let hdr = audio_metadata.id3v2.read_header(mut c, data, options.tags)?
             let full_sz = hdr.full_tag_size()
             if full_sz > stream_length {
                 fail audio_metadata.Error.size_mismatch()
             }
             stream_length -= full_sz
-            if options.read_tags {
+            if options.tags {
                 let id3 = audio_metadata.id3v2.parse(mut c, data, hdr, options)?
                 tags.merge(move id3)
             } else {
-                audio_metadata.id3v2.skip(mut c, hdr, options.parsing_mode)?
+                audio_metadata.id3v2.skip(mut c, hdr, options.mode)?
             }
             continue
         }
@@ -123,7 +123,7 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
     let ape_sz = end - audio_end
     if ape_sz <= stream_length { stream_length -= ape_sz } else { stream_length = 0 }
 
-    if options.read_properties {
+    if options.properties {
         if audio_start + 4 > audio_end {
             fail audio_metadata.Error.file_decoding(.Mpc, "MPC file too short")
         }
@@ -131,13 +131,13 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
         let magic = audio_slice[0..4]
         if std.bytes.eq(magic, b"MPCK") {
             let pc = audio_metadata.internal.Cursor.at(audio_slice, 4)
-            file.properties = parse_sv8_properties(mut pc, audio_slice, options.parsing_mode)?
+            file.properties = parse_sv8_properties(mut pc, audio_slice, options.mode)?
         } else if magic[0] == 'M' && magic[1] == 'P' && magic[2] == '+' {
             let pc = audio_metadata.internal.Cursor.at(audio_slice, 3)
             file.properties = parse_sv7_properties(mut pc, audio_slice, stream_length)?
         } else {
             let pc = audio_metadata.internal.Cursor.new(audio_slice)
-            file.properties = parse_sv4to6_properties(mut pc, audio_slice, stream_length, options.parsing_mode)?
+            file.properties = parse_sv4to6_properties(mut pc, audio_slice, stream_length, options.mode)?
         }
     }
 
@@ -165,7 +165,7 @@ priv fn read_sv8_varint(mut c: audio_metadata.internal.Cursor, data: [u8]) -> (u
 priv fn parse_sv8_properties(
     mut c: audio_metadata.internal.Cursor,
     data: [u8],
-    parse_mode: audio_metadata.ParsingMode
+    parse_mode: audio_metadata.ReadMode
 ) -> Properties fails { audio_metadata.Error } {
     let has_sh = false
     let has_rg = false
@@ -309,7 +309,7 @@ priv fn parse_sv4to6_properties(
     mut c: audio_metadata.internal.Cursor,
     data: [u8],
     stream_length: u64,
-    parse_mode: audio_metadata.ParsingMode
+    parse_mode: audio_metadata.ReadMode
 ) -> Properties fails { audio_metadata.Error } {
     if c.remaining() < 32 {
         fail audio_metadata.Error.file_decoding(.Mpc, "MPC SV4-6 header too short")

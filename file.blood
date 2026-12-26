@@ -18,7 +18,7 @@ pub enum FileType {
 }
 
 /// Common audio file extensions supported by audio-metadata.
-pub const EXTENSIONS: [str; 26] = [
+priv const EXTENSIONS: [str; 26] = [
     "aac", "ape", "aiff", "aif", "afc", "aifc", "mp3", "mp2", "mp1",
     "wav", "wave", "wv", "opus", "flac", "ogg", "spx", "mp4", "m4a", "m4b",
     "m4p", "m4r", "m4v", "3gp", "mpc", "mp+", "mpp"
@@ -115,26 +115,26 @@ pub fn FileType.from_path(path: str) -> Option<FileType> {
 
 /// Internal result of initial magic-byte sniffing.
 @derive(Copy, Eq, Show)
-pub enum FileTypeGuessResult {
+priv enum FileTypeGuessResult {
     Determined { file_type: FileType }
     MaybePrecededById3 { size: u32 }
     MaybePrecededByJunk
 }
 
 /// Verify an 11-bit MPEG frame sync word (0xFF followed by 0xE0 mask).
-pub fn verify_frame_sync(b0: u8, b1: u8) -> bool {
+priv fn verify_frame_sync(b0: u8, b1: u8) -> bool {
     b0 == 0xFF && (b1 & 0xE0) == 0xE0
 }
 
 /// Quick magic-byte guess without skipping ID3v2 headers or junk bytes.
 pub fn FileType.from_buffer(buf: [u8]) -> Option<FileType> {
-    match FileType.from_buffer_inner(buf) {
+    match inspect_header(buf) {
         .Some(.Determined { file_type }) => .Some(file_type)
         _ => .None
     }
 }
 
-pub fn FileType.from_buffer_inner(buf: [u8]) -> Option<FileTypeGuessResult> {
+priv fn inspect_header(buf: [u8]) -> Option<FileTypeGuessResult> {
     if buf.is_empty() {
         return .None
     }
@@ -216,21 +216,21 @@ priv fn quick_type_guess(buf: [u8]) -> Option<FileType> {
 
 /// A generic representation of a parsed audio file with its properties and tags.
 @derive(Eq, Show)
-pub struct TaggedFile {
+pub struct AudioFile {
     pub file_type: FileType
-    pub properties: FileProperties
+    pub properties: Properties
     pub tags: Vec<Tag>
 }
 
-pub fn TaggedFile.new(file_type: FileType, properties: FileProperties, move tags: Vec<Tag>) -> TaggedFile {
-    TaggedFile { file_type, properties, tags }
+pub fn AudioFile.new(file_type: FileType, properties: Properties, move tags: Vec<Tag>) -> AudioFile {
+    AudioFile { file_type, properties, tags }
 }
 
-pub fn TaggedFile.primary_tag_type(f: TaggedFile) -> TagType {
+pub fn AudioFile.primary_tag_type(f: AudioFile) -> TagType {
     f.file_type.primary_tag_type()
 }
 
-pub fn TaggedFile.tag(f: view TaggedFile, tag_type: TagType) -> Option<view Tag> from { f } {
+pub fn AudioFile.tag(f: view AudioFile, tag_type: TagType) -> Option<view Tag> from { f } {
     for i in 0..f.tags.len() {
         if f.tags[i].tag_type == tag_type {
             return f.tags.get_view(i)
@@ -239,19 +239,19 @@ pub fn TaggedFile.tag(f: view TaggedFile, tag_type: TagType) -> Option<view Tag>
     .None
 }
 
-pub fn TaggedFile.primary_tag(f: view TaggedFile) -> Option<view Tag> from { f } {
+pub fn AudioFile.primary_tag(f: view AudioFile) -> Option<view Tag> from { f } {
     f.tag(f.file_type.primary_tag_type())
 }
 
-pub fn TaggedFile.first_tag(f: view TaggedFile) -> Option<view Tag> from { f } {
+pub fn AudioFile.first_tag(f: view AudioFile) -> Option<view Tag> from { f } {
     f.tags.get_view(0)
 }
 
-pub fn TaggedFile.contains_tag(f: TaggedFile) -> bool {
+pub fn AudioFile.has_tags(f: AudioFile) -> bool {
     !f.tags.is_empty()
 }
 
-pub fn TaggedFile.contains_tag_type(f: TaggedFile, tag_type: TagType) -> bool {
+pub fn AudioFile.has_tag(f: AudioFile, tag_type: TagType) -> bool {
     for i in 0..f.tags.len() {
         if f.tags[i].tag_type == tag_type {
             return true

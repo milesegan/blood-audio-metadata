@@ -1,16 +1,16 @@
 namespace audio_metadata
 
-priv fn read_fixture(rel_path: str) -> TaggedFile needs { std.sys.Fs } fails { Error } {
-    read_from_path("tests/assets/$rel_path")?
+priv fn read_fixture(rel_path: str) -> AudioFile needs { std.sys.Fs } fails { Error } {
+    open("tests/assets/$rel_path")?
 }
 
-priv fn read_fixture_by_content(rel_path: str) -> TaggedFile needs { std.sys.Fs } fails { Error } {
+priv fn read_fixture_by_content(rel_path: str) -> AudioFile needs { std.sys.Fs } fails { Error } {
     let bytes = try {
         std.sys.Fs.read("tests/assets/$rel_path")?
     } catch {
         std.sys.IoError { .. } => fail Error.io("read failed")
     }
-    read_from_bytes(bytes.view_of())?
+    read(bytes.view_of())?
 }
 
 priv fn push_synchsafe(mut buf: std.bytes.Bytes, n: u64) {
@@ -34,21 +34,21 @@ priv fn parse_frames(frames: [u8]) -> audio_metadata.id3v2.Tag fails { Error } {
     raw.push_bytes(frames)
     let c = audio_metadata.internal.Cursor.new(raw.view_of())
     let hdr = audio_metadata.id3v2.parse_header(mut c, raw.view_of())?
-    audio_metadata.id3v2.parse(mut c, raw.view_of(), hdr, ParseOptions.new())?
+    audio_metadata.id3v2.parse(mut c, raw.view_of(), hdr, ReadOptions {})?
 }
 
 priv fn source_bytes(name: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
-    Probe.open("tests/assets/minimal/$name")?.data
+    load_bytes("tests/assets/minimal/$name")?
 }
 
 priv fn check_replace(name: str, kind: TagType) needs { std.sys.Fs } fails { Error } {
     let data = source_bytes(name)?
-    let before = read_from_bytes(data)?
+    let before = read(data)?
     let tag = Tag.new(kind)
     tag.push_text(.TrackTitle, "Café")
     tag.push_text(.TrackArtist, "Artist")
-    let first = tag.write_to_bytes(data)?
-    let parsed = read_from_bytes(first)?
+    let first = tag.write(data)?
+    let parsed = read(first)?
     let .Some(found) = parsed.tag(kind) else { assert false; return }
     assert found.title() == .Some("Café")
     assert found.artist() == .Some("Artist")
@@ -60,20 +60,20 @@ priv fn check_replace(name: str, kind: TagType) needs { std.sys.Fs } fails { Err
         }
     }
     tag.set_text(.TrackTitle, "New title")
-    tag.remove_key(.TrackArtist)
-    let second = tag.write_to_bytes(first)?
-    let edited = read_from_bytes(second)?
+    tag.remove(.TrackArtist)
+    let second = tag.write(first)?
+    let edited = read(second)?
     let .Some(new_tag) = edited.tag(kind) else { assert false; return }
     assert new_tag.title() == .Some("New title")
     assert new_tag.artist().is_none()
     let removed = kind.remove_from_bytes(second)?
-    let clean = read_from_bytes(removed)?
+    let clean = read(removed)?
     if clean.file_type is .Vorbis | .Opus | .Speex {
         let .Some(vendor) = clean.tag(kind) else { assert false; return }
         assert vendor.title().is_none()
-    } else { assert !clean.contains_tag_type(kind) }
-    assert tag.write_to_bytes(second)? == second
-    let inserted = read_from_bytes(tag.write_to_bytes(removed)?)?
+    } else { assert !clean.has_tag(kind) }
+    assert tag.write(second)? == second
+    let inserted = read(tag.write(removed)?)?
     let .Some(added) = inserted.tag(kind) else { assert false; return }
     assert added.title() == .Some("New title")
 }

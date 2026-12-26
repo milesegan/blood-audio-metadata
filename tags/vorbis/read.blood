@@ -64,9 +64,9 @@ pub fn valid_vorbis_comments_key(key: [u8]) -> bool {
 /// Parse a Vorbis Comments structure from a byte slice (starting at the 4-byte vendor length).
 pub fn read_vorbis_comments(
     data: [u8],
-    options: audio_metadata.ParseOptions
+    options: audio_metadata.ReadOptions
 ) -> VorbisComments fails { audio_metadata.Error } {
-    let parse_mode = options.parsing_mode
+    let parse_mode = options.mode
     let c = audio_metadata.internal.Cursor.new(data)
 
     let vendor_len = c.read_u32_le(data)?.to_u64()
@@ -124,7 +124,7 @@ pub fn read_vorbis_comments(
         let val_bytes = comment_bytes[eq_pos + 1..]
 
         if std.bytes.eq_ignore_ascii_case(key_bytes, 0, key_bytes.len(), "METADATA_BLOCK_PICTURE") {
-            if !options.read_cover_art {
+            if !options.cover_art {
                 continue
             }
             match try audio_metadata.Picture.from_flac_bytes(val_bytes, true, parse_mode) {
@@ -139,7 +139,7 @@ pub fn read_vorbis_comments(
         }
 
         if std.bytes.eq_ignore_ascii_case(key_bytes, 0, key_bytes.len(), "COVERART") {
-            if !options.read_cover_art {
+            if !options.cover_art {
                 continue
             }
             let decoded_res = try std.enc.base64_decode_vec_with(val_bytes, .Standard, .Lenient)
@@ -261,7 +261,7 @@ pub fn VorbisComments.to_tag(vc: VorbisComments) -> audio_metadata.Tag {
             continue
         }
 
-        let .Some(item_key) = audio_metadata.ItemKey.from_key(.VorbisComments, k) else {
+        let .Some(item_key) = audio_metadata.Key.from_key(.VorbisComments, k) else {
             continue
         }
         if item_key is .Popularimeter {

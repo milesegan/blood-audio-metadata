@@ -13,8 +13,8 @@ pub struct SpeexProperties {
     pub nominal_bitrate: i32 = 0
 }
 
-pub fn SpeexProperties.to_file_properties(p: SpeexProperties) -> audio_metadata.FileProperties {
-    audio_metadata.FileProperties {
+pub fn SpeexProperties.to_file_properties(p: SpeexProperties) -> audio_metadata.Properties {
+    audio_metadata.Properties {
         duration: p.duration,
         overall_bitrate: .Some(p.overall_bitrate),
         audio_bitrate: .Some(p.audio_bitrate),
@@ -31,17 +31,17 @@ pub struct SpeexFile {
     pub properties: SpeexProperties = SpeexProperties {}
 }
 
-pub fn SpeexFile.to_tagged_file(f: SpeexFile) -> audio_metadata.TaggedFile {
+pub fn SpeexFile.to_audio_file(f: SpeexFile) -> audio_metadata.AudioFile {
     let tags: Vec<audio_metadata.Tag> = []
     if f.vorbis_comments_tag is .Some(vc) {
         tags.push(vc.to_tag())
     }
-    audio_metadata.TaggedFile.new(.Speex, f.properties.to_file_properties(), move tags)
+    audio_metadata.AudioFile.new(.Speex, f.properties.to_file_properties(), move tags)
 }
 
 /// Read an Ogg Speex file from raw bytes.
-pub fn read_speex(data: [u8], options: audio_metadata.ParseOptions) -> SpeexFile fails { audio_metadata.Error } {
-    let res = collect_packets(data, 2, options.max_allocation_size, options.read_tags)?
+pub fn read_speex(data: [u8], options: audio_metadata.ReadOptions) -> SpeexFile fails { audio_metadata.Error } {
+    let res = collect_packets(data, 2, options.max_allocation_size, options.tags)?
     let first_hdr = res.0
     let packets = res.1
 
@@ -51,14 +51,14 @@ pub fn read_speex(data: [u8], options: audio_metadata.ParseOptions) -> SpeexFile
     }
 
     let tag: Option<VorbisComments> = .None
-    if options.read_tags {
+    if options.tags {
         let meta_pkt = packets[1].view_of()
         let vc = read_vorbis_comments(meta_pkt, options)?
         tag = .Some(vc)
     }
 
     let props = SpeexProperties {}
-    if options.read_properties {
+    if options.properties {
         let version = std.bytes.load_u32_le(id_pkt, 28)
         if version > 1 {
             fail audio_metadata.Error.file_decoding(.Speex, "Unknown Speex stream version")

@@ -2,7 +2,7 @@ namespace audio_metadata
 
 /// Represents a tag item's value.
 @derive(Eq, Hash, Show)
-pub enum ItemValue {
+pub enum Value {
     /// UTF-8 encoded text
     Text { value: str }
     /// UTF-8 encoded locator (URL / external info)
@@ -11,28 +11,28 @@ pub enum ItemValue {
     Binary { value: Vec<u8> }
 }
 
-pub fn ItemValue.text(v: ItemValue) -> Option<str> {
+pub fn Value.text(v: Value) -> Option<str> {
     match v {
         .Text { value } => .Some(value.clone())
         _ => .None
     }
 }
 
-pub fn ItemValue.locator(v: ItemValue) -> Option<str> {
+pub fn Value.locator(v: Value) -> Option<str> {
     match v {
         .Locator { value } => .Some(value.clone())
         _ => .None
     }
 }
 
-pub fn ItemValue.binary_view(v: view ItemValue) -> Option<[u8]> from { v } {
+pub fn Value.binary_view(v: view Value) -> Option<[u8]> from { v } {
     match v {
         .Binary { value } => .Some(value.view_of())
         _ => .None
     }
 }
 
-pub fn ItemValue.is_empty(v: ItemValue) -> bool {
+pub fn Value.is_empty(v: Value) -> bool {
     match v {
         .Text { value } => value.is_empty()
         .Locator { value } => value.is_empty()
@@ -45,25 +45,25 @@ pub const UNKNOWN_LANGUAGE: [u8; 3] = ['X', 'X', 'X']
 
 /// Represents a generic tag item (key, value, optional language and description).
 @derive(Eq, Hash, Show)
-pub struct TagItem {
+pub struct Item {
     pub lang: [u8; 3] = UNKNOWN_LANGUAGE
     pub description: str = ""
-    pub item_key: ItemKey
-    pub item_value: ItemValue
+    pub item_key: Key
+    pub item_value: Value
 }
 
-pub fn TagItem.new(item_key: ItemKey, move item_value: ItemValue) -> TagItem {
-    TagItem { item_key, item_value }
+pub fn Item.new(item_key: Key, move item_value: Value) -> Item {
+    Item { item_key, item_value }
 }
 
-pub fn TagItem.text(item_key: ItemKey, text: str) -> TagItem {
-    TagItem { item_key, item_value: .Text { value: text.clone() } }
+pub fn Item.text(item_key: Key, text: str) -> Item {
+    Item { item_key, item_value: .Text { value: text.clone() } }
 }
 
-pub fn TagItem.locator(item_key: ItemKey, url: str) -> TagItem {
-    TagItem { item_key, item_value: .Locator { value: url.clone() } }
+pub fn Item.locator(item_key: Key, url: str) -> Item {
+    Item { item_key, item_value: .Locator { value: url.clone() } }
 }
 
-pub fn TagItem.binary(item_key: ItemKey, move data: Vec<u8>) -> TagItem {
-    TagItem { item_key, item_value: .Binary { value: data } }
+pub fn Item.binary(item_key: Key, move data: Vec<u8>) -> Item {
+    Item { item_key, item_value: .Binary { value: data } }
 }

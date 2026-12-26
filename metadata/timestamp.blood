@@ -91,7 +91,7 @@ pub fn Timestamp.from_str(s: str) -> Timestamp fails { Error } {
     }
 }
 
-pub fn Timestamp.parse(input: [u8], parse_mode: ParsingMode) -> Option<Timestamp> fails { Error } {
+pub fn Timestamp.parse(input: [u8], parse_mode: ReadMode) -> Option<Timestamp> fails { Error } {
     let pos: u64 = 0
     if !(parse_mode is .Strict) {
         while pos < input.len() && audio_metadata.internal.is_ascii_whitespace(input[pos]) {
@@ -171,7 +171,7 @@ priv fn parse_ts_segment(
     mut at: u64,
     size: u64,
     sep: Option<u8>,
-    parse_mode: ParsingMode
+    parse_mode: ReadMode
 ) -> (u16, u64) fails { Error } {
     if at >= content.len() {
         return (0, 0)

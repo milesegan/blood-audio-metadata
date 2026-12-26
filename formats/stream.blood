@@ -5,7 +5,7 @@ priv fn write_stream(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error 
     let out = std.bytes.Bytes.with_capacity(data.len())
     let end = data.len()
     if t.tag_type != .Id3v2 {
-        let trailer = audio_metadata.id3v1.find_with_options(data, end, ParseOptions.new().with_read_tags(false))?
+        let trailer = audio_metadata.id3v1.find_with_options(data, end, ReadOptions { tags: false })?
         end = trailer.1
     }
     if t.tag_type == .Id3v1 {

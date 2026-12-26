@@ -28,7 +28,7 @@ pub fn Tag.genre_name(t: Tag) -> Option<str> {
 }
 
 /// Parse a 128-byte ID3v1 tag slice.
-pub fn parse(bytes: [u8], parse_mode: audio_metadata.ParsingMode) -> Tag fails { audio_metadata.Error } {
+pub fn parse(bytes: [u8], parse_mode: audio_metadata.ReadMode) -> Tag fails { audio_metadata.Error } {
     if bytes.len() < 128 {
         fail audio_metadata.Error.fake_tag()
     }
@@ -61,12 +61,12 @@ pub fn parse(bytes: [u8], parse_mode: audio_metadata.ParsingMode) -> Tag fails {
 
 /// Inspect the last 128 bytes of a file buffer for an ID3v1 tag.
 /// Returns `(.Some(tag), new_end_offset)` if found, or `(.None, end_offset)` otherwise.
-pub fn find(data: [u8], end: u64, parse_mode: audio_metadata.ParsingMode) -> (Option<Tag>, u64) fails { audio_metadata.Error } {
-    find_with_options(data, end, audio_metadata.ParseOptions { parsing_mode: parse_mode })?
+pub fn find(data: [u8], end: u64, parse_mode: audio_metadata.ReadMode) -> (Option<Tag>, u64) fails { audio_metadata.Error } {
+    find_with_options(data, end, audio_metadata.ReadOptions { mode: parse_mode })?
 }
 
 /// Locate the trailer even when its fields are not requested.
-pub fn find_with_options(data: [u8], end: u64, options: audio_metadata.ParseOptions) -> (Option<Tag>, u64) fails { audio_metadata.Error } {
+pub fn find_with_options(data: [u8], end: u64, options: audio_metadata.ReadOptions) -> (Option<Tag>, u64) fails { audio_metadata.Error } {
     if end < 128 || end > data.len() {
         return (.None, end)
     }
@@ -85,8 +85,8 @@ pub fn find_with_options(data: [u8], end: u64, options: audio_metadata.ParseOpti
                 }
             }
         }
-        if !options.read_tags { return (.None, start) }
-        let tag = parse(data[start..end], options.parsing_mode)?
+        if !options.tags { return (.None, start) }
+        let tag = parse(data[start..end], options.mode)?
         return (.Some(tag), start)
     }
     (.None, end)
@@ -138,7 +138,7 @@ priv fn decode_id3v1_text(data: [u8]) -> Option<str> {
     .Some(decoded)
 }
 
-priv fn parse_id3v1_year(input: [u8], parse_mode: audio_metadata.ParsingMode) -> Option<u16> fails { audio_metadata.Error } {
+priv fn parse_id3v1_year(input: [u8], parse_mode: audio_metadata.ReadMode) -> Option<u16> fails { audio_metadata.Error } {
     if std.bytes.eq(input, b"\0\0\0\0") || std.bytes.eq(input, b"    ") { return .None }
     let digits: u64 = 0
     let year: u16 = 0

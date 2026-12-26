@@ -1,20 +1,20 @@
 namespace audio_metadata
 
 /// Replace one entire tag, preserving the other tag types. An empty tag removes it.
-pub fn Tag.write_to_bytes(t: Tag, data: [u8]) -> Vec<u8> fails { Error } {
-    let .Some(ft) = guess_file_type_from_bytes(data, ParseOptions.new().max_junk_bytes) else {
+pub fn Tag.write(t: Tag, data: [u8]) -> Vec<u8> fails { Error } {
+    let .Some(ft) = detect(data) else {
         fail Error.unknown_format()
     }
-    t.write_bytes_as(data, ft)?
+    t.write_as(data, ft)?
 }
 
 /// Explicit format for streams without reliable magic (e.g. old Musepack).
-pub fn Tag.write_bytes_as(t: Tag, data: [u8], ft: FileType) -> Vec<u8> fails { Error } {
+pub fn Tag.write_as(t: Tag, data: [u8], ft: FileType) -> Vec<u8> fails { Error } {
     let support = ft.tag_support(t.tag_type)
     if !support.is_writable() && !(support == .ReadOnly && t.is_empty()) {
         fail Error.unsupported_tag()
     }
-    let _ = read_bytes_as(data, ft, ParseOptions.new().with_read_tags(false))?
+    let _ = read_as(data, ft, ReadOptions { tags: false })?
     match ft {
         .Wav | .Aiff => write_chunks(data, ft, t)?
         .Flac if t.tag_type == .VorbisComments => write_flac(data, t)?
@@ -25,13 +25,13 @@ pub fn Tag.write_bytes_as(t: Tag, data: [u8], ft: FileType) -> Vec<u8> fails { E
 }
 
 /// Validate and atomically replace a regular file using caller-supplied Fs.
-pub fn Tag.save_to_path(t: Tag, path: str) needs { std.sys.Fs } fails { Error } {
+pub fn Tag.save(t: Tag, path: str) needs { std.sys.Fs } fails { Error } {
     try {
         let stat = std.sys.Fs.lstat(path)?
         if stat.kind != .File { fail Error.io("Expected regular file: $path") }
-        let probe = Probe.open(path)?
-        let bytes = t.write_to_bytes(probe.data)?
-        if std.bytes.eq(bytes, probe.data) { return }
+        let data = load_bytes(path)?
+        let bytes = t.write(data)?
+        if std.bytes.eq(bytes, data) { return }
         let file = std.sys.AtomicFile.create(path, stat.mode.to_u32() & 0x1FF)?
         try {
             file.write_all(bytes)?
@@ -49,9 +49,9 @@ pub fn Tag.save_to_path(t: Tag, path: str) needs { std.sys.Fs } fails { Error } 
 }
 
 pub fn TagType.remove_from_bytes(kind: TagType, data: [u8]) -> Vec<u8> fails { Error } {
-    Tag.new(kind).write_to_bytes(data)?
+    Tag.new(kind).write(data)?
 }
 
 pub fn TagType.remove_from_path(kind: TagType, path: str) needs { std.sys.Fs } fails { Error } {
-    Tag.new(kind).save_to_path(path)?
+    Tag.new(kind).save(path)?
 }

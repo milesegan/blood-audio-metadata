@@ -86,7 +86,7 @@ pub fn ChannelMask.from_mp4_channels(channels: Mp4Channels) -> ChannelMask {
 
 /// Immutable audio properties of a file.
 @derive(Copy, Eq, Show)
-pub struct FileProperties {
+pub struct Properties {
     /// Duration of the audio.
     pub duration: std.time.Duration = std.time.Duration { ns: 0 }
     /// Overall bitrate in kbps.
@@ -103,25 +103,25 @@ pub struct FileProperties {
     pub channel_mask: Option<ChannelMask> = .None
 }
 
-pub fn FileProperties.empty() -> FileProperties {
-    FileProperties {}
+pub fn Properties.empty() -> Properties {
+    Properties {}
 }
 
-pub fn FileProperties.duration_ms(p: FileProperties) -> u64 {
+pub fn Properties.duration_ms(p: Properties) -> u64 {
     if p.duration.ns <= 0 {
         return 0
     }
     (p.duration.ns / 1_000_000).to_u64()
 }
 
-pub fn FileProperties.duration_secs(p: FileProperties) -> u64 {
+pub fn Properties.duration_secs(p: Properties) -> u64 {
     if p.duration.ns <= 0 {
         return 0
     }
     (p.duration.ns / 1_000_000_000).to_u64()
 }
 
-pub fn FileProperties.is_empty(p: FileProperties) -> bool {
+pub fn Properties.is_empty(p: Properties) -> bool {
     let no_dur = p.duration.ns == 0
     let no_overall = match p.overall_bitrate {
         .None => true

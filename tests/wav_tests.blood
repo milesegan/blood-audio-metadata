@@ -53,7 +53,7 @@ test "wav 4-bit ADPCM with fact chunk and RIFF IRTD popularimeter" {
     wav.push_u32_le(body.len().to_u32())
     wav.push_bytes(body.view_of())
 
-    let parsed = audio_metadata.wav.read(wav.view_of(), ParseOptions.new())?
+    let parsed = audio_metadata.wav.read(wav.view_of(), ReadOptions {})?
     assert parsed.properties.bit_depth == 4
     assert parsed.properties.duration.ns / 1_000_000 == 1000
     let .Some(riff) = parsed.riff_info_tag else { assert false; return }

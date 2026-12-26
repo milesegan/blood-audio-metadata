@@ -15,7 +15,7 @@ priv fn parse_frame_content(
     id: FrameId,
     flags: FrameFlags,
     version: Version,
-    parse_mode: audio_metadata.ParsingMode
+    parse_mode: audio_metadata.ReadMode
 ) -> Option<Frame> fails { audio_metadata.Error } {
     let id_str = id.as_str()
     let c = audio_metadata.internal.Cursor.new(body)
@@ -291,7 +291,7 @@ priv fn parse_ufid(
     mut c: audio_metadata.internal.Cursor,
     body: [u8],
     flags: FrameFlags,
-    parse_mode: audio_metadata.ParsingMode
+    parse_mode: audio_metadata.ReadMode
 ) -> Option<Frame> fails { audio_metadata.Error } {
     let owner_res = audio_metadata.internal.decode_text(
         mut c,
@@ -356,7 +356,7 @@ priv fn parse_timestamp_frame(
     id: FrameId,
     flags: FrameFlags,
     version: Version,
-    parse_mode: audio_metadata.ParsingMode
+    parse_mode: audio_metadata.ReadMode
 ) -> Option<Frame> fails { audio_metadata.Error } {
     if c.is_empty() {
         return .None

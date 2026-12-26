@@ -350,7 +350,7 @@ pub fn Picture.mimetype_from_bin(bytes: [u8]) -> MimeType fails { Error } {
 
 /// Parse a Picture and its PictureInformation from FLAC METADATA_BLOCK_PICTURE bytes.
 /// When `encoded` is true, the input is base64-encoded (as in Vorbis Comments).
-pub fn Picture.from_flac_bytes(bytes: [u8], encoded: bool, parse_mode: ParsingMode) -> (Picture, PictureInformation) fails { Error } {
+pub fn Picture.from_flac_bytes(bytes: [u8], encoded: bool, parse_mode: ReadMode) -> (Picture, PictureInformation) fails { Error } {
     if encoded {
         let decoded = try {
             std.enc.base64_decode_vec_with(bytes, .Standard, .Lenient)?
@@ -362,7 +362,7 @@ pub fn Picture.from_flac_bytes(bytes: [u8], encoded: bool, parse_mode: ParsingMo
     parse_flac_picture_inner(bytes, parse_mode)?
 }
 
-priv fn parse_flac_picture_inner(content: [u8], parse_mode: ParsingMode) -> (Picture, PictureInformation) fails { Error } {
+priv fn parse_flac_picture_inner(content: [u8], parse_mode: ReadMode) -> (Picture, PictureInformation) fails { Error } {
     let size = content.len()
     if size < 32 {
         fail Error.not_a_picture()

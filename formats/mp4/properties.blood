@@ -25,8 +25,8 @@ pub struct Properties {
     pub drm_protected: bool = false
 }
 
-pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.FileProperties {
-    audio_metadata.FileProperties {
+pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.Properties {
+    audio_metadata.Properties {
         duration: p.duration,
         overall_bitrate: .Some(p.overall_bitrate),
         audio_bitrate: .Some(p.audio_bitrate),
@@ -42,7 +42,7 @@ priv fn read_mp4_properties(
     mdias: [AtomInfo],
     mdat_len: u64,
     file_length: u64,
-    parse_mode: audio_metadata.ParsingMode
+    parse_mode: audio_metadata.ReadMode
 ) -> Properties fails { audio_metadata.Error } {
     // Find first audio track (`hdlr` with handler_type == "soun")
     let mdhd_opt: Option<AtomInfo> = .None

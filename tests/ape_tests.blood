@@ -26,7 +26,7 @@ test "ape tag fixture test.apev2" {
     provide { std.sys.Host } {
         let bytes = std.sys.Fs.read("tests/assets/tags/test.apev2")?
         let c = audio_metadata.internal.Cursor.new(bytes.view_of())
-        let res = audio_metadata.ape.read_tag(mut c, bytes.view_of(), false, ParseOptions.new())?
+        let res = audio_metadata.ape.read_tag(mut c, bytes.view_of(), false, ReadOptions {})?
         let .Some(ape) = res.0 else { assert false; return }
         let tag = ape.to_tag()
         assert tag.title() == .Some("Foo title")
@@ -61,7 +61,7 @@ test "strict Monkey’s Audio parsing rejects channel count overflow" {
     bad_ape.push_u16_le(16) // bit_depth
     bad_ape.push_u16_le(257) // channels = 257 (low byte is 1!)
     bad_ape.push_u32_le(44100) // sample_rate
-    let ape_err = try audio_metadata.ape.read(bad_ape.view_of(), ParseOptions.new().with_parsing_mode(.Strict))
+    let ape_err = try audio_metadata.ape.read(bad_ape.view_of(), ReadOptions { mode: .Strict })
     assert ape_err.is_err()
 }
 
@@ -90,8 +90,8 @@ test "write APE preserves trailing Lyrics3 and ID3v1 and removes a leading APE t
         put_id3v1(mut suffix, trailer)?
         input.push_bytes(suffix)
         tag.set_text(.TrackArtist, "New")
-        let updated = tag.write_to_bytes(input)?
-        let parsed = read_from_bytes(updated)?
+        let updated = tag.write(input)?
+        let parsed = read(updated)?
         let .Some(ape) = parsed.tag(.Ape) else { assert false; return }
         assert ape.artist() == .Some("New")
         let stripped = TagType.Ape.remove_from_bytes(updated)?
@@ -132,9 +132,9 @@ test "APE text at the ID3v1 signature offset survives ID3 removal" {
         let title = "TAG"
         for _ in 0..93 { title.push("x") }
         tag.push_text(.TrackTitle, title)
-        let bytes = tag.write_to_bytes(source)?
-        let parsed = read_from_bytes(bytes)?
-        assert !parsed.contains_tag_type(.Id3v1)
+        let bytes = tag.write(source)?
+        let parsed = read(bytes)?
+        assert !parsed.has_tag(.Id3v1)
         let .Some(found) = parsed.primary_tag() else { assert false; return }
         assert found.title() == .Some(title)
         assert TagType.Id3v1.remove_from_bytes(bytes)? == bytes

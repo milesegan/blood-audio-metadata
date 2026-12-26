@@ -58,7 +58,7 @@ priv fn OggWriter.comments(mut w: OggWriter, packet: [u8], eos: u8) {
 }
 
 priv fn write_ogg(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error } {
-    let headers = audio_metadata.ogg.read_packets(data, 2, ParseOptions.new().max_allocation_size)?
+    let headers = audio_metadata.ogg.read_packets(data, 2, ReadOptions {}.max_allocation_size)?
     let original = headers.1[1].view_of()
     let packet = std.bytes.Bytes.new()
     if ft == .Opus { packet.push_str("OpusTags") }

@@ -50,7 +50,7 @@ test "write ID3v1.1 truncates by Latin-1 byte and keeps the trailer fixed" {
         tag.push_text(.Genre, "Rock")
         tag.push_text(.TrackNumber, "4")
         tag.push_text(.Year, "2020")
-        let output = tag.write_to_bytes(bytes)?
+        let output = tag.write(bytes)?
         assert output.len() == bytes.len() + 128
         let result = audio_metadata.id3v1.parse(output.view_of()[bytes.len()..], .Strict)?
         assert result.title == .Some("12345678901234567890123456789é")

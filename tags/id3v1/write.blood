@@ -2,7 +2,7 @@ namespace audio_metadata
 
 priv fn put_id3v1(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
     if !t.pictures.is_empty() { fail Error.unsupported_tag() }
-    let seen: Set<ItemKey> = Set.new()
+    let seen: Set<Key> = Set.new()
     for item in t.items {
         if !seen.insert(item.item_key) { fail Error.unsupported_tag() }
         if !(item.item_key is .TrackTitle | .TrackArtist | .AlbumTitle | .Year | .RecordingDate | .TrackNumber | .Genre | .Comment)

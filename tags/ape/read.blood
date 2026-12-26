@@ -19,7 +19,7 @@ pub struct Header {
 pub struct Item {
     pub read_only: bool = false
     pub key: str
-    pub value: audio_metadata.ItemValue
+    pub value: audio_metadata.Value
 }
 
 /// A parsed APEv1 or APEv2 tag.
@@ -104,11 +104,11 @@ pub fn read_header(
 }
 
 /// Read APE items starting at `c.pos` given a parsed `Header`.
-pub fn read_tag_with_header(
+priv fn read_tag_with_header(
     mut c: audio_metadata.internal.Cursor,
     data: [u8],
     header: Header,
-    options: audio_metadata.ParseOptions
+    options: audio_metadata.ReadOptions
 ) -> Tag fails { audio_metadata.Error } {
     let tag = Tag.new()
     let positions: Map<str, u64> = Map.new()
@@ -151,7 +151,7 @@ pub fn read_tag_with_header(
             fail audio_metadata.Error.file_decoding(.Ape, "APE tag item contains an illegal key")
         }
 
-        if audio_metadata.is_ape_picture_key(key) && !options.read_cover_art {
+        if audio_metadata.is_ape_picture_key(key) && !options.cover_art {
             c.skip(value_size)?
             if remaining >= value_size { remaining -= value_size } else { remaining = 0 }
             continue
@@ -170,7 +170,7 @@ pub fn read_tag_with_header(
         let val_slice = c.read_slice(data, value_size)?
         if remaining >= value_size { remaining -= value_size } else { remaining = 0 }
 
-        let parsed_val: audio_metadata.ItemValue = match item_type {
+        let parsed_val: audio_metadata.Value = match item_type {
             0 => {
                 let txt = try {
                     audio_metadata.internal.utf8_decode(val_slice)?
@@ -213,7 +213,7 @@ pub fn read_tag(
     mut c: audio_metadata.internal.Cursor,
     data: [u8],
     footer: bool,
-    options: audio_metadata.ParseOptions
+    options: audio_metadata.ReadOptions
 ) -> (Option<Tag>, Option<Header>) fails { audio_metadata.Error } {
     if c.remaining() < 8 {
         return (.None, .None)
@@ -223,7 +223,7 @@ pub fn read_tag(
         return (.None, .None)
     }
     let header = read_header(mut c, data, footer)?
-    if options.read_tags {
+    if options.tags {
         let tag = read_tag_with_header(mut c, data, header, options)?
         return (.Some(tag), .Some(header))
     }
@@ -235,7 +235,7 @@ pub fn read_tag(
 pub fn find_footer(
     data: [u8],
     end: u64,
-    options: audio_metadata.ParseOptions
+    options: audio_metadata.ReadOptions
 ) -> (Option<Tag>, u64) fails { audio_metadata.Error } {
     if end < 32 || end > data.len() {
         return (.None, end)
@@ -270,7 +270,7 @@ pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
                 }
             }
         }
-        let .Some(item_key) = audio_metadata.ItemKey.from_key(.Ape, item.key) else {
+        let .Some(item_key) = audio_metadata.Key.from_key(.Ape, item.key) else {
             continue
         }
         match item.value {
@@ -295,10 +295,10 @@ pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
                 }
             }
             .Locator { value } => {
-                tag.push_item(audio_metadata.TagItem.locator(item_key, value))
+                tag.push_item(audio_metadata.Item.locator(item_key, value))
             }
             .Binary { value } => {
-                tag.push_item(audio_metadata.TagItem.binary(item_key, value.clone()))
+                tag.push_item(audio_metadata.Item.binary(item_key, value.clone()))
             }
         }
     }
@@ -308,8 +308,8 @@ pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
 priv fn split_ape_pair(
     content: str,
     mut tag: audio_metadata.Tag,
-    number_key: audio_metadata.ItemKey,
-    total_key: audio_metadata.ItemKey
+    number_key: audio_metadata.Key,
+    total_key: audio_metadata.Key
 ) -> bool {
     let slash: Option<u64> = .None
     for i in 0..content.len() {

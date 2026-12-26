@@ -5,11 +5,11 @@ pub fn parse_ilst(
     data: [u8],
     start: u64,
     end: u64,
-    options: audio_metadata.ParseOptions
+    options: audio_metadata.ReadOptions
 ) -> Ilst fails { audio_metadata.Error } {
     let clamped_end = if end <= data.len() { end } else { data.len() }
     let c = audio_metadata.internal.Cursor.at(data, start)
-    let parse_mode = options.parsing_mode
+    let parse_mode = options.mode
     let tag = Ilst.new()
     let upgraded_gnres: Vec<AtomData> = []
 
@@ -26,7 +26,7 @@ pub fn parse_ilst(
                 continue
             }
             if std.bytes.eq(bytes, b"covr") {
-                if options.read_cover_art {
+                if options.cover_art {
                     parse_covr(mut c, data, atom_end, parse_mode, options.max_allocation_size, mut tag)?
                 }
                 c.pos = atom_end
@@ -130,7 +130,7 @@ priv fn parse_data_subatoms(
     mut c: audio_metadata.internal.Cursor,
     data: [u8],
     atom_end: u64,
-    parse_mode: audio_metadata.ParsingMode,
+    parse_mode: audio_metadata.ReadMode,
     max_alloc: u64
 ) -> Vec<(DataType, Vec<u8>)> fails { audio_metadata.Error } {
     let out: Vec<(DataType, Vec<u8>)> = []
@@ -185,7 +185,7 @@ priv fn parse_covr(
     mut c: audio_metadata.internal.Cursor,
     data: [u8],
     atom_end: u64,
-    parse_mode: audio_metadata.ParsingMode,
+    parse_mode: audio_metadata.ReadMode,
     max_alloc: u64,
     mut tag: Ilst
 ) fails { audio_metadata.Error } {

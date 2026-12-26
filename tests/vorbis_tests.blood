@@ -20,7 +20,7 @@ test "vorbis comments track pair and rating parsing" {
     raw.push_u32_le(11)
     raw.push_str("ARTIST=Band")
 
-    let vc = audio_metadata.ogg.read_vorbis_comments(raw.view_of(), ParseOptions.new())?
+    let vc = audio_metadata.ogg.read_vorbis_comments(raw.view_of(), ReadOptions {})?
     assert vc.vendor == "test-vendor"
     let tag = vc.to_tag()
     assert tag.title() == .Some("Song")
@@ -44,7 +44,7 @@ test "explicit track total and track pair produce one total" {
     raw.push_str("TRACKNUMBER=3/12")
     raw.push_u32_le(13)
     raw.push_str("TRACKTOTAL=12")
-    let vc = audio_metadata.ogg.read_vorbis_comments(raw.view_of(), ParseOptions.new())?
+    let vc = audio_metadata.ogg.read_vorbis_comments(raw.view_of(), ReadOptions {})?
     let tag = vc.to_tag()
     assert tag.get_strings(.TrackTotal).len() == 1
     assert tag.track() == .Some(3)

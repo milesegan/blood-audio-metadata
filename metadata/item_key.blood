@@ -1,8 +1,8 @@
 namespace audio_metadata
 
-/// A generic representation of a tag item's key (matching audio-metadata ItemKey).
+/// A generic representation of a tag item's key (matching audio-metadata Key).
 @derive(Copy, Eq, Hash, Show)
-pub enum ItemKey {
+pub enum Key {
     // Titles
     AlbumTitle
     SetSubtitle

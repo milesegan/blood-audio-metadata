@@ -43,7 +43,7 @@ pub fn read_atom_info(
     mut c: audio_metadata.internal.Cursor,
     data: [u8],
     bound_end: u64,
-    parse_mode: audio_metadata.ParsingMode
+    parse_mode: audio_metadata.ReadMode
 ) -> Option<AtomInfo> fails { audio_metadata.Error } {
     read_atom_info_bounded(mut c, data, bound_end, parse_mode, audio_metadata.DEFAULT_MAX_ALLOCATION_SIZE)?
 }
@@ -52,7 +52,7 @@ priv fn read_atom_info_bounded(
     mut c: audio_metadata.internal.Cursor,
     data: [u8],
     bound_end: u64,
-    parse_mode: audio_metadata.ParsingMode,
+    parse_mode: audio_metadata.ReadMode,
     max_alloc: u64
 ) -> Option<AtomInfo> fails { audio_metadata.Error } {
     if c.pos >= bound_end {
@@ -126,7 +126,7 @@ priv fn parse_freeform_ident(
     mut c: audio_metadata.internal.Cursor,
     data: [u8],
     atom_end: u64,
-    parse_mode: audio_metadata.ParsingMode,
+    parse_mode: audio_metadata.ReadMode,
     max_alloc: u64
 ) -> AtomIdent fails { audio_metadata.Error } {
     let mean = read_freeform_subchunk(mut c, data, atom_end, b"mean", parse_mode, max_alloc)?
@@ -139,7 +139,7 @@ priv fn read_freeform_subchunk(
     data: [u8],
     atom_end: u64,
     expected: [u8; 4],
-    parse_mode: audio_metadata.ParsingMode,
+    parse_mode: audio_metadata.ReadMode,
     max_alloc: u64
 ) -> str fails { audio_metadata.Error } {
     if atom_end - c.pos < 12 {
@@ -174,7 +174,7 @@ priv fn find_child_fourcc(
     start: u64,
     end: u64,
     target: [u8; 4],
-    parse_mode: audio_metadata.ParsingMode
+    parse_mode: audio_metadata.ReadMode
 ) -> Option<AtomInfo> fails { audio_metadata.Error } {
     let c = audio_metadata.internal.Cursor.at(data, start)
     while c.pos < end {

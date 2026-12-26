@@ -28,7 +28,7 @@ test "flac with leading id3v2 tag" {
     provide { std.sys.Host } {
         let f = read_fixture_by_content("flac_with_id3v2.flac")?
         assert f.file_type == .Flac
-        assert f.contains_tag_type(.Id3v2)
+        assert f.has_tag(.Id3v2)
     }
 }
 
@@ -39,7 +39,7 @@ test "FLAC sample rate fits in 20 bits" {
 }
 
 test "strict FLAC requires a complete STREAMINFO with valid fields" {
-    let strict = ParseOptions.new().with_parsing_mode(.Strict)
+    let strict = ReadOptions { mode: .Strict }
     let sizes: [u64; 4] = [18, 33, 34, 35]
     for size in sizes {
         let data = std.bytes.Bytes.new()
@@ -50,20 +50,20 @@ test "strict FLAC requires a complete STREAMINFO with valid fields" {
         for _ in 0..6 { data.push_byte(0) }
         data.push_u32_be((48000 << 12) | (15 << 4))
         for _ in 14..size { data.push_byte(0) }
-        let result = try read_from_bytes_with(data.view_of(), strict)
+        let result = try read_with(data.view_of(), strict)
         if size == 34 { assert result.is_ok() } else { assert result.is_err() }
     }
     let zeros: Vec<u8> = Vec.filled(34, 0)
     let invalid_fields = try audio_metadata.flac.validate_streaminfo(zeros.view_of())
     assert invalid_fields.is_err()
     provide { std.sys.Host } {
-        let file = read_from_path_with("tests/assets/minimal/full_test.flac", strict)?
+        let file = open_with("tests/assets/minimal/full_test.flac", strict)?
         assert file.properties.sample_rate == .Some(48000)
     }
 }
 
 test "FLAC merges consecutive ID3 tags" {
-    // FLAC preceded by two consecutive ID3v2 tags parses cleanly via read_from_bytes
+    // FLAC preceded by two consecutive ID3v2 tags parses cleanly via read
     let multi_flac = std.bytes.Bytes.new()
     // ID3v2 #1: TIT2="One"
     multi_flac.push_str("ID3")
@@ -87,7 +87,7 @@ test "FLAC merges consecutive ID3 tags" {
     multi_flac.push_u32_be((44100 << 12) | (1 << 9) | (15 << 4))
     multi_flac.push_u32_be(44100) // 1s
     for _ in 0..16 { multi_flac.push_byte(0) }
-    let tf = read_from_bytes(multi_flac.view_of())?
+    let tf = read(multi_flac.view_of())?
     assert tf.file_type == .Flac
     let .Some(id3_t) = tf.tag(.Id3v2) else { assert false; return }
     assert id3_t.title() == .Some("One")
@@ -100,19 +100,19 @@ test "write comments to flac" {
 
 test "write rejects legacy ID3 on FLAC but permits removal" {
     provide { std.sys.Host } {
-        let data = Probe.open("tests/assets/flac_with_id3v2.flac")?.data
+        let data = load_bytes("tests/assets/flac_with_id3v2.flac")?
         let tag = Tag.new(.Id3v2)
         tag.push_text(.TrackTitle, "Title")
-        let rejected = try tag.write_to_bytes(data)
+        let rejected = try tag.write(data)
         assert rejected == .Err(Error.unsupported_tag())
         let stripped = TagType.Id3v2.remove_from_bytes(data)?
         assert std.bytes.eq(stripped.view_of()[..4], b"fLaC")
-        let file = read_from_bytes(stripped)?
-        assert !file.contains_tag_type(.Id3v2)
+        let file = read(stripped)?
+        assert !file.has_tag(.Id3v2)
         let comments = Tag.new(.VorbisComments)
         comments.push_text(.TrackTitle, "Title")
-        let edited = read_from_bytes(comments.write_to_bytes(data)?)?
-        assert edited.contains_tag_type(.Id3v2)
+        let edited = read(comments.write(data)?)?
+        assert edited.has_tag(.Id3v2)
     }
 }
 
@@ -121,20 +121,20 @@ test "write FLAC preserves vendor and unrelated metadata, including a last STREA
         let data = source_bytes("full_test.flac")?
         let tag = Tag.new(.VorbisComments)
         tag.push_text(.TrackTitle, "New")
-        let old = audio_metadata.flac.read(data, ParseOptions.new())?
-        let new = audio_metadata.flac.read(tag.write_to_bytes(data)?, ParseOptions.new())?
+        let old = audio_metadata.flac.read(data, ReadOptions {})?
+        let new = audio_metadata.flac.read(tag.write(data)?, ReadOptions {})?
         let .Some(a) = old.vorbis_comments_tag else { assert false; return }
         let .Some(b) = new.vorbis_comments_tag else { assert false; return }
         assert a.vendor == b.vendor
 
         let minimal = data.slice(0, 42)
         minimal[4] = 128
-        let added = tag.write_to_bytes(minimal)?
+        let added = tag.write(minimal)?
         assert added[4] == 0
         assert added[42] == 132
         assert TagType.VorbisComments.remove_from_bytes(added)? == minimal
         let broken = added.slice(0, 46)
-        let result = try tag.write_to_bytes(broken)
+        let result = try tag.write(broken)
         assert result.is_err()
     }
 }

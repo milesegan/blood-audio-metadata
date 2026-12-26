@@ -63,8 +63,8 @@ pub struct Properties {
     pub original: bool = false
 }
 
-pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.FileProperties {
-    audio_metadata.FileProperties {
+pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.Properties {
+    audio_metadata.Properties {
         duration: p.duration,
         overall_bitrate: .Some(p.overall_bitrate),
         audio_bitrate: .Some(p.audio_bitrate),
@@ -83,7 +83,7 @@ pub struct File {
     pub properties: Properties = Properties {}
 }
 
-pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
+pub fn File.to_audio_file(f: File) -> audio_metadata.AudioFile {
     let tags: Vec<audio_metadata.Tag> = []
     if f.id3v2_tag is .Some(t) {
         tags.push(t.to_tag())
@@ -91,7 +91,7 @@ pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
     if f.id3v1_tag is .Some(t) {
         tags.push(t.to_tag())
     }
-    audio_metadata.TaggedFile.new(.Aac, f.properties.to_file_properties(), move tags)
+    audio_metadata.AudioFile.new(.Aac, f.properties.to_file_properties(), move tags)
 }
 
 priv type AdtsFrameLen = u16 where self >= 7
@@ -173,7 +173,7 @@ priv fn find_next_adts_frame(data: [u8], start: u64, end: u64) -> Option<(AdtsHe
 }
 
 /// Read an AAC (ADTS) file from raw bytes.
-pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { audio_metadata.Error } {
+pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { audio_metadata.Error } {
     let tags = audio_metadata.id3v2.TagMerger {}
     let file = File {}
     let c = audio_metadata.internal.Cursor.new(data)
@@ -183,19 +183,19 @@ pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { au
     }
 
     while c.remaining() >= 3 && std.bytes.eq(data[c.pos..c.pos + 3], b"ID3") {
-        let hdr = audio_metadata.id3v2.read_header(mut c, data, options.read_tags)?
-        if options.read_tags {
+        let hdr = audio_metadata.id3v2.read_header(mut c, data, options.tags)?
+        if options.tags {
             let id3 = audio_metadata.id3v2.parse(mut c, data, hdr, options)?
             tags.merge(move id3)
         } else {
-            audio_metadata.id3v2.skip(mut c, hdr, options.parsing_mode)?
+            audio_metadata.id3v2.skip(mut c, hdr, options.mode)?
         }
     }
 
     let trailer = audio_metadata.id3v1.find_with_options(data, data.len(), options)?
     file.id3v1_tag = trailer.0
     let audio_end = trailer.1
-    if options.read_properties {
+    if options.properties {
         let .Some((fh, start)) = find_next_adts_frame(data, c.pos, audio_end) else {
             fail audio_metadata.Error.file_decoding(.Aac, "File contains an invalid frame")
         }

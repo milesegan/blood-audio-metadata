@@ -24,53 +24,60 @@ namespace audio_metadata
 /// - AIFF Text Chunks
 pub const VERSION: str = "0.1.1"
 
-/// Read an audio buffer with an explicit `FileType` and `ParseOptions`.
-pub fn read_bytes_as(data: [u8], file_type: FileType, options: ParseOptions) -> TaggedFile fails { Error } {
+/// Read an audio buffer with an explicit `FileType` and `ReadOptions`.
+pub fn read_as(data: [u8], file_type: FileType, options: ReadOptions) -> AudioFile fails { Error } {
     let file = match file_type {
-        .Aac => audio_metadata.aac.read(data, options)?.to_tagged_file()
-        .Aiff => audio_metadata.aiff.read(data, options)?.to_tagged_file()
-        .Ape => audio_metadata.ape.read(data, options)?.to_tagged_file()
-        .Flac => audio_metadata.flac.read(data, options)?.to_tagged_file()
-        .Mpeg => audio_metadata.mpeg.read(data, options)?.to_tagged_file()
-        .Mp4 => audio_metadata.mp4.read(data, options)?.to_tagged_file()
-        .Mpc => audio_metadata.mpc.read(data, options)?.to_tagged_file()
-        .Opus => audio_metadata.ogg.read_opus(data, options)?.to_tagged_file()
-        .Vorbis => audio_metadata.ogg.read_vorbis(data, options)?.to_tagged_file()
-        .Speex => audio_metadata.ogg.read_speex(data, options)?.to_tagged_file()
-        .Wav => audio_metadata.wav.read(data, options)?.to_tagged_file()
-        .WavPack => audio_metadata.wavpack.read(data, options)?.to_tagged_file()
+        .Aac => audio_metadata.aac.read(data, options)?.to_audio_file()
+        .Aiff => audio_metadata.aiff.read(data, options)?.to_audio_file()
+        .Ape => audio_metadata.ape.read(data, options)?.to_audio_file()
+        .Flac => audio_metadata.flac.read(data, options)?.to_audio_file()
+        .Mpeg => audio_metadata.mpeg.read(data, options)?.to_audio_file()
+        .Mp4 => audio_metadata.mp4.read(data, options)?.to_audio_file()
+        .Mpc => audio_metadata.mpc.read(data, options)?.to_audio_file()
+        .Opus => audio_metadata.ogg.read_opus(data, options)?.to_audio_file()
+        .Vorbis => audio_metadata.ogg.read_vorbis(data, options)?.to_audio_file()
+        .Speex => audio_metadata.ogg.read_speex(data, options)?.to_audio_file()
+        .Wav => audio_metadata.wav.read(data, options)?.to_audio_file()
+        .WavPack => audio_metadata.wavpack.read(data, options)?.to_audio_file()
     }
-    if !options.read_properties {
-        file.properties = FileProperties.empty()
+    if !options.properties {
+        file.properties = Properties.empty()
     }
     file
 }
 
 /// Read tags and properties from a byte slice by guessing the file format from its contents.
-pub fn read_from_bytes(data: [u8]) -> TaggedFile fails { Error } {
-    read_from_bytes_with(data, ParseOptions.new())?
+pub fn read(data: [u8]) -> AudioFile fails { Error } {
+    read_with(data, ReadOptions {})?
 }
 
-/// Read tags and properties from a byte slice with custom `ParseOptions`.
-pub fn read_from_bytes_with(data: [u8], options: ParseOptions) -> TaggedFile fails { Error } {
-    let .Some(ft) = guess_file_type_from_bytes(data, options.max_junk_bytes) else {
+/// Read tags and properties from a byte slice with custom `ReadOptions`.
+pub fn read_with(data: [u8], options: ReadOptions) -> AudioFile fails { Error } {
+    let .Some(ft) = detect_with_limit(data, options.max_junk_bytes) else {
         fail Error.unknown_format()
     }
-    read_bytes_as(data, ft, options)?
+    read_as(data, ft, options)?
 }
 
 /// Read tags and properties from a file path (infers format from extension, falling back to content sniffing).
-pub fn read_from_path(path: str) -> TaggedFile needs { std.sys.Fs } fails { Error } {
-    read_from_path_with(path, ParseOptions.new())?
+pub fn open(path: str) -> AudioFile needs { std.sys.Fs } fails { Error } {
+    open_with(path, ReadOptions {})?
 }
 
-/// Read tags and properties from a file path with custom `ParseOptions`.
-pub fn read_from_path_with(path: str, options: ParseOptions) -> TaggedFile needs { std.sys.Fs } fails { Error } {
-    let probe = Probe.open(path)?.with_options(options)
-    let resolved = if probe.file_type.is_none() || probe.file_type == .Some(.Vorbis) {
-        probe.guess_file_type()
-    } else {
-        probe
+/// Read tags and properties from a file path with custom `ReadOptions`.
+pub fn open_with(path: str, options: ReadOptions) -> AudioFile needs { std.sys.Fs } fails { Error } {
+    let data = load_bytes(path)?
+    if FileType.from_path(path) is .Some(ft) {
+        if ft != .Vorbis { return read_as(data, ft, options)? }
+        // An .ogg extension can also contain Opus or Speex.
+        let resolved = detect_with_limit(data, options.max_junk_bytes) ?? ft
+        return read_as(data, resolved, options)?
     }
-    resolved.read()?
+    read_with(data, options)?
+}
+
+priv fn load_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.read(path) catch {
+        std.sys.IoError { .. } => fail Error.io("Failed to read file: $path")
+    }
 }

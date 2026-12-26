@@ -16,19 +16,19 @@ test "file type detection from extensions and empty buffer errors" {
     assert FileType.from_path("/music/track.01.FLAC") == .Some(.Flac)
 
     let empty: Vec<u8> = []
-    let res = try read_from_bytes(empty.view_of())
+    let res = try read(empty.view_of())
     assert res.is_err()
 }
 
 test "probe skips multiple ID3 tags and leading APE tags" {
-    // Probe detects FLAC preceded by two consecutive ID3v2 tags, and APE preceded by leading APETAGEX
+    // Detection handles FLAC preceded by two consecutive ID3v2 tags, and APE preceded by leading APETAGEX
     let multi_id3 = std.bytes.Bytes.new()
     multi_id3.push_str("ID3")
     multi_id3.push_bytes([3, 0, 0, 0, 0, 0, 0])
     multi_id3.push_str("ID3")
     multi_id3.push_bytes([4, 0, 0, 0, 0, 0, 0])
     multi_id3.push_str("fLaC")
-    assert guess_file_type_from_bytes(multi_id3.view_of(), 1024) == .Some(.Flac)
+    assert detect(multi_id3.view_of()) == .Some(.Flac)
 
     let leading_ape = std.bytes.Bytes.new()
     leading_ape.push_str("APETAGEX")
@@ -38,5 +38,5 @@ test "probe skips multiple ID3 tags and leading APE tags" {
     leading_ape.push_u32_le(0xC000_0000) // header present + no footer
     leading_ape.push_u64_le(0)
     leading_ape.push_str("MAC ")
-    assert guess_file_type_from_bytes(leading_ape.view_of(), 1024) == .Some(.Ape)
+    assert detect_with_limit(leading_ape.view_of(), 1024) == .Some(.Ape)
 }
