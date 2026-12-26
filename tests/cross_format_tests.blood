@@ -1,0 +1,205 @@
+namespace audio_metadata
+
+test "parse options read_tags false and read_properties false" {
+    provide { std.sys.Host } {
+        let no_props = read_from_path_with(
+            "tests/assets/minimal/full_test.flac",
+            ParseOptions.new().with_read_properties(false)
+        )?
+        assert no_props.properties.is_empty()
+        assert no_props.contains_tag_type(.VorbisComments)
+
+        let no_tags = read_from_path_with(
+            "tests/assets/minimal/full_test.flac",
+            ParseOptions.new().with_read_tags(false)
+        )?
+        assert !no_tags.contains_tag()
+        assert no_tags.properties.sample_rate == .Some(48000)
+    }
+}
+
+test "disabled properties are empty across all file types" {
+    provide { std.sys.Host } {
+        let options = ParseOptions.new().with_read_properties(false)
+        for name in ["full_test.mp3", "full_test.aac", "full_test.aiff", "full_test.ape",
+                    "full_test.flac", "m4a_codec_aac.m4a", "mpc_sv5.mpc", "full_test.ogg",
+                    "full_test.opus", "full_test.spx", "wav_format_pcm.wav", "full_test.wv"] {
+            let file = read_from_path_with("tests/assets/minimal/$name", options)?
+            assert file.properties == FileProperties.empty()
+        }
+        let mp3 = std.sys.Fs.read("tests/assets/minimal/full_test.mp3")?
+        assert audio_metadata.mpeg.read(mp3.view_of(), options)?.to_tagged_file().properties.is_empty()
+    }
+}
+
+test "disabled tags skip invalid ID3 fields and large Ogg comments" {
+    provide { std.sys.Host } {
+        let options = ParseOptions.new().with_read_tags(false).with_parsing_mode(.Strict)
+        let mp3 = std.sys.Fs.read("tests/assets/minimal/full_test.mp3")?
+        let raw = std.bytes.Bytes.new()
+        raw.push_bytes(b"ID3\x04\0\x40\0\0\0\0")
+        raw.push_bytes(mp3.view_of()[..mp3.len() - 128])
+        raw.push_str("TAG")
+        for _ in 0..125 { raw.push_byte(0) }
+        let file = read_from_bytes_with(raw.view_of(), options)?
+        assert !file.contains_tag()
+        assert file.properties.duration_ms() == 1464
+        let opus = std.sys.Fs.read("tests/assets/minimal/full_test.opus")?
+        let head = read_from_bytes_with(opus.view_of()[..47], options)?
+        assert head.properties.channels == .Some(2)
+        for name in ["full_test.opus", "full_test.ogg", "full_test.spx"] {
+            let path = "tests/assets/minimal/$name"
+            let reference = read_from_path(path)?
+            let limit: u64 = if name == "full_test.spx" { 80 } else { 32 }
+            let skipped = read_from_path_with(path, options.with_max_allocation_size(limit))?
+            assert !skipped.contains_tag()
+            assert skipped.properties == reference.properties
+        }
+    }
+}
+
+test "primary tags are writable and legacy ID3 is read only" {
+    let kinds: Vec<TagType> = [.Id3v1, .Id3v2, .Ape, .Mp4Ilst, .AiffText, .RiffInfo, .VorbisComments]
+    for ext in EXTENSIONS {
+        let .Some(ft) = FileType.from_ext(ext) else { assert false; return }
+        assert ft.tag_support(ft.primary_tag_type()).is_writable()
+        for kind in kinds {
+            let legacy = (kind == .Id3v2 && (ft is .Flac | .Mpc | .Ape))
+                || (kind == .Id3v1 && ft == .Mpc)
+            assert (ft.tag_support(kind) == .ReadOnly) == legacy
+        }
+    }
+    assert FileType.Mpeg.tag_support(.RiffInfo) == .Unsupported
+}
+
+priv fn push_ape_item(mut buf: std.bytes.Bytes, key: str, value: str) {
+    buf.push_u32_le(value.len().to_u32())
+    buf.push_u32_le(0)
+    buf.push_str(key)
+    buf.push_byte(0)
+    buf.push_str(value)
+}
+
+test "indexed ID3 and APE parsing preserves order and duplicate rules on large tags" {
+    check_large_tags()?
+}
+
+// Leave headroom for decoding while catching a return to scanning 8M key pairs per format.
+@budget(max_steps: 150_000_000)
+priv fn check_large_tags() fails { Error } {
+    let frames = std.bytes.Bytes.new()
+    let items = std.bytes.Bytes.new()
+    for i in 0..4096 {
+        let key = "Key$i"
+        let value = "value$i"
+        let body = std.bytes.Bytes.new()
+        body.push_byte(3)
+        body.push_str(key)
+        body.push_byte(0)
+        body.push_str(value)
+        push_frame(mut frames, "TXXX", 0, body.view_of())
+        push_ape_item(mut items, key, value)
+    }
+    push_frame(mut frames, "TXXX", 0, b"\x03Key0\0updated")
+    push_frame(mut frames, "TXXX", 0, b"\x03Key0\0")
+    let tag = parse_frames(frames.view_of())?
+    assert tag.len() == 4096
+    let .UserText { content, .. } = tag.frames[0] else { assert false; return }
+    assert content == "updated"
+    let .UserText { description, .. } = tag.frames[4095] else { assert false; return }
+    assert description == "Key4095"
+
+    push_ape_item(mut items, "kEY0", "updated")
+    let buf = std.bytes.Bytes.new()
+    buf.push_str("APETAGEX")
+    buf.push_u32_le(2000)
+    buf.push_u32_le(items.len().to_u32())
+    buf.push_u32_le(4097)
+    buf.push_u32_le(0xE0000000)
+    buf.push_u64_le(0)
+    buf.push_bytes(items.view_of())
+    let c = audio_metadata.internal.Cursor.new(buf.view_of())
+    let result = audio_metadata.ape.read_tag(mut c, buf.view_of(), false, ParseOptions.new())?
+    let .Some(ape) = result.0 else { assert false; return }
+    assert ape.len() == 4096
+    assert ape.items[0].value.text() == .Some("updated")
+    assert ape.items[4095].key == "Key4095"
+}
+
+test "write pictures, multiple artists and number pairs" {
+    provide { std.sys.Host } {
+        let names: Vec<str> = ["full_test.mp3", "full_test.wv", "full_test.flac", "full_test.ogg", "m4a_codec_aac.m4a"]
+        for name in names {
+            let bytes = source_bytes(name)?
+            let original = read_from_bytes(bytes)?
+            let tag = Tag.new(original.primary_tag_type())
+            tag.push_text(.TrackNumber, "3")
+            tag.push_text(.TrackTotal, "10")
+            tag.push_text(.DiscNumber, "1")
+            tag.push_text(.DiscTotal, "2")
+            tag.push_text(.TrackArtist, "One")
+            tag.push_text(.TrackArtist, "二")
+            tag.push_picture(Picture {
+                pic_type: .CoverFront, mime_type: .Some(.Png),
+                data: [137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]
+            })
+            let updated = read_from_bytes(tag.write_to_bytes(bytes)?)?
+            let .Some(found) = updated.primary_tag() else { assert false; return }
+            assert found.track() == .Some(3)
+            assert found.track_total() == .Some(10)
+            assert found.disk() == .Some(1)
+            assert found.disk_total() == .Some(2)
+            assert found.get_strings(.TrackArtist) == tag.get_strings(.TrackArtist)
+            assert found.picture_count() == 1
+            assert found.pictures[0].data == tag.pictures[0].data
+        }
+    }
+}
+
+test "write to path validates before overwriting" {
+    let bytes = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
+    provide { std.sys.MemFs } {
+        let path = "test.mp3"
+        std.sys.Fs.write(path, bytes)?
+        let tag = Tag.new(.Mp4Ilst)
+        tag.push_text(.TrackTitle, "Example")
+        let result = try tag.save_to_path(path)
+        assert result.is_err()
+        assert std.sys.Fs.read(path)? == bytes
+        tag.tag_type = .Id3v2
+        tag.save_to_path(path)?
+        let saved = read_from_path(path)?
+        let .Some(found) = saved.primary_tag() else { assert false; return }
+        assert found.title() == .Some("Example")
+        TagType.Id3v2.remove_from_path(path)?
+        assert !read_from_path(path)?.contains_tag_type(.Id3v2)
+    }
+}
+
+test "ratings survive conversion to numeric formats" {
+    provide { std.sys.Host } {
+        let cases: Vec<(str, TagType)> = [("wav_format_pcm.wav", .RiffInfo), ("m4a_codec_aac.m4a", .Mp4Ilst)]
+        for pair in cases {
+            let tag = Tag.new(pair.1)
+            tag.push_text(.Popularimeter, "no@email|5|0")
+            let file = read_from_bytes(tag.write_to_bytes(source_bytes(pair.0)?)?)?
+            let .Some(found) = file.tag(pair.1) else { assert false; return }
+            assert found.get_string(.Popularimeter) == .Some("|5|0")
+        }
+    }
+}
+
+test "reject conflicting single-value fields instead of silently losing data" {
+    provide { std.sys.Host } {
+        let t = Tag.new(.Ape)
+        t.push_text(.TrackTitle, "Text")
+        t.push_item(TagItem.binary(.TrackTitle, [1, 2]))
+        let mixed = try t.write_to_bytes(source_bytes("full_test.wv")?)
+        assert mixed.is_err()
+        let mp4 = Tag.new(.Mp4Ilst)
+        mp4.push_text(.TrackNumber, "2")
+        mp4.push_text(.TrackNumber, "3")
+        let duplicate = try mp4.write_to_bytes(source_bytes("m4a_codec_aac.m4a")?)
+        assert duplicate.is_err()
+    }
+}

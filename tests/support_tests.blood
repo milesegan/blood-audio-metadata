@@ -1,0 +1,79 @@
+namespace audio_metadata
+
+priv fn read_fixture(rel_path: str) -> TaggedFile needs { std.sys.Fs } fails { Error } {
+    read_from_path("tests/assets/$rel_path")?
+}
+
+priv fn read_fixture_by_content(rel_path: str) -> TaggedFile needs { std.sys.Fs } fails { Error } {
+    let bytes = try {
+        std.sys.Fs.read("tests/assets/$rel_path")?
+    } catch {
+        std.sys.IoError { .. } => fail Error.io("read failed")
+    }
+    read_from_bytes(bytes.view_of())?
+}
+
+priv fn push_synchsafe(mut buf: std.bytes.Bytes, n: u64) {
+    let shifts: [u64; 4] = [21, 14, 7, 0]
+    for shift in shifts {
+        buf.push_byte(((n >> shift) & 127).to_u8())
+    }
+}
+
+priv fn push_frame(mut buf: std.bytes.Bytes, id: str, flags: u16, body: [u8]) {
+    buf.push_str(id)
+    push_synchsafe(mut buf, body.len())
+    buf.push_u16_be(flags)
+    buf.push_bytes(body)
+}
+
+priv fn parse_frames(frames: [u8]) -> audio_metadata.id3v2.Tag fails { Error } {
+    let raw = std.bytes.Bytes.new()
+    raw.push_bytes(b"ID3\x04\0\0")
+    push_synchsafe(mut raw, frames.len())
+    raw.push_bytes(frames)
+    let c = audio_metadata.internal.Cursor.new(raw.view_of())
+    let hdr = audio_metadata.id3v2.parse_header(mut c, raw.view_of())?
+    audio_metadata.id3v2.parse(mut c, raw.view_of(), hdr, ParseOptions.new())?
+}
+
+priv fn source_bytes(name: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    Probe.open("tests/assets/minimal/$name")?.data
+}
+
+priv fn check_replace(name: str, kind: TagType) needs { std.sys.Fs } fails { Error } {
+    let data = source_bytes(name)?
+    let before = read_from_bytes(data)?
+    let tag = Tag.new(kind)
+    tag.push_text(.TrackTitle, "Café")
+    tag.push_text(.TrackArtist, "Artist")
+    let first = tag.write_to_bytes(data)?
+    let parsed = read_from_bytes(first)?
+    let .Some(found) = parsed.tag(kind) else { assert false; return }
+    assert found.title() == .Some("Café")
+    assert found.artist() == .Some("Artist")
+    assert parsed.properties.duration_ms() == before.properties.duration_ms()
+    for other in before.tags {
+        if other.tag_type != kind {
+            let .Some(kept) = parsed.tag(other.tag_type) else { assert false; return }
+            assert kept == other
+        }
+    }
+    tag.set_text(.TrackTitle, "New title")
+    tag.remove_key(.TrackArtist)
+    let second = tag.write_to_bytes(first)?
+    let edited = read_from_bytes(second)?
+    let .Some(new_tag) = edited.tag(kind) else { assert false; return }
+    assert new_tag.title() == .Some("New title")
+    assert new_tag.artist().is_none()
+    let removed = kind.remove_from_bytes(second)?
+    let clean = read_from_bytes(removed)?
+    if clean.file_type is .Vorbis | .Opus | .Speex {
+        let .Some(vendor) = clean.tag(kind) else { assert false; return }
+        assert vendor.title().is_none()
+    } else { assert !clean.contains_tag_type(kind) }
+    assert tag.write_to_bytes(second)? == second
+    let inserted = read_from_bytes(tag.write_to_bytes(removed)?)?
+    let .Some(added) = inserted.tag(kind) else { assert false; return }
+    assert added.title() == .Some("New title")
+}

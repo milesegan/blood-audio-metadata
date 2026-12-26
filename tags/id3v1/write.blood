@@ -1,0 +1,41 @@
+namespace audio_metadata
+
+priv fn put_id3v1(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
+    if !t.pictures.is_empty() { fail Error.unsupported_tag() }
+    let seen: Set<ItemKey> = Set.new()
+    for item in t.items {
+        if !seen.insert(item.item_key) { fail Error.unsupported_tag() }
+        if !(item.item_key is .TrackTitle | .TrackArtist | .AlbumTitle | .Year | .RecordingDate | .TrackNumber | .Genre | .Comment)
+            || !(item.item_value is .Text { .. }) {
+            fail Error.unsupported_tag()
+        }
+    }
+    if t.contains(.TrackNumber) && t.track().is_none() { fail Error.text_decode("Invalid track number") }
+    if (t.contains(.Year) || t.contains(.RecordingDate)) && t.year().is_none() { fail Error.bad_timestamp("Invalid year") }
+    out.push_str("TAG")
+    latin_field(mut out, t.title().unwrap_or(""), 30)?
+    latin_field(mut out, t.artist().unwrap_or(""), 30)?
+    latin_field(mut out, t.album().unwrap_or(""), 30)?
+    if t.year() is .Some(year) {
+        latin_field(mut out, audio_metadata.internal.format_zero_padded(year.to_u64(), 4), 4)?
+    } else { out.push_u32_le(0) }
+    let track = t.track().unwrap_or(0)
+    if t.contains(.TrackNumber) && track == 0 { fail Error.text_decode("ID3v1 tracks start at one") }
+    if track > 255 { fail Error.too_much_data() }
+    if track > 0 {
+        latin_field(mut out, t.comment().unwrap_or(""), 28)?
+        out.push_byte(0)
+        out.push_byte(track.to_u8())
+    } else { latin_field(mut out, t.comment().unwrap_or(""), 30)? }
+    let genre: u8 = 255
+    if t.genre() is .Some(name) {
+        for i in 0..audio_metadata.id3v1.GENRES.len() {
+            if audio_metadata.internal.eq_ignore_ascii_case(name, audio_metadata.id3v1.GENRES[i]) {
+                genre = i.to_u8()
+                break
+            }
+        }
+    }
+    if t.contains(.Genre) && genre == 255 { fail Error.text_decode("Unknown ID3v1 genre") }
+    out.push_byte(genre)
+}

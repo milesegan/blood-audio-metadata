@@ -1,0 +1,111 @@
+namespace audio_metadata.ogg
+
+@derive(Copy, Eq, Show)
+pub struct OpusProperties {
+    pub duration: std.time.Duration = std.time.Duration { ns: 0 }
+    pub overall_bitrate: u32 = 0
+    pub audio_bitrate: u32 = 0
+    pub channels: u8 = 0
+    pub channel_mask: Option<audio_metadata.ChannelMask> = .None
+    pub version: u8 = 0
+    pub input_sample_rate: u32 = 0
+}
+
+pub fn OpusProperties.to_file_properties(p: OpusProperties) -> audio_metadata.FileProperties {
+    audio_metadata.FileProperties {
+        duration: p.duration,
+        overall_bitrate: .Some(p.overall_bitrate),
+        audio_bitrate: .Some(p.audio_bitrate),
+        sample_rate: .Some(p.input_sample_rate),
+        bit_depth: .None,
+        channels: .Some(p.channels),
+        channel_mask: p.channel_mask
+    }
+}
+
+@derive(Eq, Show)
+pub struct OpusFile {
+    pub vorbis_comments_tag: Option<VorbisComments> = .None
+    pub properties: OpusProperties = OpusProperties {}
+}
+
+pub fn OpusFile.to_tagged_file(f: OpusFile) -> audio_metadata.TaggedFile {
+    let tags: Vec<audio_metadata.Tag> = []
+    if f.vorbis_comments_tag is .Some(vc) {
+        tags.push(vc.to_tag())
+    }
+    audio_metadata.TaggedFile.new(.Opus, f.properties.to_file_properties(), move tags)
+}
+
+/// Read an Ogg Opus file from raw bytes.
+pub fn read_opus(data: [u8], options: audio_metadata.ParseOptions) -> OpusFile fails { audio_metadata.Error } {
+    let res = collect_packets(data, 2, options.max_allocation_size, options.read_tags)?
+    let first_hdr = res.0
+    let packets = res.1
+
+    let id_pkt = packets[0].view_of()
+    if id_pkt.len() < 19 || !std.bytes.eq(id_pkt[0..8], b"OpusHead") {
+        fail audio_metadata.Error.file_decoding(.Opus, "Invalid OpusHead identification packet")
+    }
+
+    let tag: Option<VorbisComments> = .None
+    if options.read_tags {
+        let meta_pkt = packets[1].view_of()
+        if meta_pkt.len() < 8 || !std.bytes.eq(meta_pkt[0..8], b"OpusTags") {
+            fail audio_metadata.Error.file_decoding(.Opus, "Invalid OpusTags metadata packet")
+        }
+        let vc = read_vorbis_comments(meta_pkt[8..], options)?
+        tag = .Some(vc)
+    }
+
+    let props = OpusProperties {}
+    if options.read_properties {
+        let version = id_pkt[8]
+        let channels = id_pkt[9]
+        let pre_skip = std.bytes.load_u16_le(id_pkt, 10).to_u64()
+        let input_sample_rate = std.bytes.load_u32_le(id_pkt, 12)
+        let mapping_family = id_pkt[18]
+        if channels == 0 || (mapping_family == 0 && channels > 2) || (mapping_family == 1 && channels > 8) {
+            fail audio_metadata.Error.file_decoding(.Opus, "Invalid channel count for mapping family")
+        }
+        let channel_mask: Option<audio_metadata.ChannelMask> = if mapping_family == 0 || mapping_family == 1 {
+            if audio_metadata.OpusChannels.check(channels) is .Some(ch) {
+                .Some(audio_metadata.ChannelMask.from_opus_channels(ch))
+            } else {
+                .None
+            }
+        } else {
+            .None
+        }
+
+        let duration = std.time.Duration { ns: 0 }
+        let overall_bitrate: u32 = 0
+        let audio_bitrate: u32 = 0
+        if find_last_page(data, first_hdr.stream_serial) is .Some(last_page) {
+            let diff = if last_page.abgp > first_hdr.abgp { last_page.abgp - first_hdr.abgp } else { 0 }
+            let total_samples = if diff > pre_skip { diff - pre_skip } else { 0 }
+            if total_samples > 0 {
+                let length_ms = audio_metadata.internal.mul_div_round_u64(total_samples, 1000, 48000)
+                duration = audio_metadata.internal.duration_from_millis_clamped(length_ms)
+                if length_ms > 0 {
+                    let header_size = res.3
+                    let stream_len = if data.len() > header_size { data.len() - header_size } else { 0 }
+                    overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(data.len(), 8, length_ms))
+                    audio_bitrate = audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(stream_len, 8, length_ms))
+                }
+            }
+        }
+
+        props = OpusProperties {
+            duration,
+            overall_bitrate,
+            audio_bitrate,
+            channels,
+            channel_mask,
+            version,
+            input_sample_rate
+        }
+    }
+
+    OpusFile { vorbis_comments_tag: tag, properties: props }
+}

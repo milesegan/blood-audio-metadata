@@ -1,0 +1,69 @@
+namespace audio_metadata
+
+/// Represents a tag item's value.
+@derive(Eq, Hash, Show)
+pub enum ItemValue {
+    /// UTF-8 encoded text
+    Text { value: str }
+    /// UTF-8 encoded locator (URL / external info)
+    Locator { value: str }
+    /// Raw binary data
+    Binary { value: Vec<u8> }
+}
+
+pub fn ItemValue.text(v: ItemValue) -> Option<str> {
+    match v {
+        .Text { value } => .Some(value.clone())
+        _ => .None
+    }
+}
+
+pub fn ItemValue.locator(v: ItemValue) -> Option<str> {
+    match v {
+        .Locator { value } => .Some(value.clone())
+        _ => .None
+    }
+}
+
+pub fn ItemValue.binary_view(v: view ItemValue) -> Option<[u8]> from { v } {
+    match v {
+        .Binary { value } => .Some(value.view_of())
+        _ => .None
+    }
+}
+
+pub fn ItemValue.is_empty(v: ItemValue) -> bool {
+    match v {
+        .Text { value } => value.is_empty()
+        .Locator { value } => value.is_empty()
+        .Binary { value } => value.is_empty()
+    }
+}
+
+/// Default unknown ISO-639-2 language code (`"XXX"`).
+pub const UNKNOWN_LANGUAGE: [u8; 3] = ['X', 'X', 'X']
+
+/// Represents a generic tag item (key, value, optional language and description).
+@derive(Eq, Hash, Show)
+pub struct TagItem {
+    pub lang: [u8; 3] = UNKNOWN_LANGUAGE
+    pub description: str = ""
+    pub item_key: ItemKey
+    pub item_value: ItemValue
+}
+
+pub fn TagItem.new(item_key: ItemKey, move item_value: ItemValue) -> TagItem {
+    TagItem { item_key, item_value }
+}
+
+pub fn TagItem.text(item_key: ItemKey, text: str) -> TagItem {
+    TagItem { item_key, item_value: .Text { value: text.clone() } }
+}
+
+pub fn TagItem.locator(item_key: ItemKey, url: str) -> TagItem {
+    TagItem { item_key, item_value: .Locator { value: url.clone() } }
+}
+
+pub fn TagItem.binary(item_key: ItemKey, move data: Vec<u8>) -> TagItem {
+    TagItem { item_key, item_value: .Binary { value: data } }
+}

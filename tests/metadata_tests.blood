@@ -1,0 +1,72 @@
+namespace audio_metadata
+
+test "timestamp parsing and formatting" {
+    let ts = Timestamp.from_str("2024-06-03T14:08:49")?
+    assert ts.year == 2024
+    assert ts.month == .Some(6)
+    assert ts.day == .Some(3)
+    assert ts.hour == .Some(14)
+    assert ts.minute == .Some(8)
+    assert ts.second == .Some(49)
+    assert ts.to_str() == "2024-06-03T14:08:49"
+    ts.verify()?
+}
+
+test "Timestamp constructors and calendar refinements" {
+    // Year & std.time.* refinements on Timestamp
+    assert Year.check(2026).is_some()
+    assert Year.check(10000).is_none()
+    let dt = Timestamp.from_date_time(2026, 12, 24, 19, 15, 30)
+    assert dt.to_str() == "2026-12-24T19:15:30"
+    let .Some(std_d) = dt.to_std_date() else { assert false; return }
+    assert std.time.format_date(std_d) == "2026-12-24"
+    // Invalid calendar date (Feb 30) returns .None from to_std_date()
+    let feb30 = Timestamp.from_date(2026, 2, 30)
+    assert feb30.to_std_date().is_none()
+}
+
+test "channel mask constructors enforce codec channel counts" {
+    // Total ChannelMask constructors via OpusChannels (1..=8) and Mp4Channels (1..=7)
+    assert OpusChannels.check(0).is_none()
+    assert OpusChannels.check(9).is_none()
+    assert ChannelMask.from_opus_channels(1) == ChannelMask.mono()
+    assert ChannelMask.from_opus_channels(2) == ChannelMask.stereo()
+    assert Mp4Channels.check(0).is_none()
+    assert Mp4Channels.check(8).is_none()
+    assert ChannelMask.from_mp4_channels(2) == ChannelMask.stereo()
+}
+
+test "non-strict timestamp parsing retains invalid fields for verification" {
+    // Non-strict Timestamp.parse preserves out-of-range fields for verify() and still rejects trailing non-digits
+    let raw_bad = Timestamp.from_str("2024-13-05")?
+    assert raw_bad.year == 2024
+    assert raw_bad.month == .Some(13)
+    assert raw_bad.day == .Some(5)
+    let verify_res = try raw_bad.verify()
+    assert verify_res.is_err()
+    let bad_trailing = try Timestamp.parse("2024-13-XX", .BestAttempt)
+    assert bad_trailing.is_err()
+}
+
+test "strict timestamps reject impossible dates and leftover characters" {
+    for value in ["2023-02-29", "2024-04-31", "20240101T120000ZZ"] {
+        let result = try Timestamp.parse(value, .Strict)
+        assert result.is_err()
+    }
+    assert Timestamp.parse("2024-02-29", .Strict)?.is_some()
+    assert Timestamp.parse("2024-02", .Strict)?.is_some()
+}
+
+test "strict timestamp parsing rejects month zero" {
+    // Strict timestamp rejects month 0
+    let bad_ts = try Timestamp.parse("2024-00-01", .Strict)
+    assert bad_ts.is_err()
+}
+
+test "Tag.date falls back to Year for unparseable RecordingDate" {
+    // Tag.date() falls back to Year when RecordingDate is unparseable
+    let t = Tag.new(.VorbisComments)
+    t.push_text(.RecordingDate, "not-a-date")
+    t.push_text(.Year, "2024")
+    assert t.year() == .Some(2024)
+}

@@ -1,0 +1,28 @@
+namespace audio_metadata
+
+test "aiff tags and exact properties" {
+    provide { std.sys.Host } {
+        let f = read_fixture_by_content("minimal/full_test.aiff")?
+        assert f.file_type == .Aiff
+        assert f.properties.duration_ms() == 1428
+        assert f.properties.overall_bitrate == .Some(1542)
+        assert f.properties.audio_bitrate == .Some(1536)
+        assert f.properties.sample_rate == .Some(48000)
+        assert f.properties.bit_depth == .Some(16)
+        assert f.properties.channels == .Some(2)
+
+        let .Some(id3) = f.tag(.Id3v2) else { assert false; return }
+        assert id3.artist() == .Some("Foo artist")
+
+        let .Some(tc) = f.tag(.AiffText) else { assert false; return }
+        assert tc.artist() == .Some("Bar artist")
+    }
+}
+
+test "write Id3v2 to aiff" {
+    provide { std.sys.Host } { check_replace("full_test.aiff", .Id3v2)? }
+}
+
+test "write AiffText to aiff" {
+    provide { std.sys.Host } { check_replace("full_test.aiff", .AiffText)? }
+}

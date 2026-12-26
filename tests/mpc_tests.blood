@@ -1,0 +1,69 @@
+namespace audio_metadata
+
+test "musepack sv5, sv7, and sv8 properties and tags" {
+    provide { std.sys.Host } {
+        let sv5 = read_fixture("minimal/mpc_sv5.mpc")?
+        assert sv5.file_type == .Mpc
+        assert sv5.properties.duration_ms() == 26347
+        assert sv5.properties.overall_bitrate == .Some(119)
+        assert sv5.properties.sample_rate == .Some(44100)
+        assert sv5.properties.channels == .Some(2)
+
+        let sv7 = read_fixture_by_content("minimal/mpc_sv7.mpc")?
+        assert sv7.file_type == .Mpc
+        assert sv7.properties.duration_ms() == 1440
+        assert sv7.properties.overall_bitrate == .Some(86)
+        assert sv7.properties.sample_rate == .Some(48000)
+        assert sv7.properties.channels == .Some(2)
+
+        let sv8 = read_fixture_by_content("minimal/mpc_sv8.mpc")?
+        assert sv8.file_type == .Mpc
+        assert sv8.properties.duration_ms() == 1428
+        assert sv8.properties.overall_bitrate == .Some(82)
+        assert sv8.properties.sample_rate == .Some(48000)
+        assert sv8.properties.channels == .Some(2)
+        let .Some(ape) = sv8.tag(.Ape) else { assert false; return }
+        assert ape.artist() == .Some("Foo artist")
+    }
+}
+
+test "legacy Musepack detection works after ID3 and rejects unrelated data" {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Fs.read("tests/assets/minimal/mpc_sv5.mpc")?
+        let file = read_from_bytes(bytes.view_of())?
+        assert file.file_type == .Mpc
+        assert file.properties.duration_ms() == 26347
+        assert FileType.from_buffer(bytes.view_of()[31..]) == .Some(.Mpc)
+        let legacy = std.bytes.Bytes.new()
+        legacy.push_u32_le((4 << 11) | 1)
+        legacy.push_u32_le(12 << 16)
+        for _ in 0..24 { legacy.push_byte(0) }
+        assert read_from_bytes(legacy.view_of())?.file_type == .Mpc
+        let sv6 = std.bytes.Bytes.into_vec(move legacy)
+        sv6[1] = 6 << 3
+        assert read_from_bytes(sv6.view_of())?.file_type == .Mpc
+        let noise: Vec<u8> = Vec.filled(32, 0)
+        noise[1] = 0x28
+        assert FileType.from_buffer(noise.view_of()).is_none()
+    }
+}
+
+test "write Ape to mpc_sv8.mpc" {
+    provide { std.sys.Host } { check_replace("mpc_sv8.mpc", .Ape)? }
+}
+
+test "write rejects legacy Musepack ID3 tags but permits removal" {
+    provide { std.sys.Host } {
+        let bytes = source_bytes("mpc_sv8.mpc")?
+        let kinds: Vec<TagType> = [.Id3v1, .Id3v2]
+        for kind in kinds {
+            let tag = Tag.new(kind)
+            tag.push_text(.TrackTitle, "Title")
+            let rejected = try tag.write_to_bytes(bytes)
+            assert rejected == .Err(Error.unsupported_tag())
+            let stripped = read_from_bytes(kind.remove_from_bytes(bytes)?)?
+            assert !stripped.contains_tag_type(kind)
+            assert stripped.contains_tag_type(.Ape)
+        }
+    }
+}

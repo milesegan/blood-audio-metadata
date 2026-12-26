@@ -1,0 +1,70 @@
+namespace audio_metadata.aiff
+
+/// Represents an AIFF `COMT` comment entry.
+@derive(Eq, Show)
+pub struct Comment {
+    /// Seconds since January 1, 1904.
+    pub timestamp: u32 = 0
+    /// Optional marker ID (0 = unlinked).
+    pub marker_id: u16 = 0
+    pub text: str = ""
+}
+
+/// AIFF metadata text chunks (`NAME`, `AUTH`, `(c) `, `ANNO`, `COMT`).
+@derive(Eq, Show)
+pub struct TextChunks {
+    pub name: Option<str> = .None
+    pub author: Option<str> = .None
+    pub copyright: Option<str> = .None
+    pub annotations: Vec<str> = []
+    pub comments: Vec<Comment> = []
+}
+
+pub fn TextChunks.new() -> TextChunks {
+    TextChunks {}
+}
+
+pub fn TextChunks.is_empty(a: TextChunks) -> bool {
+    a.name.is_none()
+        && a.author.is_none()
+        && a.copyright.is_none()
+        && a.annotations.is_empty()
+        && a.comments.is_empty()
+}
+
+pub fn TextChunks.len(a: TextChunks) -> u64 {
+    let n: u64 = 0
+    if a.name.is_some() { n += 1 }
+    if a.author.is_some() { n += 1 }
+    if a.copyright.is_some() { n += 1 }
+    n + a.annotations.len() + a.comments.len()
+}
+
+/// Convert TextChunks into a generic Tag.
+pub fn TextChunks.to_tag(a: TextChunks) -> audio_metadata.Tag {
+    let tag = audio_metadata.Tag.new(.AiffText)
+    if a.name is .Some(v) {
+        tag.push_text(.TrackTitle, v)
+    }
+    if a.author is .Some(v) {
+        tag.push_text(.TrackArtist, v)
+    }
+    if a.copyright is .Some(v) {
+        tag.push_text(.CopyrightMessage, v)
+    }
+    for i in 0..a.annotations.len() {
+        tag.push_text(.Comment, a.annotations[i])
+    }
+    for i in 0..a.comments.len() {
+        tag.push_text(.Comment, a.comments[i].text)
+    }
+    tag
+}
+
+priv fn decode_aiff_text(slice: [u8]) -> str {
+    let trimmed = audio_metadata.internal.trim_end_null_bytes(slice)
+    match try std.bytes.to_str(trimmed) {
+        .Ok(s) => s
+        .Err(_) => audio_metadata.internal.latin1_decode(trimmed)
+    }
+}

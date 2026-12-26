@@ -1,0 +1,116 @@
+namespace audio_metadata
+
+priv fn put_atom(mut out: std.bytes.Bytes, key: str, payload: [u8]) fails { Error } {
+    out.push_u32_be(checked_size(payload.len() + 8)?)
+    latin_field(mut out, key, 4)?
+    out.push_bytes(payload)
+}
+
+// Rewrite only moov/udta/meta/ilst. Create missing parents and retain sibling boxes.
+priv fn rewrite_children(data: [u8], level: u64, ilst: [u8]) -> Vec<u8> fails { Error } {
+    let path: [str; 3] = ["udta", "meta", "ilst"]
+    let out = std.bytes.Bytes.new()
+    let c = audio_metadata.internal.Cursor.new(data)
+    if level == 2 {
+        if data.is_empty() {
+            out.push_u32_be(0)
+            let handler = std.bytes.Bytes.new()
+            handler.push_u64_be(0)
+            handler.push_str("mdirappl")
+            handler.push_u64_be(0)
+            handler.push_byte(0)
+            put_atom(mut out, "hdlr", handler)?
+        } else if data.len() >= 4 && std.bytes.load_u32_be(data, 0) == 0 {
+            out.push_u32_be(0)
+            c.skip(4)?
+        }
+    }
+    let found = false
+    while audio_metadata.mp4.read_atom_info(mut c, data, data.len(), .Strict)? is .Some(atom) {
+        let end = atom.end()
+        let id = atom.ident.to_key_str()
+        if level == 2 && id == "hdlr" {
+            if end - c.pos < 12 || !std.bytes.eq(data[c.pos + 8..c.pos + 12], b"mdir") {
+                fail Error.bad_atom("Cannot rewrite a non-iTunes metadata handler")
+            }
+        }
+        if id == path[level] {
+            if found { fail Error.bad_atom("Duplicate metadata container") }
+            found = true
+            if level < 2 {
+                put_atom(mut out, path[level], rewrite_children(data[c.pos..end], level + 1, ilst)?)?
+            } else if !ilst.is_empty() { put_atom(mut out, "ilst", ilst)? }
+        } else if !found && !ilst.is_empty() && std.bytes.load_u32_be(data, atom.start) == 0 {
+            // Size zero extends to the end of this container. Bound the old
+            // child explicitly before appending a sibling.
+            out.push_u32_be(checked_size(atom.len)?)
+            out.push_bytes(data[atom.start + 4..end])
+        } else {
+            out.push_bytes(data[atom.start..end])
+        }
+        c.seek(end)?
+    }
+    if !found && !ilst.is_empty() {
+        if level == 2 { put_atom(mut out, "ilst", ilst)? }
+        else { put_atom(mut out, path[level], rewrite_children(b"", level + 1, ilst)?)? }
+    }
+    out.into_vec()
+}
+
+// Chunk offsets are absolute. Only chunks following the resized moov move.
+priv fn adjust_offsets(mut data: [u8], depth: u64, old_end: u64, new_end: u64) fails { Error } {
+    let path: [str; 4] = ["trak", "mdia", "minf", "stbl"]
+    let c = audio_metadata.internal.Cursor.new(data)
+    while audio_metadata.mp4.read_atom_info(mut c, data, data.len(), .Strict)? is .Some(atom) {
+        let id = atom.ident.to_key_str()
+        let end = atom.end()
+        if depth < 4 && id == path[depth] {
+            adjust_offsets(mut data[c.pos..end], depth + 1, old_end, new_end)?
+        } else if depth == 4 && (id == "stco" || id == "co64") {
+            if end - c.pos < 8 { fail Error.size_mismatch() }
+            let count = std.bytes.load_u32_be(data, c.pos + 4).to_u64()
+            let width: u64 = if id == "stco" { 4 } else { 8 }
+            let pos = c.pos + 8
+            if count * width > end - pos { fail Error.size_mismatch() }
+            for _ in 0..count {
+                let offset = if width == 4 { std.bytes.load_u32_be(data, pos).to_u64() } else { std.bytes.load_u64_be(data, pos) }
+                if offset >= old_end {
+                    if offset - old_end > std.u64.MAX - new_end { fail Error.too_much_data() }
+                    let shifted = offset - old_end + new_end
+                    if width == 4 { std.bytes.store_u32_be_slice(mut data, pos, checked_size(shifted)?) }
+                    else { std.bytes.store_u64_be_slice(mut data, pos, shifted) }
+                }
+                pos += width
+            }
+        }
+        c.seek(end)?
+    }
+}
+
+priv fn write_mp4(data: [u8], t: Tag) -> Vec<u8> fails { Error } {
+    let c = audio_metadata.internal.Cursor.new(data)
+    let movie: Option<audio_metadata.mp4.AtomInfo> = .None
+    while audio_metadata.mp4.read_atom_info(mut c, data, data.len(), .Strict)? is .Some(atom) {
+        let id = atom.ident.to_key_str()
+        if id == "moof" || id == "sidx" { fail Error.bad_atom("Fragmented MP4 editing is unsupported") }
+        if id == "moov" {
+            if movie.is_some() { fail Error.bad_atom("Duplicate moov") }
+            movie = .Some(atom.clone())
+        }
+        c.seek(atom.end())?
+    }
+    let .Some(moov) = movie else { fail Error.bad_atom("Missing moov") }
+    let payload = data[moov.start + moov.header_size()..moov.end()]
+    let body = rewrite_children(payload, 0, encode_ilst(t)?)?
+    let new_end = moov.start + 8 + body.len()
+    if moov.end() < data.len() && new_end != moov.end() {
+        let len = body.len()
+        let bytes = body.items.slice_mut(0, len)
+        adjust_offsets(mut bytes, 0, moov.end(), new_end)?
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(data[..moov.start])
+    put_atom(mut out, "moov", body)?
+    out.push_bytes(data[moov.end()..])
+    out.into_vec()
+}

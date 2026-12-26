@@ -1,0 +1,71 @@
+namespace audio_metadata
+
+test "wav pcm tags and exact properties" {
+    provide { std.sys.Host } {
+        let f = read_fixture_by_content("minimal/wav_format_pcm.wav")?
+        assert f.file_type == .Wav
+        assert f.properties.duration_ms() == 1428
+        assert f.properties.overall_bitrate == .Some(1542)
+        assert f.properties.audio_bitrate == .Some(1536)
+        assert f.properties.sample_rate == .Some(48000)
+        assert f.properties.bit_depth == .Some(16)
+        assert f.properties.channels == .Some(2)
+
+        let .Some(id3) = f.tag(.Id3v2) else { assert false; return }
+        assert id3.artist() == .Some("Foo artist")
+
+        let .Some(riff) = f.tag(.RiffInfo) else { assert false; return }
+        assert riff.artist() == .Some("Bar artist")
+    }
+}
+
+test "wav 4-bit ADPCM with fact chunk and RIFF IRTD popularimeter" {
+    // Minimal 4-bit IMA ADPCM WAV (format_tag=0x0011, bits_per_sample=4) with fact chunk + INFO IRTD
+    let body = std.bytes.Bytes.new()
+    body.push_str("WAVE")
+    // fmt chunk (16 bytes)
+    body.push_str("fmt ")
+    body.push_u32_le(16)
+    body.push_u16_le(0x0011) // IMA ADPCM
+    body.push_u16_le(1) // mono
+    body.push_u32_le(44100) // sample_rate
+    body.push_u32_le(22050) // bytes_per_second
+    body.push_u16_le(256) // block_align
+    body.push_u16_le(4) // bits_per_sample (NOT multiple of 8!)
+    // fact chunk
+    body.push_str("fact")
+    body.push_u32_le(4)
+    body.push_u32_le(44100) // 1 second
+    // data chunk
+    body.push_str("data")
+    body.push_u32_le(16)
+    for _ in 0..16 { body.push_byte(0) }
+    // LIST INFO with IRTD=100 (5 stars)
+    body.push_str("LIST")
+    body.push_u32_le(4 + 8 + 4)
+    body.push_str("INFO")
+    body.push_str("IRTD")
+    body.push_u32_le(4)
+    body.push_bytes(['1', '0', '0', 0])
+
+    let wav = std.bytes.Bytes.new()
+    wav.push_str("RIFF")
+    wav.push_u32_le(body.len().to_u32())
+    wav.push_bytes(body.view_of())
+
+    let parsed = audio_metadata.wav.read(wav.view_of(), ParseOptions.new())?
+    assert parsed.properties.bit_depth == 4
+    assert parsed.properties.duration.ns / 1_000_000 == 1000
+    let .Some(riff) = parsed.riff_info_tag else { assert false; return }
+    let ratings = riff.to_tag().ratings()
+    assert ratings.len() == 1
+    assert ratings[0].rating == .Five
+}
+
+test "write Id3v2 to wav_format_pcm.wav" {
+    provide { std.sys.Host } { check_replace("wav_format_pcm.wav", .Id3v2)? }
+}
+
+test "write RiffInfo to wav_format_pcm.wav" {
+    provide { std.sys.Host } { check_replace("wav_format_pcm.wav", .RiffInfo)? }
+}

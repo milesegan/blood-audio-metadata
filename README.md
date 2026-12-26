@@ -102,15 +102,21 @@ let flac = audio_metadata.flac.read(raw_bytes, audio_metadata.ParseOptions.new()
 let wav = audio_metadata.wav.read(wav_bytes, audio_metadata.ParseOptions.new())?
 ```
 
-## Layout
+## API and layout
 
-- Root (`lib.blood`, `options.blood`, `error.blood`, `file.blood`, `probe.blood`, `properties.blood`, `picture.blood`) — top-level API, format sniffing, properties, and cover art
-- `tag/` — format-agnostic `Tag`, `ItemKey`, `Timestamp`, and `Popularimeter` model (`namespace audio_metadata`)
-- `formats/` — audio container and properties readers (`aac`, `aiff`, `ape`, `flac`, `mp4`, `mpc`, `mpeg`, `ogg`, `wav`, `wavpack`)
-- `tags/` — tag parsers (`id3v1`, `id3v2/`, `ape`, `mp4_ilst`, `vorbis_comments`)
-- `write/` — tag encoders, container rewriting, and atomic file saves
-- `internal/` — internal byte cursor, safe math, and text-decoding helpers (`namespace audio_metadata.internal`)
-- `tests/` — format, tag, and regression test suites
+Start with the `audio_metadata` namespace for reading files, editing tags, and saving changes. Use the format-specific namespaces when you need native frames, atoms, or codec properties. The helpers in `audio_metadata.internal` can change between releases.
+
+| Location | Responsibility |
+|---|---|
+| `lib.blood`, `write.blood` | Public read and write entry points, format dispatch, and atomic saves |
+| `file.blood`, `probe.blood`, `properties.blood`, `options.blood`, `error.blood` | File types, detection, audio properties, parse options, and errors |
+| `metadata/` | Generic tags, items, field mappings, pictures, timestamps, and ratings |
+| `formats/` | Container readers, audio properties, and file rewriting. WAV and AIFF share chunk handling in `chunks.blood`. Formats with leading or trailing tags share `stream.blood`. |
+| `tags/` | Readers and encoders for ID3v1, ID3v2, APE, MP4 ilst, and Vorbis comments |
+| `internal/` | Byte cursors, text decoding, arithmetic, and Lyrics3 detection |
+| `tests/` | Per-format reading, writing, and regression tests, shared fixture helpers, and cross-format tests |
+
+For example, `tags/mp4_ilst/write.blood` encodes the metadata. `formats/mp4/write.blood` puts it into the file and adjusts audio chunk offsets. Both use private functions in `audio_metadata` so the public writer can call them without exposing encoding helpers.
 
 ## Development
 

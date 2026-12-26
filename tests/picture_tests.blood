@@ -1,0 +1,87 @@
+namespace audio_metadata
+
+test "picture flac metadata block and ape cover art parsing" {
+    // Build a raw FLAC METADATA_BLOCK_PICTURE
+    let raw = std.bytes.Bytes.new()
+    raw.push_u32_be(3) // CoverFront
+    raw.push_u32_be(9)
+    raw.push_str("image/png")
+    raw.push_u32_be(5)
+    raw.push_str("Cover")
+    raw.push_u32_be(600)
+    raw.push_u32_be(600)
+    raw.push_u32_be(24)
+    raw.push_u32_be(0)
+    let img_bytes: [u8; 8] = [0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A]
+    raw.push_u32_be(8)
+    raw.push_bytes(img_bytes)
+
+    let pair = Picture.from_flac_bytes(raw.view_of(), false, .Strict)?
+    assert pair.0.pic_type == .CoverFront
+    assert pair.0.mime_type == .Some(.Png)
+    assert pair.0.description == .Some("Cover")
+    assert pair.1.width == 600
+    assert pair.1.height == 600
+    assert pair.1.color_depth == 24
+
+    // Base64-encoded Vorbis METADATA_BLOCK_PICTURE
+    let b64 = std.enc.base64_str(raw.view_of(), .Standard)
+    let pair2 = Picture.from_flac_bytes(b64, true, .Strict)?
+    assert pair2 == pair
+
+    // APE cover art binary item
+    let ape_raw = std.bytes.Bytes.new()
+    ape_raw.push_str("cover.png")
+    ape_raw.push_byte(0)
+    ape_raw.push_bytes(img_bytes)
+    let ape_pic = Picture.from_ape_bytes("Cover Art (Front)", ape_raw.view_of())?
+    assert ape_pic.pic_type == .CoverFront
+    assert ape_pic.mime_type == .Some(.Png)
+    assert ape_pic.description == .Some("cover.png")
+}
+
+test "picture info from_png grayscale+alpha and minimal SOF0 jpeg" {
+    // Minimal PNG header: 8B sig + 4B len(13) + "IHDR" + width(100) + height(50) + depth(8) + color_type(4 = gray+alpha)
+    let png = std.bytes.Bytes.new()
+    png.push_bytes([0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A])
+    png.push_u32_be(13)
+    png.push_str("IHDR")
+    png.push_u32_be(100)
+    png.push_u32_be(50)
+    png.push_byte(8)
+    png.push_byte(4)
+    let pinfo = PictureInformation.from_png(png.view_of())?
+    assert pinfo.width == 100
+    assert pinfo.height == 50
+    assert pinfo.color_depth == 16
+
+    // Minimal JPEG with SOI immediately followed by SOF0 (no APP0 segment)
+    let jpg = std.bytes.Bytes.new()
+    jpg.push_bytes([0xFF, 0xD8, 0xFF, 0xC0])
+    jpg.push_u16_be(11) // length includes 2B length + 6B header + 3B component
+    jpg.push_byte(8) // precision
+    jpg.push_u16_be(240) // height
+    jpg.push_u16_be(320) // width
+    jpg.push_byte(3) // components
+    jpg.push_bytes([0, 0, 0])
+    let jinfo = PictureInformation.from_jpeg(jpg.view_of())?
+    assert jinfo.width == 320
+    assert jinfo.height == 240
+    assert jinfo.color_depth == 24
+}
+
+test "flac picture type > 255 maps to Other instead of truncating" {
+    let blk = std.bytes.Bytes.new()
+    blk.push_u32_be(0x103) // 259 -> low byte is 3 (CoverFront), must map to .Other!
+    blk.push_u32_be(9)
+    blk.push_str("image/png")
+    blk.push_u32_be(0) // desc
+    blk.push_u32_be(0)
+    blk.push_u32_be(0)
+    blk.push_u32_be(0)
+    blk.push_u32_be(0)
+    blk.push_u32_be(4)
+    blk.push_bytes([1, 2, 3, 4])
+    let pair = Picture.from_flac_bytes(blk.view_of(), false, .BestAttempt)?
+    assert pair.0.pic_type == .Other
+}

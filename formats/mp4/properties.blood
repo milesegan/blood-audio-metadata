@@ -1,0 +1,187 @@
+namespace audio_metadata.mp4
+
+/// MP4 audio codec.
+@derive(Copy, Eq, Hash, Show)
+pub enum Codec {
+    Unknown
+    Aac
+    Alac
+    Flac
+    Mp3
+}
+
+/// MP4 file audio properties.
+@derive(Copy, Eq, Show)
+pub struct Properties {
+    pub codec: Codec = .Unknown
+    pub extended_audio_object_type: Option<audio_metadata.aac.AudioObjectType> = .None
+    pub duration: std.time.Duration = std.time.Duration { ns: 0 }
+    pub overall_bitrate: u32 = 0
+    pub audio_bitrate: u32 = 0
+    pub sample_rate: u32 = 0
+    pub bit_depth: Option<u8> = .None
+    pub channels: u8 = 0
+    pub channel_mask: Option<audio_metadata.ChannelMask> = .None
+    pub drm_protected: bool = false
+}
+
+pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.FileProperties {
+    audio_metadata.FileProperties {
+        duration: p.duration,
+        overall_bitrate: .Some(p.overall_bitrate),
+        audio_bitrate: .Some(p.audio_bitrate),
+        sample_rate: .Some(p.sample_rate),
+        bit_depth: p.bit_depth,
+        channels: .Some(p.channels),
+        channel_mask: p.channel_mask
+    }
+}
+
+priv fn read_mp4_properties(
+    data: [u8],
+    mdias: [AtomInfo],
+    mdat_len: u64,
+    file_length: u64,
+    parse_mode: audio_metadata.ParsingMode
+) -> Properties fails { audio_metadata.Error } {
+    // Find first audio track (`hdlr` with handler_type == "soun")
+    let mdhd_opt: Option<AtomInfo> = .None
+    let minf_opt: Option<AtomInfo> = .None
+    let found_audio = false
+
+    for i in 0..mdias.len() {
+        if found_audio {
+            break
+        }
+        mdhd_opt = .None
+        minf_opt = .None
+        let mdia = mdias[i]
+        let c = audio_metadata.internal.Cursor.at(data, mdia.start + mdia.header_size())
+        let mdia_end = mdia.end()
+        while c.pos < mdia_end {
+            let opt = read_atom_info(mut c, data, mdia_end, parse_mode)?
+            let .Some(atom) = opt else {
+                break
+            }
+            let a_end = atom.end()
+            let a_pay = atom.start + atom.header_size()
+            if atom.ident is .Fourcc { bytes } {
+                if std.bytes.eq(bytes, b"mdhd") {
+                    mdhd_opt = .Some(atom)
+                } else if std.bytes.eq(bytes, b"hdlr") {
+                    if a_end - a_pay >= 12 && std.bytes.eq(data[a_pay + 8..a_pay + 12], b"soun") {
+                        found_audio = true
+                    }
+                } else if std.bytes.eq(bytes, b"minf") {
+                    minf_opt = .Some(atom)
+                }
+            }
+            c.pos = a_end
+        }
+    }
+
+    if !found_audio {
+        fail audio_metadata.Error.file_decoding(.Mp4, "File contains no audio tracks")
+    }
+    let .Some(mdhd) = mdhd_opt else {
+        fail audio_metadata.Error.bad_atom("Expected atom \"trak.mdia.mdhd\"")
+    }
+
+    // Parse mdhd (timescale and duration), bounded to the mdhd atom slice
+    let mdhd_slice = data[mdhd.start + mdhd.header_size()..mdhd.end()]
+    let mc = audio_metadata.internal.Cursor.new(mdhd_slice)
+    let mdhd_ver = mc.read_u8(mdhd_slice)?
+    mc.skip(3)?
+    let timescale: u32 = 0
+    let mdhd_duration: u64 = 0
+    if mdhd_ver == 1 {
+        mc.skip(16)?
+        timescale = mc.read_u32_be(mdhd_slice)?
+        mdhd_duration = mc.read_u64_be(mdhd_slice)?
+    } else {
+        mc.skip(8)?
+        timescale = mc.read_u32_be(mdhd_slice)?
+        mdhd_duration = mc.read_u32_be(mdhd_slice)?.to_u64()
+    }
+
+    let props = Properties {}
+    let duration_ms: u64 = 0
+    let ts_u64 = timescale.to_u64()
+    if ts_u64 > 0 {
+        duration_ms = audio_metadata.internal.mul_div_round_u64(mdhd_duration, 1000, ts_u64)
+        props.duration = audio_metadata.internal.duration_from_millis_clamped(duration_ms)
+    }
+
+    let .Some(minf) = minf_opt else {
+        return props
+    }
+    let minf_pay = minf.start + minf.header_size()
+    let .Some(stbl) = find_child_fourcc(data, minf_pay, minf.end(), b"stbl", parse_mode)? else {
+        return props
+    }
+
+    let stbl_pay = stbl.start + stbl.header_size()
+    let stsd_opt = find_child_fourcc(data, stbl_pay, stbl.end(), b"stsd", parse_mode)?
+    if stsd_opt is .Some(stsd) {
+        read_stsd(data, stsd.start + stsd.header_size(), stsd.end(), mut props, parse_mode)?
+    }
+
+    if std.NonZeroU64.check(duration_ms) is .Some(nz_ms) {
+        props.overall_bitrate = audio_metadata.internal.clamp_u64_to_u32(
+            audio_metadata.internal.mul_div_u64(file_length, 8, nz_ms)
+        )
+    }
+    if std.NonZeroU64.check(mdhd_duration) is .Some(nz_dur) {
+        if mdat_len == 0 && parse_mode is .Strict {
+            fail audio_metadata.Error.file_decoding(.Mp4, "Missing media data")
+        }
+        // Only the selected track's size table can separate interleaved tracks.
+        let sizes = find_child_fourcc(data, stbl_pay, stbl.end(), b"stsz", parse_mode)?
+        let compact = sizes.is_none()
+        if compact {
+            sizes = find_child_fourcc(data, stbl_pay, stbl.end(), b"stz2", parse_mode)?
+        }
+        let audio_bytes: u64 = 0
+        if sizes is .Some(table) {
+            let payload = data[table.start + table.header_size()..table.end()]
+            if sample_bytes(payload, compact) is .Some(total) && total <= mdat_len {
+                audio_bytes = total
+            } else if parse_mode is .Strict {
+                fail audio_metadata.Error.bad_atom("Invalid sample size table")
+            }
+        }
+        if audio_bytes == 0 && props.audio_bitrate == 0 && mdias.len() == 1 {
+            audio_bytes = mdat_len
+        }
+        if audio_bytes > 0 && timescale > 0 {
+            let bps = audio_metadata.internal.mul_div_u64(audio_bytes, timescale.to_u64() * 8, nz_dur)
+            props.audio_bitrate = audio_metadata.internal.clamp_u64_to_u32(bps / 1000)
+        }
+    }
+    props
+}
+
+// Sum stsz or compact stz2 entries in place. Validate the count before looping.
+priv fn sample_bytes(payload: [u8], compact: bool) -> Option<u64> {
+    if payload.len() < 12 { return .None }
+    let count = std.bytes.load_u32_be(payload, 8).to_u64()
+    let fixed = std.bytes.load_u32_be(payload, 4).to_u64()
+    if !compact && fixed != 0 { return .Some(count * fixed) }
+    let bits: u64 = if compact { payload[7].to_u64() } else { 32 }
+    if compact && bits != 4 && bits != 8 && bits != 16 { return .None }
+    let entries = payload[12..]
+    if (count * bits + 7) / 8 > entries.len() { return .None }
+    let total: u64 = 0
+    for i in 0..count {
+        total += match bits {
+            4 => {
+                let pair = entries[i / 2]
+                if i % 2 == 0 { (pair >> 4).to_u64() } else { (pair & 15).to_u64() }
+            }
+            8 => entries[i].to_u64()
+            16 => std.bytes.load_u16_be(entries, i * 2).to_u64()
+            _ => std.bytes.load_u32_be(entries, i * 4).to_u64()
+        }
+    }
+    .Some(total)
+}

@@ -1,0 +1,104 @@
+namespace audio_metadata
+
+// The reader tolerates incomplete item lists. Before deleting bytes we need
+// independent evidence that the entire declared range belongs to the tag.
+priv fn validate_ape_region(raw: [u8], h: audio_metadata.ape.Header, replacing: bool) fails { Error } {
+    if h.version != 1000 && h.version != 2000 { fail Error.fake_tag() }
+    let footer_size: u64 = if h.has_footer { 32 } else { 0 }
+    let items_end = raw.len() - footer_size
+    let start = items_end - h.items_size.to_u64()
+    if start != 0 {
+        if start != 32 || !std.bytes.eq(raw[..8], audio_metadata.ape.PREAMBLE) { fail Error.fake_tag() }
+        if h.has_footer && !std.bytes.eq(raw[..20], raw[items_end..items_end + 20]) {
+            fail Error.fake_tag()
+        }
+    }
+    if replacing && ((start == 32 && (raw[20] & 1) != 0)
+        || (h.has_footer && (raw[items_end + 20] & 1) != 0)) {
+        fail Error.unsupported_tag()
+    }
+    let items = raw[start..items_end]
+    let c = audio_metadata.internal.Cursor.new(items)
+    for _ in 0..h.item_count.to_u64() {
+        let len = c.read_u32_le(items)?.to_u64()
+        let flags = c.read_u32_le(items)?
+        if replacing && (flags & 1) != 0 { fail Error.unsupported_tag() }
+        let key = c.pos
+        while c.read_u8(items)? != 0 {
+            if c.pos - key > 255 || items[c.pos - 1] < 32 || items[c.pos - 1] > 126 {
+                fail Error.fake_tag()
+            }
+        }
+        if c.pos - key < 3 { fail Error.fake_tag() }
+        c.skip(len)?
+    }
+    if !c.is_empty() { fail Error.size_mismatch() }
+}
+
+priv fn skip_leading_ape(mut c: audio_metadata.internal.Cursor, data: [u8], replacing: bool) fails { Error } {
+    let start = c.pos
+    c.skip(8)?
+    let h = audio_metadata.ape.read_header(mut c, data, false)?
+    if h.version != 2000 { fail Error.fake_tag() }
+    c.skip(h.items_size.to_u64())?
+    if h.has_footer { c.skip(32)? }
+    validate_ape_region(data[start..c.pos], h, replacing)?
+}
+
+priv fn before_trailing_ape(data: [u8], end: u64) -> u64 fails { Error } {
+    if end < 32 || !std.bytes.eq(data[end - 32..end - 24], audio_metadata.ape.PREAMBLE) {
+        return end
+    }
+    let footer = audio_metadata.internal.Cursor.at(data, end - 24)
+    let h = audio_metadata.ape.read_header(mut footer, data, true)?
+    if h.size.to_u64() > end { fail Error.size_mismatch() }
+    let start = end - h.size.to_u64()
+    validate_ape_region(data[start..end], h, true)?
+    start
+}
+
+priv fn ape_marker(mut out: std.bytes.Bytes, n: u64, count: u64, flags: u32) fails { Error } {
+    out.push_str("APETAGEX")
+    out.push_u32_le(2000)
+    out.push_u32_le(checked_size(n + 32)?)
+    out.push_u32_le(checked_size(count)?)
+    out.push_u32_le(flags)
+    out.push_u64_le(0)
+}
+
+priv fn ape_item(mut out: std.bytes.Bytes, key: str, flags: u32, payload: [u8]) fails { Error } {
+    out.push_u32_le(checked_size(payload.len())?)
+    out.push_u32_le(flags)
+    out.push_str(key)
+    out.push_byte(0)
+    out.push_bytes(payload)
+}
+
+priv fn put_ape(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
+    if t.is_empty() { return }
+    let body = std.bytes.Bytes.new()
+    let items = frame_items(t)?
+    for item in items {
+        let .Some(key) = item.item_key.map_key(.Ape) else { fail Error.unsupported_tag() }
+        match item.item_value {
+            .Text { value } => ape_item(mut body, key, 0, std.bytes.of_str(value))?
+            .Binary { value } => ape_item(mut body, key, 2, value)?
+            .Locator { value } => ape_item(mut body, key, 4, std.bytes.of_str(value))?
+        }
+    }
+    let pictures: Set<PictureType> = Set.new()
+    for pic in t.pictures {
+        let desc = pic.description.clone().unwrap_or("")
+        if desc.contains("\0") || !pictures.insert(pic.pic_type) { fail Error.not_a_picture() }
+        let .Some(key) = pic.pic_type.as_ape_key() else { fail Error.not_a_picture() }
+        let payload = std.bytes.Bytes.new()
+        payload.push_str(desc)
+        payload.push_byte(0)
+        payload.push_bytes(pic.data)
+        ape_item(mut body, key, 2, payload)?
+    }
+    let count = items.len() + t.picture_count()
+    ape_marker(mut out, body.len(), count, 0xA000_0000)?
+    out.push_bytes(body)
+    ape_marker(mut out, body.len(), count, 0x8000_0000)?
+}

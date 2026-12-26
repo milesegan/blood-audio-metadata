@@ -1,0 +1,133 @@
+namespace audio_metadata.mp4
+
+pub const WELL_KNOWN_TYPE_SET: u8 = 0
+
+/// QuickTime / MP4 well-known data type indicators.
+@derive(Copy, Eq, Hash, Show)
+pub enum DataType {
+    Reserved
+    Utf8
+    Utf16
+    SJis
+    Utf8Sort
+    Utf16Sort
+    Gif
+    Jpeg
+    Png
+    BeSignedInteger
+    BeUnsignedInteger
+    BeFloat32
+    BeFloat64
+    Bmp
+    QuicktimeMetadata
+    Signed8BitInteger
+    Be16BitSignedInteger
+    Be32BitSignedInteger
+    Be64BitSignedInteger
+    Unsigned8BitInteger
+    Be16BitUnsignedInteger
+    Be32BitUnsignedInteger
+    Be64BitUnsignedInteger
+    Other { code: u32 }
+}
+
+pub fn DataType.from_u32(v: u32) -> DataType {
+    match v {
+        0 => .Reserved
+        1 => .Utf8
+        2 => .Utf16
+        3 => .SJis
+        4 => .Utf8Sort
+        5 => .Utf16Sort
+        12 => .Gif
+        13 => .Jpeg
+        14 => .Png
+        21 => .BeSignedInteger
+        22 => .BeUnsignedInteger
+        23 => .BeFloat32
+        24 => .BeFloat64
+        27 => .Bmp
+        28 => .QuicktimeMetadata
+        65 => .Signed8BitInteger
+        66 => .Be16BitSignedInteger
+        67 => .Be32BitSignedInteger
+        74 => .Be64BitSignedInteger
+        75 => .Unsigned8BitInteger
+        76 => .Be16BitUnsignedInteger
+        77 => .Be32BitUnsignedInteger
+        78 => .Be64BitUnsignedInteger
+        code => .Other { code }
+    }
+}
+
+/// Parental advisory rating (`rtng` atom).
+@derive(Copy, Eq, Hash, Show)
+pub enum AdvisoryRating {
+    Inoffensive
+    Explicit
+    Clean
+}
+
+pub fn AdvisoryRating.from_u8(v: u8) -> Option<AdvisoryRating> {
+    match v {
+        0 => .Some(.Inoffensive)
+        1 | 4 => .Some(.Explicit)
+        2 => .Some(.Clean)
+        _ => .None
+    }
+}
+
+pub fn AdvisoryRating.as_u8(r: AdvisoryRating) -> u8 {
+    match r {
+        .Inoffensive => 0
+        .Explicit => 1
+        .Clean => 2
+    }
+}
+
+/// Value stored inside an MP4 `ilst` atom.
+@derive(Eq, Hash, Show)
+pub enum AtomData {
+    Utf8 { value: str }
+    Utf16 { value: str }
+    Picture { picture: audio_metadata.Picture }
+    SignedInteger { value: i32 }
+    UnsignedInteger { value: u32 }
+    Bool { value: bool }
+    Unknown { code: DataType, data: Vec<u8> }
+}
+
+/// An MP4 metadata atom inside `ilst`.
+@derive(Eq, Show)
+pub struct Atom {
+    pub ident: AtomIdent
+    pub values: Vec<AtomData>
+}
+
+/// Parsed MP4 iTunes-style `ilst` tag.
+@derive(Eq, Show)
+pub struct Ilst {
+    pub atoms: Vec<Atom> = []
+}
+
+pub fn Ilst.new() -> Ilst {
+    Ilst {}
+}
+
+pub fn Ilst.len(t: Ilst) -> u64 {
+    t.atoms.len()
+}
+
+pub fn Ilst.is_empty(t: Ilst) -> bool {
+    t.atoms.is_empty()
+}
+
+pub fn Ilst.contains_fourcc(t: Ilst, fourcc: [u8; 4]) -> bool {
+    let target = AtomIdent.Fourcc { bytes: fourcc }
+    for i in 0..t.atoms.len() {
+        if t.atoms[i].ident == target {
+            return true
+        }
+    }
+    false
+}

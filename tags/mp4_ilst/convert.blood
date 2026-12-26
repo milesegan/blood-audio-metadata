@@ -1,0 +1,96 @@
+namespace audio_metadata.mp4
+
+/// Convert an MP4 Ilst tag into a generic Tag.
+pub fn Ilst.to_tag(t: Ilst) -> audio_metadata.Tag {
+    let tag = audio_metadata.Tag.new(.Mp4Ilst)
+    for i in 0..t.atoms.len() {
+        let atom = t.atoms[i]
+        let key_str = atom.ident.to_key_str()
+
+        for j in 0..atom.values.len() {
+            let val = atom.values[j]
+            match val {
+                .Picture { picture } => {
+                    tag.push_picture(picture.clone())
+                }
+                .Utf8 { value } | .Utf16 { value } => {
+                    if audio_metadata.ItemKey.from_key(.Mp4Ilst, key_str) is .Some(ik) {
+                        if ik is .Popularimeter {
+                            if audio_metadata.internal.parse_u32_opt(value) is .Some(raw_val) && raw_val <= 255 {
+                                let popm = audio_metadata.Popularimeter.from_raw(.None, .Mp4Ilst, raw_val.to_u8(), 0)
+                                tag.push_text(.Popularimeter, popm.to_str())
+                            }
+                        } else {
+                            tag.push_text(ik, value)
+                        }
+                    }
+                }
+                .Bool { value } => {
+                    if audio_metadata.ItemKey.from_key(.Mp4Ilst, key_str) is .Some(ik) {
+                        tag.push_text(ik, if value { "1" } else { "0" })
+                    }
+                }
+                .SignedInteger { value } => {
+                    if atom.ident is .Fourcc { bytes } && std.bytes.eq(bytes, b"rtng") {
+                        if value >= 0 && value <= 255 {
+                            if AdvisoryRating.from_u8(value.to_u8()) is .Some(r) {
+                                let code = r.as_u8()
+                                tag.push_text(.ParentalAdvisory, "$code")
+                            }
+                        }
+                    } else if audio_metadata.ItemKey.from_key(.Mp4Ilst, key_str) is .Some(ik) {
+                        if ik is .Popularimeter {
+                            if value >= 0 && value <= 255 {
+                                let popm = audio_metadata.Popularimeter.from_raw(.None, .Mp4Ilst, value.to_u8(), 0)
+                                tag.push_text(.Popularimeter, popm.to_str())
+                            }
+                        } else {
+                            tag.push_text(ik, "$value")
+                        }
+                    }
+                }
+                .UnsignedInteger { value } => {
+                    if atom.ident is .Fourcc { bytes } && std.bytes.eq(bytes, b"rtng") {
+                        if value <= 255 {
+                            if AdvisoryRating.from_u8(value.to_u8()) is .Some(r) {
+                                let code = r.as_u8()
+                                tag.push_text(.ParentalAdvisory, "$code")
+                            }
+                        }
+                    } else if audio_metadata.ItemKey.from_key(.Mp4Ilst, key_str) is .Some(ik) {
+                        if ik is .Popularimeter {
+                            if value <= 255 {
+                                let popm = audio_metadata.Popularimeter.from_raw(.None, .Mp4Ilst, value.to_u8(), 0)
+                                tag.push_text(.Popularimeter, popm.to_str())
+                            }
+                        } else {
+                            tag.push_text(ik, "$value")
+                        }
+                    }
+                }
+                .Unknown { code: .Reserved, data } => {
+                    if data.len() >= 4 && atom.ident is .Fourcc { bytes } {
+                        let dview = data.view_of()
+                        if std.bytes.eq(bytes, b"trkn") {
+                            let cur = std.bytes.load_u16_be(dview, 2)
+                            if cur > 0 { tag.push_text(.TrackNumber, "$cur") }
+                            if data.len() >= 6 {
+                                let tot = std.bytes.load_u16_be(dview, 4)
+                                if tot > 0 { tag.push_text(.TrackTotal, "$tot") }
+                            }
+                        } else if std.bytes.eq(bytes, b"disk") {
+                            let cur = std.bytes.load_u16_be(dview, 2)
+                            if cur > 0 { tag.push_text(.DiscNumber, "$cur") }
+                            if data.len() >= 6 {
+                                let tot = std.bytes.load_u16_be(dview, 4)
+                                if tot > 0 { tag.push_text(.DiscTotal, "$tot") }
+                            }
+                        }
+                    }
+                }
+                .Unknown { .. } => {}
+            }
+        }
+    }
+    tag
+}

@@ -1,0 +1,36 @@
+namespace audio_metadata
+
+/// Describes how a TagType is supported in a given FileType.
+@derive(Copy, Eq, Hash, Show)
+pub enum TagSupport {
+    Unsupported
+    ReadOnly
+    ReadWrite
+}
+
+pub fn TagSupport.is_readable(s: TagSupport) -> bool {
+    s is .ReadOnly | .ReadWrite
+}
+
+pub fn TagSupport.is_writable(s: TagSupport) -> bool {
+    s is .ReadWrite
+}
+
+/// The format of a metadata tag.
+@derive(Copy, Eq, Hash, Show)
+pub enum TagType {
+    /// APEv1 or APEv2
+    Ape
+    /// ID3v1 / ID3v1.1
+    Id3v1
+    /// ID3v2.2 / ID3v2.3 / ID3v2.4
+    Id3v2
+    /// MP4 iTunes-style ilst atom
+    Mp4Ilst
+    /// Vorbis Comments (Ogg Vorbis, Opus, Speex, FLAC)
+    VorbisComments
+    /// RIFF INFO LIST (WAV)
+    RiffInfo
+    /// AIFF text chunks
+    AiffText
+}

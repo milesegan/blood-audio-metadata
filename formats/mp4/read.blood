@@ -1,0 +1,140 @@
+namespace audio_metadata.mp4
+
+/// A parsed MP4 / M4A file.
+@derive(Eq, Show)
+pub struct File {
+    pub ftyp: str = ""
+    pub ilst_tag: Option<Ilst> = .None
+    pub properties: Properties = Properties {}
+}
+
+pub fn File.to_tagged_file(f: File) -> audio_metadata.TaggedFile {
+    let tags: Vec<audio_metadata.Tag> = []
+    if f.ilst_tag is .Some(ilst) {
+        tags.push(ilst.to_tag())
+    }
+    audio_metadata.TaggedFile.new(.Mp4, f.properties.to_file_properties(), move tags)
+}
+
+/// Read an MP4 / M4A file from raw bytes.
+pub fn read(data: [u8], options: audio_metadata.ParseOptions) -> File fails { audio_metadata.Error } {
+    let parse_mode = options.parsing_mode
+    let c = audio_metadata.internal.Cursor.new(data)
+
+    // Verify first atom is `ftyp`
+    let first_opt = read_atom_info(mut c, data, data.len(), parse_mode)?
+    let .Some(ftyp_atom) = first_opt else {
+        fail audio_metadata.Error.file_decoding(.Mp4, "File does not start with an ftyp atom")
+    }
+    let is_ftyp = match ftyp_atom.ident {
+        .Fourcc { bytes } => std.bytes.eq(bytes, b"ftyp")
+        _ => false
+    }
+    if !is_ftyp {
+        fail audio_metadata.Error.file_decoding(.Mp4, "File does not start with an ftyp atom")
+    }
+    let ftyp_brand = if ftyp_atom.end() - c.pos >= 4 {
+        let brand_slice = c.read_slice(data, 4)?
+        std.text.from_utf8_lossy(brand_slice)
+    } else {
+        ""
+    }
+    c.pos = ftyp_atom.end()
+
+    // Scan top-level atoms for `moov` and `mdat`
+    let moov_opt: Option<AtomInfo> = .None
+    let mdat_len: u64 = 0
+
+    while c.pos < data.len() {
+        let atom_opt = read_atom_info(mut c, data, data.len(), parse_mode)?
+        let .Some(atom) = atom_opt else {
+            break
+        }
+        let atom_end = atom.end()
+        if atom.ident is .Fourcc { bytes } {
+            if std.bytes.eq(bytes, b"moov") && moov_opt.is_none() {
+                moov_opt = .Some(atom)
+            } else if std.bytes.eq(bytes, b"mdat") {
+                mdat_len += atom.len - atom.header_size()
+            }
+        }
+        c.pos = atom_end
+    }
+
+    let .Some(moov) = moov_opt else {
+        fail audio_metadata.Error.file_decoding(.Mp4, "No \"moov\" atom found")
+    }
+
+    // Parse children of `moov`: `trak` (for properties) and `udta` (for `ilst` tags)
+    let moov_start = moov.start + moov.header_size()
+    let moov_end = moov.end()
+    let mc = audio_metadata.internal.Cursor.at(data, moov_start)
+
+    let mdia_list: Vec<AtomInfo> = []
+    let ilst_tag: Option<Ilst> = .None
+
+    while mc.pos < moov_end {
+        let child_opt = read_atom_info(mut mc, data, moov_end, parse_mode)?
+        let .Some(child) = child_opt else {
+            break
+        }
+        let child_end = child.end()
+        let child_payload = child.start + child.header_size()
+        if child.ident is .Fourcc { bytes } {
+            if std.bytes.eq(bytes, b"trak") && options.read_properties {
+                if find_child_fourcc(data, child_payload, child_end, b"mdia", parse_mode)? is .Some(mdia) {
+                    mdia_list.push(move mdia)
+                }
+            } else if std.bytes.eq(bytes, b"udta") && options.read_tags {
+                if parse_ilst_from_udta(data, child_payload, child_end, options)? is .Some(parsed) {
+                    if ilst_tag is .Some(existing) {
+                        let merged = existing.clone()
+                        for i in 0..parsed.atoms.len() {
+                            merged.atoms.push(parsed.atoms[i].clone())
+                        }
+                        ilst_tag = .Some(merged)
+                    } else {
+                        ilst_tag = .Some(parsed)
+                    }
+                }
+            }
+        }
+        mc.pos = child_end
+    }
+
+    let properties = if options.read_properties {
+        read_mp4_properties(data, mdia_list.view_of(), mdat_len, data.len(), parse_mode)?
+    } else {
+        Properties {}
+    }
+
+    File { ftyp: ftyp_brand, ilst_tag, properties }
+}
+
+priv fn parse_ilst_from_udta(
+    data: [u8],
+    start: u64,
+    end: u64,
+    options: audio_metadata.ParseOptions
+) -> Option<Ilst> fails { audio_metadata.Error } {
+    let .Some(meta) = find_child_fourcc(data, start, end, b"meta", options.parsing_mode)? else {
+        return .None
+    }
+    let meta_payload = meta.start + meta.header_size()
+    let meta_end = meta.end()
+    if meta_payload + 4 > meta_end {
+        return .None
+    }
+    // Check whether `meta` is a FullBox (4-byte version/flags = 0x00000000) or non-full QuickTime box
+    let is_full = data[meta_payload] == 0
+        && data[meta_payload + 1] == 0
+        && data[meta_payload + 2] == 0
+        && data[meta_payload + 3] == 0
+    let search_start = if is_full { meta_payload + 4 } else { meta_payload }
+    let .Some(ilst_atom) = find_child_fourcc(data, search_start, meta_end, b"ilst", options.parsing_mode)? else {
+        return .None
+    }
+    let ilst_start = ilst_atom.start + ilst_atom.header_size()
+    let ilst_end = ilst_atom.end()
+    .Some(parse_ilst(data, ilst_start, ilst_end, options)?)
+}

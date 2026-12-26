@@ -1,0 +1,42 @@
+namespace audio_metadata
+
+test "file type detection from extensions and empty buffer errors" {
+    assert FileType.from_ext("MP3") == .Some(.Mpeg)
+    assert FileType.from_ext("m4a") == .Some(.Mp4)
+    assert FileType.from_ext("flac") == .Some(.Flac)
+    assert FileType.from_ext("opus") == .Some(.Opus)
+    assert FileType.from_ext("ogg") == .Some(.Vorbis)
+    assert FileType.from_ext("spx") == .Some(.Speex)
+    assert FileType.from_ext("wv") == .Some(.WavPack)
+    assert FileType.from_ext("mpc") == .Some(.Mpc)
+    assert FileType.from_ext("aiff") == .Some(.Aiff)
+    assert FileType.from_ext("wav") == .Some(.Wav)
+    assert FileType.from_ext("ape") == .Some(.Ape)
+    assert FileType.from_ext("aac") == .Some(.Aac)
+    assert FileType.from_path("/music/track.01.FLAC") == .Some(.Flac)
+
+    let empty: Vec<u8> = []
+    let res = try read_from_bytes(empty.view_of())
+    assert res.is_err()
+}
+
+test "probe skips multiple ID3 tags and leading APE tags" {
+    // Probe detects FLAC preceded by two consecutive ID3v2 tags, and APE preceded by leading APETAGEX
+    let multi_id3 = std.bytes.Bytes.new()
+    multi_id3.push_str("ID3")
+    multi_id3.push_bytes([3, 0, 0, 0, 0, 0, 0])
+    multi_id3.push_str("ID3")
+    multi_id3.push_bytes([4, 0, 0, 0, 0, 0, 0])
+    multi_id3.push_str("fLaC")
+    assert guess_file_type_from_bytes(multi_id3.view_of(), 1024) == .Some(.Flac)
+
+    let leading_ape = std.bytes.Bytes.new()
+    leading_ape.push_str("APETAGEX")
+    leading_ape.push_u32_le(2000)
+    leading_ape.push_u32_le(0) // header-only (no footer, 0 items)
+    leading_ape.push_u32_le(0)
+    leading_ape.push_u32_le(0xC000_0000) // header present + no footer
+    leading_ape.push_u64_le(0)
+    leading_ape.push_str("MAC ")
+    assert guess_file_type_from_bytes(leading_ape.view_of(), 1024) == .Some(.Ape)
+}

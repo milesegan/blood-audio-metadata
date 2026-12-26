@@ -1,0 +1,56 @@
+namespace audio_metadata
+
+// AAC, MPEG, Monkey’s Audio, Musepack and WavPack share leading or trailing tags.
+priv fn write_stream(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error } {
+    let out = std.bytes.Bytes.with_capacity(data.len())
+    let end = data.len()
+    if t.tag_type != .Id3v2 {
+        let trailer = audio_metadata.id3v1.find_with_options(data, end, ParseOptions.new().with_read_tags(false))?
+        end = trailer.1
+    }
+    if t.tag_type == .Id3v1 {
+        out.push_bytes(data[..end])
+        if !t.is_empty() { put_id3v1(mut out, t)? }
+        return out.into_vec()
+    }
+    if t.tag_type == .Id3v2 { put_id3v2(mut out, t)? }
+
+    // Both ID3 and APE can occur at the front, in either order.
+    let c = audio_metadata.internal.Cursor.new(data)
+    while !c.is_empty() && data[c.pos] == 0 { c.skip(1)? }
+    out.push_bytes(data[..c.pos])
+    let found_id3 = false
+    while c.remaining() >= 8 {
+        let start = c.pos
+        if std.bytes.eq(data[start..start + 3], b"ID3") {
+            found_id3 = true
+            c.seek(after_id3(data, start)?)?
+            if t.tag_type != .Id3v2 { out.push_bytes(data[start..c.pos]) }
+        } else if std.bytes.eq(data[start..start + 8], audio_metadata.ape.PREAMBLE) {
+            skip_leading_ape(mut c, data, t.tag_type == .Ape)?
+            if t.tag_type != .Ape { out.push_bytes(data[start..c.pos]) }
+        } else { break }
+    }
+    // Match the MPEG reader's recovery of an ID3 tag inside leading junk.
+    // Limit both the search and the removable range to bytes before audio.
+    if ft == .Mpeg && t.tag_type == .Id3v2 && !found_id3 && c.pos < DEFAULT_MAX_JUNK_BYTES {
+        if audio_metadata.mpeg.first_frame_offset(data[c.pos..end]) is .Some(offset) {
+            let frame = c.pos + offset
+            let limit = if frame < DEFAULT_MAX_JUNK_BYTES { frame } else { DEFAULT_MAX_JUNK_BYTES }
+            let idx = std.bytes.find(data, c.pos, limit, b"ID3")
+            if idx < limit && idx + 10 <= frame {
+                let next = after_id3(data[..frame], idx)?
+                out.push_bytes(data[c.pos..idx])
+                c.seek(next)?
+            }
+        }
+    }
+    if t.tag_type == .Ape { end -= audio_metadata.internal.find_lyrics3v2_size(data, end) }
+    let tail = end
+    if t.tag_type == .Ape { end = before_trailing_ape(data, tail)? }
+    if end <= c.pos { fail Error.size_mismatch() }
+    out.push_bytes(data[c.pos..end])
+    if t.tag_type == .Ape { put_ape(mut out, t)? }
+    out.push_bytes(data[tail..])
+    out.into_vec()
+}

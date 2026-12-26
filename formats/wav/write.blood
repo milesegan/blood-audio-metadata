@@ -1,0 +1,19 @@
+namespace audio_metadata
+
+priv fn put_riff_info(mut body: std.bytes.Bytes, t: Tag) fails { Error } {
+    if !t.pictures.is_empty() { fail Error.unsupported_tag() }
+    let payload = std.bytes.Bytes.new()
+    payload.push_str("INFO")
+    for item in t.items {
+        let .Some(id) = item.item_key.map_key(.RiffInfo) else { fail Error.unsupported_tag() }
+        let text = text_value(item)?
+        if item.item_key == .Popularimeter {
+            let .Some(p) = Popularimeter.from_str(text) else { fail Error.text_decode("Invalid rating") }
+            text = std.text.show(rating_byte(p, .RiffInfo))
+        }
+        let value = std.bytes.of_str(text)
+        value.push(0)
+        put_chunk(mut payload, id, value, true)?
+    }
+    put_chunk(mut body, "LIST", payload, true)?
+}

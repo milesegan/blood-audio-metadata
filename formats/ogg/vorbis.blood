@@ -1,0 +1,107 @@
+namespace audio_metadata.ogg
+
+@derive(Copy, Eq, Show)
+pub struct VorbisProperties {
+    pub duration: std.time.Duration = std.time.Duration { ns: 0 }
+    pub overall_bitrate: u32 = 0
+    pub audio_bitrate: u32 = 0
+    pub sample_rate: u32 = 0
+    pub channels: u8 = 0
+    pub version: u32 = 0
+    pub bitrate_maximum: i32 = 0
+    pub bitrate_nominal: i32 = 0
+    pub bitrate_minimum: i32 = 0
+}
+
+pub fn VorbisProperties.to_file_properties(p: VorbisProperties) -> audio_metadata.FileProperties {
+    audio_metadata.FileProperties {
+        duration: p.duration,
+        overall_bitrate: .Some(p.overall_bitrate),
+        audio_bitrate: .Some(p.audio_bitrate),
+        sample_rate: .Some(p.sample_rate),
+        bit_depth: .None,
+        channels: .Some(p.channels),
+        channel_mask: .None
+    }
+}
+
+@derive(Eq, Show)
+pub struct VorbisFile {
+    pub vorbis_comments_tag: Option<VorbisComments> = .None
+    pub properties: VorbisProperties = VorbisProperties {}
+}
+
+pub fn VorbisFile.to_tagged_file(f: VorbisFile) -> audio_metadata.TaggedFile {
+    let tags: Vec<audio_metadata.Tag> = []
+    if f.vorbis_comments_tag is .Some(vc) {
+        tags.push(vc.to_tag())
+    }
+    audio_metadata.TaggedFile.new(.Vorbis, f.properties.to_file_properties(), move tags)
+}
+
+/// Read an Ogg Vorbis file from raw bytes.
+pub fn read_vorbis(data: [u8], options: audio_metadata.ParseOptions) -> VorbisFile fails { audio_metadata.Error } {
+    let res = collect_packets(data, 2, options.max_allocation_size, options.read_tags)?
+    let first_hdr = res.0
+    let packets = res.1
+
+    let id_pkt = packets[0].view_of()
+    if id_pkt.len() < 28 || id_pkt[0] != 1 || !std.bytes.eq(id_pkt[1..7], b"vorbis") {
+        fail audio_metadata.Error.file_decoding(.Vorbis, "Invalid Vorbis identification header")
+    }
+
+    let tag: Option<VorbisComments> = .None
+    if options.read_tags {
+        let meta_pkt = packets[1].view_of()
+        if meta_pkt.len() < 7 || meta_pkt[0] != 3 || !std.bytes.eq(meta_pkt[1..7], b"vorbis") {
+            fail audio_metadata.Error.file_decoding(.Vorbis, "Invalid Vorbis comment header")
+        }
+        let vc = read_vorbis_comments(meta_pkt[7..], options)?
+        tag = .Some(vc)
+    }
+
+    let props = VorbisProperties {}
+    if options.read_properties {
+        let version = std.bytes.load_u32_le(id_pkt, 7)
+        let channels = id_pkt[11]
+        let sample_rate = std.bytes.load_u32_le(id_pkt, 12)
+        let bitrate_maximum = std.bytes.load_i32_le(id_pkt, 16)
+        let bitrate_nominal = std.bytes.load_i32_le(id_pkt, 20)
+        let bitrate_minimum = std.bytes.load_i32_le(id_pkt, 24)
+
+        let length_ms: u64 = 0
+        let duration = std.time.Duration { ns: 0 }
+        if find_last_page(data, first_hdr.stream_serial) is .Some(last_page) {
+            let sr_u64 = sample_rate.to_u64()
+            if sr_u64 > 0 && last_page.abgp > first_hdr.abgp {
+                let total_samples = last_page.abgp - first_hdr.abgp
+                length_ms = audio_metadata.internal.mul_div_round_u64(total_samples, 1000, sr_u64)
+                duration = audio_metadata.internal.duration_from_millis_clamped(length_ms)
+            }
+        }
+        let overall_bitrate: u32 = if std.NonZeroU64.check(length_ms) is .Some(nz_ms) {
+            audio_metadata.internal.clamp_u64_to_u32(audio_metadata.internal.mul_div_u64(data.len(), 8, nz_ms))
+        } else {
+            0
+        }
+        let audio_bitrate: u32 = if bitrate_nominal > 0 {
+            audio_metadata.internal.clamp_u64_to_u32(bitrate_nominal.to_u64() / 1000)
+        } else {
+            0
+        }
+
+        props = VorbisProperties {
+            duration,
+            overall_bitrate,
+            audio_bitrate,
+            sample_rate,
+            channels,
+            version,
+            bitrate_maximum,
+            bitrate_nominal,
+            bitrate_minimum
+        }
+    }
+
+    VorbisFile { vorbis_comments_tag: tag, properties: props }
+}

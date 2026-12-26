@@ -1,0 +1,153 @@
+namespace audio_metadata.ogg
+
+/// An Ogg page header.
+@derive(Eq, Show)
+pub struct PageHeader {
+    pub start: u64
+    pub header_type_flag: u8
+    pub abgp: u64
+    pub stream_serial: u32
+    pub sequence_number: u32
+    pub checksum: u32
+    pub segments: Vec<u8>
+}
+
+pub fn PageHeader.content_size(h: PageHeader) -> u64 {
+    let sum: u64 = 0
+    for i in 0..h.segments.len() {
+        sum += h.segments[i].to_u64()
+    }
+    sum
+}
+
+/// Read one Ogg page header starting at `c.pos`. Leaves `c.pos` at the page content start.
+pub fn read_page_header(mut c: audio_metadata.internal.Cursor, data: [u8]) -> PageHeader fails { audio_metadata.Error } {
+    if c.remaining() < 27 {
+        fail audio_metadata.Error.ogg_page("Not enough data for Ogg page header")
+    }
+    let start = c.pos
+    let sig = c.read_slice(data, 4)?
+    if !std.bytes.eq(sig, b"OggS") {
+        fail audio_metadata.Error.ogg_page("Missing OggS magic")
+    }
+    let version = c.read_u8(data)?
+    if version != 0 {
+        fail audio_metadata.Error.ogg_page("Invalid Ogg page version")
+    }
+    let header_type_flag = c.read_u8(data)?
+    let abgp = c.read_u64_le(data)?
+    let stream_serial = c.read_u32_le(data)?
+    let sequence_number = c.read_u32_le(data)?
+    let checksum = c.read_u32_le(data)?
+    let seg_count = c.read_u8(data)?.to_u64()
+    let segments = c.read_vec(data, seg_count)?
+    PageHeader { start, header_type_flag, abgp, stream_serial, sequence_number, checksum, segments }
+}
+
+/// Read the first `count` complete packets from an Ogg bitstream (`count >= 1`).
+/// Returns `(first_page_header, packets, cursor_after_last_read_packet)`.
+pub fn read_packets(
+    data: [u8],
+    count: std.NonZeroU64,
+    max_alloc: u64
+) -> (PageHeader, Vec<Vec<u8>>, u64) fails { audio_metadata.Error } ensures { res => res.1.len() >= count } {
+    let result = collect_packets(data, count, max_alloc, true)?
+    (result.0, result.1, result.2)
+}
+
+// Count skipped comment bytes for bitrate calculations without buffering them.
+priv fn collect_packets(
+    data: [u8],
+    count: std.NonZeroU64,
+    max_alloc: u64,
+    keep_comments: bool
+) -> (PageHeader, Vec<Vec<u8>>, u64, u64) fails { audio_metadata.Error } {
+    let header_bytes: u64 = 0
+    let c = audio_metadata.internal.Cursor.new(data)
+    let first_hdr = read_page_header(mut c, data)?
+    let packets: Vec<Vec<u8>> = []
+    let cur_packet = std.bytes.Bytes.new()
+
+    // Process first page and subsequent pages until `count` packets are collected
+    let cur_hdr = first_hdr.clone()
+    let has_page = true
+
+    while has_page && packets.len() < count {
+        let segs = cur_hdr.segments.view_of()
+        for i in 0..segs.len() {
+            let seg_len = segs[i].to_u64()
+            if seg_len > c.remaining() {
+                if !keep_comments && packets.len() == 1 {
+                    return (first_hdr, packets, c.pos, header_bytes)
+                }
+                fail audio_metadata.Error.ogg_page("Truncated Ogg page segment")
+            }
+            header_bytes += seg_len
+            if !keep_comments && packets.len() == 1 {
+                c.skip(seg_len)?
+            } else {
+                audio_metadata.internal.check_alloc(cur_packet.len() + seg_len, max_alloc)?
+                cur_packet.push_bytes(c.read_slice(data, seg_len)?)
+            }
+            if seg_len < 255 {
+                let pkt = std.bytes.Bytes.into_vec(move cur_packet)
+                cur_packet = std.bytes.Bytes.new()
+                packets.push(move pkt)
+                if packets.len() >= count {
+                    break
+                }
+            }
+        }
+        if packets.len() >= count {
+            break
+        }
+        has_page = false
+        while true {
+            match try read_page_header(mut c, data) {
+                .Ok(next_h) => {
+                    if next_h.stream_serial == first_hdr.stream_serial {
+                        cur_hdr = next_h
+                        has_page = true
+                        break
+                    }
+                    let skip_sz = next_h.content_size()
+                    if skip_sz > c.remaining() {
+                        fail audio_metadata.Error.ogg_page("Truncated interleaved Ogg page")
+                    }
+                    c.skip(skip_sz)?
+                }
+                .Err(_) => break
+            }
+        }
+    }
+
+    if packets.len() < count && (keep_comments || packets.is_empty()) {
+        fail audio_metadata.Error.ogg_page("Not enough Ogg packets in stream")
+    }
+    (first_hdr, packets, c.pos, header_bytes)
+}
+
+/// Scan backwards from the end of `data` to locate the last valid Ogg page header.
+pub fn find_last_page(data: [u8], stream_serial: u32) -> Option<PageHeader> {
+    if data.len() < 27 {
+        return .None
+    }
+    // Search backwards from the end of `data` to locate the last valid Ogg page header for this serial
+    let pos = data.len() - 4
+    while true {
+        if data[pos] == 'O' && data[pos + 1] == 'g' && data[pos + 2] == 'g' && data[pos + 3] == 'S' {
+            let c = audio_metadata.internal.Cursor.at(data, pos)
+            let hdr_res = try read_page_header(mut c, data)
+            if hdr_res is .Ok(hdr) {
+                if hdr.stream_serial == stream_serial && hdr.abgp != std.u64.MAX {
+                    return .Some(hdr)
+                }
+            }
+        }
+        if pos == 0 {
+            break
+        }
+        pos -= 1
+    }
+    .None
+}

@@ -1,0 +1,286 @@
+namespace audio_metadata.mp4
+
+/// Parse an `ilst` atom's payload from `data[start..end]`.
+pub fn parse_ilst(
+    data: [u8],
+    start: u64,
+    end: u64,
+    options: audio_metadata.ParseOptions
+) -> Ilst fails { audio_metadata.Error } {
+    let clamped_end = if end <= data.len() { end } else { data.len() }
+    let c = audio_metadata.internal.Cursor.at(data, start)
+    let parse_mode = options.parsing_mode
+    let tag = Ilst.new()
+    let upgraded_gnres: Vec<AtomData> = []
+
+    while c.pos < clamped_end {
+        let next_opt = read_atom_info_bounded(mut c, data, clamped_end, parse_mode, options.max_allocation_size)?
+        let .Some(atom) = next_opt else {
+            break
+        }
+        let atom_end = atom.end()
+
+        if atom.ident is .Fourcc { bytes } {
+            if std.bytes.eq(bytes, b"free") || std.bytes.eq(bytes, b"skip") {
+                c.pos = atom_end
+                continue
+            }
+            if std.bytes.eq(bytes, b"covr") {
+                if options.read_cover_art {
+                    parse_covr(mut c, data, atom_end, parse_mode, options.max_allocation_size, mut tag)?
+                }
+                c.pos = atom_end
+                continue
+            }
+            if std.bytes.eq(bytes, b"gnre") {
+                let raw_list = parse_data_subatoms(mut c, data, atom_end, parse_mode, options.max_allocation_size)?
+                if options.implicit_conversions {
+                    for i in 0..raw_list.len() {
+                        let content = raw_list[i].1.view_of()
+                        if content.len() >= 2 {
+                            let index = std.bytes.load_u16_be(content, 0).to_u64()
+                            if index > 0 && index <= 256 {
+                                if audio_metadata.id3v1.GenreIndex.check((index - 1).to_u8()) is .Some(idx) {
+                                    upgraded_gnres.push(.Utf8 { value: audio_metadata.id3v1.genre_name(idx) })
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let vals: Vec<AtomData> = []
+                    for i in 0..raw_list.len() {
+                        vals.push(.Unknown { code: raw_list[i].0, data: raw_list[i].1.clone() })
+                    }
+                    if !vals.is_empty() {
+                        tag.atoms.push(Atom { ident: atom.ident.clone(), values: vals })
+                    }
+                }
+                c.pos = atom_end
+                continue
+            }
+            if std.bytes.eq(bytes, b"plID") {
+                let raw_list = parse_data_subatoms(mut c, data, atom_end, parse_mode, options.max_allocation_size)?
+                let vals: Vec<AtomData> = []
+                for i in 0..raw_list.len() {
+                    if raw_list[i].1.len() == 8 {
+                        vals.push(.Unknown { code: raw_list[i].0, data: raw_list[i].1.clone() })
+                    }
+                }
+                if !vals.is_empty() {
+                    tag.atoms.push(Atom { ident: atom.ident.clone(), values: vals })
+                }
+                c.pos = atom_end
+                continue
+            }
+            if std.bytes.eq(bytes, b"cpil") || std.bytes.eq(bytes, b"hdvd")
+                || std.bytes.eq(bytes, b"pcst") || std.bytes.eq(bytes, b"pgap")
+                || std.bytes.eq(bytes, b"shwm") {
+                let raw_list = parse_data_subatoms(mut c, data, atom_end, parse_mode, options.max_allocation_size)?
+                if !raw_list.is_empty() {
+                    let content = raw_list[0].1.view_of()
+                    let is_true = for j in 0..content.len() {
+                        if content[j] != 0 {
+                            break true
+                        }
+                    } else {
+                        false
+                    }
+                    let vals: Vec<AtomData> = []
+                    vals.push(.Bool { value: is_true })
+                    tag.atoms.push(Atom { ident: atom.ident.clone(), values: vals })
+                }
+                c.pos = atom_end
+                continue
+            }
+        }
+
+        let raw_list = parse_data_subatoms(mut c, data, atom_end, parse_mode, options.max_allocation_size)?
+        let vals: Vec<AtomData> = []
+        let ok = for i in 0..raw_list.len() {
+            let interpreted = try interpret_atom_data(raw_list[i].0, raw_list[i].1.view_of())
+            match interpreted {
+                .Ok(d) => vals.push(move d)
+                .Err(err) => {
+                    if parse_mode is .Strict {
+                        fail err
+                    }
+                    break false
+                }
+            }
+        } else {
+            true
+        }
+        if ok && !vals.is_empty() {
+            tag.atoms.push(Atom { ident: atom.ident.clone(), values: vals })
+        }
+        c.pos = atom_end
+    }
+
+    if options.implicit_conversions && !upgraded_gnres.is_empty() {
+        let gen_fourcc: [u8; 4] = [0xA9, 'g', 'e', 'n']
+        if !tag.contains_fourcc(gen_fourcc) {
+            tag.atoms.push(Atom { ident: .Fourcc { bytes: gen_fourcc }, values: upgraded_gnres })
+        }
+    }
+
+    tag
+}
+
+priv fn parse_data_subatoms(
+    mut c: audio_metadata.internal.Cursor,
+    data: [u8],
+    atom_end: u64,
+    parse_mode: audio_metadata.ParsingMode,
+    max_alloc: u64
+) -> Vec<(DataType, Vec<u8>)> fails { audio_metadata.Error } {
+    let out: Vec<(DataType, Vec<u8>)> = []
+    while c.pos < atom_end {
+        let next_opt = read_atom_info_bounded(mut c, data, atom_end, parse_mode, max_alloc)?
+        let .Some(sub) = next_opt else {
+            break
+        }
+        let sub_end = sub.end()
+        let is_data = match sub.ident {
+            .Fourcc { bytes } => std.bytes.eq(bytes, b"data")
+            _ => false
+        }
+        if !is_data {
+            if parse_mode is .Strict {
+                fail audio_metadata.Error.bad_atom("Expected atom \"data\" to follow name")
+            }
+            c.pos = sub_end
+            continue
+        }
+        if sub_end - c.pos < 8 {
+            if parse_mode is .Strict {
+                fail audio_metadata.Error.bad_atom("Data atom is too small")
+            }
+            c.pos = sub_end
+            break
+        }
+        let type_set = c.read_u8(data)?
+        if type_set != WELL_KNOWN_TYPE_SET {
+            if parse_mode is .Strict {
+                fail audio_metadata.Error.bad_atom("Unknown type set in data atom")
+            }
+            c.pos = sub_end
+            continue
+        }
+        let dt_code = c.read_u24_be(data)?
+        let dt = DataType.from_u32(dt_code)
+        // Skip 4-byte locale
+        c.skip(4)?
+        let content_len = sub_end - c.pos
+        if content_len > 0 {
+            audio_metadata.internal.check_alloc(content_len, max_alloc)?
+            let payload = c.read_vec(data, content_len)?
+            out.push((dt, payload))
+        }
+        c.pos = sub_end
+    }
+    out
+}
+
+priv fn parse_covr(
+    mut c: audio_metadata.internal.Cursor,
+    data: [u8],
+    atom_end: u64,
+    parse_mode: audio_metadata.ParsingMode,
+    max_alloc: u64,
+    mut tag: Ilst
+) fails { audio_metadata.Error } {
+    let raw_list = parse_data_subatoms(mut c, data, atom_end, parse_mode, max_alloc)?
+    let vals: Vec<AtomData> = []
+    for i in 0..raw_list.len() {
+        let dt = raw_list[i].0
+        let mime: Option<audio_metadata.MimeType> = match dt {
+            .Reserved => .None
+            .Gif => .Some(.Gif)
+            .Jpeg => .Some(.Jpeg)
+            .Png => .Some(.Png)
+            .Bmp => .Some(.Bmp)
+            _ => {
+                if parse_mode is .Strict {
+                    fail audio_metadata.Error.bad_atom("\"covr\" atom has an unknown type")
+                }
+                continue
+            }
+        }
+        let pic = audio_metadata.Picture {
+            pic_type: .Other,
+            mime_type: mime,
+            description: .None,
+            data: raw_list[i].1.clone()
+        }
+        vals.push(.Picture { picture: pic })
+    }
+    if !vals.is_empty() {
+        tag.atoms.push(Atom { ident: .Fourcc { bytes: ['c', 'o', 'v', 'r'] }, values: vals })
+    }
+}
+
+priv fn interpret_atom_data(dt: DataType, content: [u8]) -> AtomData fails { audio_metadata.Error } {
+    match dt {
+        .Utf8 | .Utf8Sort => .Utf8 { value: audio_metadata.internal.utf8_decode(content)? }
+        .Utf16 | .Utf16Sort => .Utf16 { value: audio_metadata.internal.utf16_decode_bytes(content, true)? }
+        .BeSignedInteger => .SignedInteger { value: parse_be_signed_int(content)? }
+        .Signed8BitInteger => {
+            if content.len() != 1 {
+                fail audio_metadata.Error.bad_atom("Unexpected atom size for signed 8-bit integer")
+            }
+            .SignedInteger { value: content[0].to_i8().to_i32() }
+        }
+        .Be16BitSignedInteger => {
+            if content.len() != 2 {
+                fail audio_metadata.Error.bad_atom("Unexpected atom size for BE 16-bit signed integer")
+            }
+            .SignedInteger { value: std.bytes.load_i16_be(content, 0).to_i32() }
+        }
+        .Be32BitSignedInteger => {
+            if content.len() != 4 {
+                fail audio_metadata.Error.bad_atom("Unexpected atom size for BE 32-bit signed integer")
+            }
+            .SignedInteger { value: std.bytes.load_i32_be(content, 0) }
+        }
+        .BeUnsignedInteger => .UnsignedInteger { value: parse_be_unsigned_int(content)? }
+        .Unsigned8BitInteger => {
+            if content.len() != 1 {
+                fail audio_metadata.Error.bad_atom("Unexpected atom size for unsigned 8-bit integer")
+            }
+            .UnsignedInteger { value: content[0].to_u32() }
+        }
+        .Be16BitUnsignedInteger => {
+            if content.len() != 2 {
+                fail audio_metadata.Error.bad_atom("Unexpected atom size for BE 16-bit unsigned integer")
+            }
+            .UnsignedInteger { value: std.bytes.load_u16_be(content, 0).to_u32() }
+        }
+        .Be32BitUnsignedInteger => {
+            if content.len() != 4 {
+                fail audio_metadata.Error.bad_atom("Unexpected atom size for BE 32-bit unsigned integer")
+            }
+            .UnsignedInteger { value: std.bytes.load_u32_be(content, 0) }
+        }
+        _ => .Unknown { code: dt, data: audio_metadata.internal.slice_to_vec(content) }
+    }
+}
+
+priv fn parse_be_unsigned_int(bytes: [u8]) -> u32 fails { audio_metadata.Error } {
+    match bytes.len() {
+        1 => bytes[0].to_u32()
+        2 => std.bytes.load_u16_be(bytes, 0).to_u32()
+        3 => std.bytes.load_u24_be(bytes, 0)
+        4 => std.bytes.load_u32_be(bytes, 0)
+        _ => fail audio_metadata.Error.bad_atom("Unexpected atom size for BE unsigned integer")
+    }
+}
+
+priv fn parse_be_signed_int(bytes: [u8]) -> i32 fails { audio_metadata.Error } {
+    match bytes.len() {
+        1 => bytes[0].to_i8().to_i32()
+        2 => std.bytes.load_i16_be(bytes, 0).to_i32()
+        3 => std.bytes.load_i24_be(bytes, 0)
+        4 => std.bytes.load_i32_be(bytes, 0)
+        _ => fail audio_metadata.Error.bad_atom("Unexpected atom size for BE signed integer")
+    }
+}

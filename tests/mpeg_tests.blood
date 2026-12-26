@@ -1,0 +1,74 @@
+namespace audio_metadata
+
+test "mpeg mp3 full_test tags and exact properties" {
+    provide { std.sys.Host } {
+        let f = read_fixture("minimal/full_test.mp3")?
+        assert f.file_type == .Mpeg
+        assert f.properties.duration_ms() == 1464
+        assert f.properties.overall_bitrate == .Some(64)
+        assert f.properties.audio_bitrate == .Some(62)
+        assert f.properties.sample_rate == .Some(48000)
+        assert f.properties.channels == .Some(2)
+
+        assert f.contains_tag_type(.Id3v2)
+        assert f.contains_tag_type(.Id3v1)
+        assert f.contains_tag_type(.Ape)
+
+        let .Some(id3v2) = f.tag(.Id3v2) else { assert false; return }
+        assert id3v2.artist() == .Some("Foo artist")
+
+        let .Some(id3v1) = f.tag(.Id3v1) else { assert false; return }
+        assert id3v1.artist() == .Some("Bar artist")
+
+        let .Some(ape) = f.tag(.Ape) else { assert false; return }
+        assert ape.artist() == .Some("Baz artist")
+
+        let f2 = read_fixture_by_content("minimal/full_test.mp3")?
+        assert f2.file_type == .Mpeg
+    }
+}
+
+test "mpeg mp1 and mp2 properties" {
+    provide { std.sys.Host } {
+        let mp1 = read_fixture("minimal/full_test.mp1")?
+        assert mp1.file_type == .Mpeg
+        assert mp1.properties.duration_ms() == 588
+        assert mp1.properties.overall_bitrate == .Some(384)
+        assert mp1.properties.audio_bitrate == .Some(384)
+        assert mp1.properties.sample_rate == .Some(32000)
+        assert mp1.properties.channels == .Some(2)
+
+        let mp2 = read_fixture("minimal/full_test.mp2")?
+        assert mp2.file_type == .Mpeg
+        assert mp2.properties.duration_ms() == 1440
+        assert mp2.properties.overall_bitrate == .Some(384)
+        assert mp2.properties.audio_bitrate == .Some(384)
+        assert mp2.properties.sample_rate == .Some(48000)
+        assert mp2.properties.channels == .Some(2)
+    }
+}
+
+test "write Id3v1 to mp3" {
+    provide { std.sys.Host } { check_replace("full_test.mp3", .Id3v1)? }
+}
+
+test "write Id3v2 to mp3" {
+    provide { std.sys.Host } { check_replace("full_test.mp3", .Id3v2)? }
+}
+
+test "write Ape to mp3" {
+    provide { std.sys.Host } { check_replace("full_test.mp3", .Ape)? }
+}
+
+test "MPEG removal also handles an ID3 tag after junk" {
+    provide { std.sys.Host } {
+        let input = std.bytes.Bytes.new()
+        input.push_str("junk")
+        input.push_bytes(source_bytes("full_test.mp3")?)
+        let original = read_from_bytes(input)?
+        assert original.contains_tag_type(.Id3v2)
+        let stripped = TagType.Id3v2.remove_from_bytes(input)?
+        assert !read_from_bytes(stripped)?.contains_tag_type(.Id3v2)
+        assert std.bytes.eq(stripped.view_of()[..4], b"junk")
+    }
+}

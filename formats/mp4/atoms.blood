@@ -1,0 +1,191 @@
+namespace audio_metadata.mp4
+
+pub const ATOM_HEADER_LEN: u64 = 8
+
+/// An MP4 atom identifier (4-byte FourCC or freeform `----:mean:name`).
+@derive(Eq, Hash, Show)
+pub enum AtomIdent {
+    Fourcc { bytes: [u8; 4] }
+    Freeform { mean: str, name: str }
+}
+
+pub fn AtomIdent.to_key_str(ident: AtomIdent) -> str {
+    match ident {
+        .Fourcc { bytes } => audio_metadata.internal.latin1_decode(bytes)
+        .Freeform { mean, name } => "----:$mean:$name"
+    }
+}
+
+/// Parsed MP4 atom header metadata.
+@derive(Eq, Show)
+pub struct AtomInfo {
+    pub start: u64
+    pub len: u64
+    pub extended: bool
+    pub ident: AtomIdent
+}
+
+pub fn AtomInfo.header_size(info: AtomInfo) -> u64 {
+    if info.extended { 16 } else { 8 }
+}
+
+pub fn AtomInfo.end(info: AtomInfo) -> u64 {
+    info.start + info.len
+}
+
+priv fn is_valid_ident_byte(b: u8) -> bool {
+    (b >= ' ' && b <= '~') || b == 0xA9
+}
+
+/// Read the next MP4 atom header within `data[c.pos..bound_end]`.
+/// Leaves `c.pos` at the start of the atom's payload (after header, and after `mean`/`name` for freeform atoms).
+pub fn read_atom_info(
+    mut c: audio_metadata.internal.Cursor,
+    data: [u8],
+    bound_end: u64,
+    parse_mode: audio_metadata.ParsingMode
+) -> Option<AtomInfo> fails { audio_metadata.Error } {
+    read_atom_info_bounded(mut c, data, bound_end, parse_mode, audio_metadata.DEFAULT_MAX_ALLOCATION_SIZE)?
+}
+
+priv fn read_atom_info_bounded(
+    mut c: audio_metadata.internal.Cursor,
+    data: [u8],
+    bound_end: u64,
+    parse_mode: audio_metadata.ParsingMode,
+    max_alloc: u64
+) -> Option<AtomInfo> fails { audio_metadata.Error } {
+    if c.pos >= bound_end {
+        return .None
+    }
+    let rem = bound_end - c.pos
+    if rem < ATOM_HEADER_LEN {
+        if parse_mode is .Strict {
+            fail audio_metadata.Error.size_mismatch()
+        }
+        c.pos = bound_end
+        return .None
+    }
+
+    let start = c.pos
+    let len_raw = c.read_u32_be(data)?.to_u64()
+    let id_slice = c.read_slice(data, 4)?
+    let id_bytes: [u8; 4] = [id_slice[0], id_slice[1], id_slice[2], id_slice[3]]
+
+    let valid_id = is_valid_ident_byte(id_bytes[0])
+        && is_valid_ident_byte(id_bytes[1])
+        && is_valid_ident_byte(id_bytes[2])
+        && is_valid_ident_byte(id_bytes[3])
+    if !valid_id {
+        c.pos = bound_end
+        if parse_mode is .Strict {
+            fail audio_metadata.Error.bad_atom("Encountered an atom with invalid characters")
+        }
+        return .None
+    }
+
+    let extended = false
+    let len: u64 = if len_raw == 0 {
+        bound_end - start
+    } else if len_raw == 1 {
+        extended = true
+        if bound_end - c.pos < 8 {
+            fail audio_metadata.Error.bad_atom("Truncated extended atom length")
+        }
+        c.read_u64_be(data)?
+    } else {
+        len_raw
+    }
+
+    let hdr_sz: u64 = if extended { 16 } else { 8 }
+    if len < hdr_sz {
+        c.pos = bound_end
+        fail audio_metadata.Error.bad_atom("Found an invalid length (< header size)")
+    }
+
+    if len > bound_end - start {
+        let is_free = id_bytes[0] == 'f' && id_bytes[1] == 'r' && id_bytes[2] == 'e' && id_bytes[3] == 'e'
+        let skippable = (!(parse_mode is .Strict) && is_free) || (parse_mode is .Relaxed)
+        c.pos = bound_end
+        if skippable {
+            return .None
+        }
+        fail audio_metadata.Error.size_mismatch()
+    }
+
+    let ident: AtomIdent = if id_bytes[0] == '-' && id_bytes[1] == '-' && id_bytes[2] == '-' && id_bytes[3] == '-' {
+        parse_freeform_ident(mut c, data, start + len, parse_mode, max_alloc)?
+    } else {
+        .Fourcc { bytes: id_bytes }
+    }
+
+    .Some(AtomInfo { start, len, extended, ident })
+}
+
+priv fn parse_freeform_ident(
+    mut c: audio_metadata.internal.Cursor,
+    data: [u8],
+    atom_end: u64,
+    parse_mode: audio_metadata.ParsingMode,
+    max_alloc: u64
+) -> AtomIdent fails { audio_metadata.Error } {
+    let mean = read_freeform_subchunk(mut c, data, atom_end, b"mean", parse_mode, max_alloc)?
+    let name = read_freeform_subchunk(mut c, data, atom_end, b"name", parse_mode, max_alloc)?
+    .Freeform { mean, name }
+}
+
+priv fn read_freeform_subchunk(
+    mut c: audio_metadata.internal.Cursor,
+    data: [u8],
+    atom_end: u64,
+    expected: [u8; 4],
+    parse_mode: audio_metadata.ParsingMode,
+    max_alloc: u64
+) -> str fails { audio_metadata.Error } {
+    if atom_end - c.pos < 12 {
+        fail audio_metadata.Error.bad_atom("Found an incomplete freeform identifier")
+    }
+    let chunk_len = c.read_u32_be(data)?.to_u64()
+    let tag = c.read_slice(data, 4)?
+    if !std.bytes.eq(tag, expected) {
+        fail audio_metadata.Error.bad_atom("Expected mean/name chunk in freeform atom")
+    }
+    if chunk_len < 12 || chunk_len > atom_end - (c.pos - 8) {
+        fail audio_metadata.Error.bad_atom("Invalid mean/name chunk length in freeform atom")
+    }
+    // Skip 4-byte version/flags
+    c.skip(4)?
+    let text_len = chunk_len - 12
+    audio_metadata.internal.check_alloc(text_len, max_alloc)?
+    let text_bytes = c.read_slice(data, text_len)?
+    match try audio_metadata.internal.utf8_decode(text_bytes) {
+        .Ok(s) => s
+        .Err(err) => {
+            if parse_mode is .Strict {
+                fail err
+            }
+            audio_metadata.internal.latin1_decode(text_bytes)
+        }
+    }
+}
+
+priv fn find_child_fourcc(
+    data: [u8],
+    start: u64,
+    end: u64,
+    target: [u8; 4],
+    parse_mode: audio_metadata.ParsingMode
+) -> Option<AtomInfo> fails { audio_metadata.Error } {
+    let c = audio_metadata.internal.Cursor.at(data, start)
+    while c.pos < end {
+        let opt = read_atom_info(mut c, data, end, parse_mode)?
+        let .Some(atom) = opt else {
+            return .None
+        }
+        if atom.ident is .Fourcc { bytes } {
+            if std.bytes.eq(bytes, target) { return .Some(atom) }
+        }
+        c.pos = atom.end()
+    }
+    .None
+}

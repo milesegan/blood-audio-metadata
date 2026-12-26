@@ -1,0 +1,68 @@
+namespace audio_metadata
+
+priv fn checked_size(n: u64) -> u32 fails { Error } {
+    if n > std.u32.MAX.to_u64() { fail Error.too_much_data() }
+    n.to_u32()
+}
+
+priv fn picture_mime(pic: Picture) -> MimeType fails { Error } {
+    if pic.mime_type is .Some(mime) { return mime.clone() }
+    Picture.mimetype_from_bin(pic.data)?
+}
+
+priv fn text_value(item: TagItem) -> str fails { Error } {
+    match item.item_value {
+        .Text { value } | .Locator { value } => value.clone()
+        .Binary { .. } => fail Error.unsupported_tag()
+    }
+}
+
+priv fn latin_field(mut out: std.bytes.Bytes, s: str, width: u64) fails { Error } {
+    let end = out.len() + width
+    for ch in s.chars() {
+        if out.len() == end { break }
+        if ch > 255 || ch == 0 { fail Error.text_decode("Expected Latin-1 text") }
+        out.push_byte(ch.to_u8())
+    }
+    while out.len() < end { out.push_byte(0) }
+}
+
+/// ID3v2.4 and APEv2 both store number/total pairs and NUL-separated text.
+priv fn frame_items(t: Tag) -> Vec<TagItem> fails { Error } {
+    let result: Vec<TagItem> = []
+    let seen: Set<ItemKey> = Set.new()
+    let joined: Set<ItemKey> = Set.new()
+    for item in t.items {
+        let k = item.item_key
+        if k is .TrackNumber | .TrackTotal | .DiscNumber | .DiscTotal | .MovementNumber | .MovementTotal {
+            if !(item.item_value is .Text { .. }) || !seen.insert(k) { fail Error.unsupported_tag() }
+            continue
+        }
+        if t.tag_type == .Id3v2 && (k is .Lyrics | .UnsyncLyrics | .Comment | .Popularimeter | .MusicianCredits
+            | .Producer | .Arranger | .Engineer | .MixDj | .MixEngineer | .TrackArtistUrl | .CommercialInformationUrl) {
+            result.push(item.clone())
+        } else if seen.insert(k) {
+            if item.item_value is .Text { .. } {
+                if k == .Year && t.contains(.RecordingDate) { continue }
+                let _ = joined.insert(k)
+                result.push(TagItem.text(k, std.text.join(t.get_strings(k), "\0")))
+            } else { result.push(item.clone()) }
+        } else if !joined.contains(k) || !(item.item_value is .Text { .. }) {
+            fail Error.unsupported_tag()
+        }
+    }
+    let pairs: [(ItemKey, ItemKey); 3] = [(.TrackNumber, .TrackTotal), (.DiscNumber, .DiscTotal), (.MovementNumber, .MovementTotal)]
+    for pair in pairs {
+        if t.contains(pair.0) || t.contains(pair.1) {
+            let s = t.get_string(pair.0).unwrap_or("0")
+            if t.get_string(pair.1) is .Some(total) {
+                if audio_metadata.internal.parse_u32_opt(s).is_none() || audio_metadata.internal.parse_u32_opt(total).is_none() {
+                    fail Error.text_decode("Invalid number/total pair")
+                }
+                s.push("/$total")
+            }
+            result.push(TagItem.text(pair.0, s))
+        }
+    }
+    result
+}

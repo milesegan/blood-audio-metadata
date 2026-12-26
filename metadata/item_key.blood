@@ -1,0 +1,148 @@
+namespace audio_metadata
+
+/// A generic representation of a tag item's key (matching audio-metadata ItemKey).
+@derive(Copy, Eq, Hash, Show)
+pub enum ItemKey {
+    // Titles
+    AlbumTitle
+    SetSubtitle
+    ShowName
+    ContentGroup
+    TrackTitle
+    TrackSubtitle
+
+    // Original names
+    OriginalAlbumTitle
+    OriginalArtist
+    OriginalLyricist
+
+    // Sorting
+    AlbumTitleSortOrder
+    AlbumArtistSortOrder
+    TrackTitleSortOrder
+    TrackArtistSortOrder
+    ShowNameSortOrder
+    ComposerSortOrder
+
+    // People & Organizations
+    AlbumArtist
+    AlbumArtists
+    TrackArtist
+    TrackArtists
+    Arranger
+    Writer
+    Composer
+    Conductor
+    Director
+    Engineer
+    Lyricist
+    MixDj
+    MixEngineer
+    /// One TMCL pair per item. The description names the instrument and the text names the performer.
+    MusicianCredits
+    Performer
+    Producer
+    Publisher
+    Label
+    InternetRadioStationName
+    InternetRadioStationOwner
+    Remixer
+
+    // Counts & Indexes
+    DiscNumber
+    DiscTotal
+    TrackNumber
+    TrackTotal
+    Popularimeter
+    ParentalAdvisory
+
+    // Dates
+    RecordingDate
+    Year
+    ReleaseDate
+    OriginalReleaseDate
+
+    // Identifiers
+    Isrc
+    Barcode
+    AcoustId
+    AcoustIdFingerprint
+    CatalogNumber
+    Work
+    Movement
+    MovementNumber
+    MovementTotal
+    ReleaseCountry
+
+    // MusicBrainz Identifiers
+    MusicBrainzRecordingId
+    MusicBrainzTrackId
+    MusicBrainzReleaseId
+    MusicBrainzReleaseGroupId
+    MusicBrainzArtistId
+    MusicBrainzReleaseArtistId
+    MusicBrainzWorkId
+
+    // Flags
+    FlagCompilation
+    FlagPodcast
+
+    // File Information
+    FileType
+    FileOwner
+    TaggingTime
+    Length
+    OriginalFileName
+    OriginalMediaType
+
+    // Encoder information
+    EncodedBy
+    EncoderSoftware
+    EncoderSettings
+    EncodingTime
+    ReplayGainAlbumGain
+    ReplayGainAlbumPeak
+    ReplayGainTrackGain
+    ReplayGainTrackPeak
+
+    // URLs
+    AudioFileUrl
+    AudioSourceUrl
+    CommercialInformationUrl
+    CopyrightUrl
+    TrackArtistUrl
+    RadioStationUrl
+    PaymentUrl
+    PublisherUrl
+
+    // Style
+    Genre
+    InitialKey
+    Color
+    Mood
+    Bpm
+    IntegerBpm
+
+    // Legal
+    CopyrightMessage
+    License
+
+    // Podcast
+    PodcastDescription
+    PodcastSeriesCategory
+    PodcastUrl
+    PodcastGlobalUniqueId
+    PodcastKeywords
+
+    // Miscellaneous
+    Comment
+    Description
+    Language
+    Script
+    Lyrics
+    UnsyncLyrics
+
+    // Vendor-specific
+    AppleXid
+    AppleId3v2ContentGroup
+}

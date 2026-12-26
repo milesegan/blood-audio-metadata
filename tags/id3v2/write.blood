@@ -1,0 +1,141 @@
+namespace audio_metadata
+
+priv fn after_id3(data: [u8], start: u64) -> u64 fails { Error } {
+    let c = audio_metadata.internal.Cursor.at(data, start)
+    while c.remaining() >= 3 && std.bytes.eq(data[c.pos..c.pos + 3], b"ID3") {
+        let start_pos = c.pos
+        let h = audio_metadata.id3v2.read_header(mut c, data, false)?
+        if (std.bytes.load_u32_be(data, start_pos + 6) & 0x8080_8080) != 0 { fail Error.fake_tag() }
+        c.skip(h.size.to_u64())?
+        if h.flags.footer {
+            let footer = c.read_slice(data, 10)?
+            if !std.bytes.eq(footer[..3], b"3DI") || !std.bytes.eq(footer[3..], data[start_pos + 3..start_pos + 10]) {
+                fail Error.fake_tag()
+            }
+        }
+    }
+    c.pos
+}
+
+priv fn sync_size(mut out: std.bytes.Bytes, n: u64) fails { Error } {
+    if n > 0x0FFF_FFFF { fail Error.too_much_data() }
+    out.push_byte((n >> 21).to_u8())
+    out.push_byte(((n >> 14) & 127).to_u8())
+    out.push_byte(((n >> 7) & 127).to_u8())
+    out.push_byte((n & 127).to_u8())
+}
+
+priv fn put_frame(mut out: std.bytes.Bytes, id: str, payload: [u8]) fails { Error } {
+    out.push_str(id)
+    sync_size(mut out, payload.len())?
+    out.push_u16_be(0)
+    out.push_bytes(payload)
+}
+
+priv fn put_credit(mut body: std.bytes.Bytes, role: str, name: str) {
+    if body.is_empty() { body.push_byte(3) } else { body.push_byte(0) }
+    body.push_str(role)
+    body.push_byte(0)
+    body.push_str(name)
+}
+
+priv fn put_id3v2(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
+    if t.is_empty() { return }
+    let frames = std.bytes.Bytes.new()
+    let involved = std.bytes.Bytes.new()
+    let credits = std.bytes.Bytes.new()
+    let languages: Set<(str, u32, str)> = Set.new()
+    let owners: Set<str> = Set.new()
+    for item in frame_items(t)? {
+        let role = match item.item_key {
+            .Producer => "producer"
+            .Arranger => "arranger"
+            .Engineer => "engineer"
+            .MixDj => "DJ-mix"
+            .MixEngineer => "mix"
+            _ => ""
+        }
+        if !role.is_empty() {
+            put_credit(mut involved, role, text_value(item)?)
+            continue
+        }
+        if item.item_key == .MusicianCredits {
+            put_credit(mut credits, item.description, text_value(item)?)
+            continue
+        }
+        if item.item_key == .MusicBrainzRecordingId {
+            let identifier = std.bytes.Bytes.new()
+            identifier.push_str(audio_metadata.id3v2.MUSICBRAINZ_UFID_OWNER)
+            identifier.push_byte(0)
+            identifier.push_str(text_value(item)?)
+            put_frame(mut frames, "UFID", identifier)?
+            continue
+        }
+        let .Some(id) = item.item_key.map_key(.Id3v2) else { fail Error.unsupported_tag() }
+        let value = text_value(item)?
+        let body = std.bytes.Bytes.new()
+        if id == "TDRC" || id == "TDRL" || id == "TDOR" || id == "TDEN" || id == "TDTG" {
+            let _ = Timestamp.parse(value, .Strict)?
+        }
+        if id == "POPM" {
+            let .Some(p) = Popularimeter.from_str(value) else { fail Error.text_decode("Invalid rating") }
+            if !owners.insert(p.email.clone().unwrap_or("")) { fail Error.unsupported_tag() }
+            if p.email is .Some(email) {
+                for ch in email.chars() {
+                    if ch == 0 || ch > 255 { fail Error.text_decode("Expected Latin-1 rating owner") }
+                    body.push_byte(ch.to_u8())
+                }
+            }
+            body.push_byte(0)
+            body.push_byte(rating_byte(p, .Id3v2))
+            if p.play_counter > std.u32.MAX.to_u64() { body.push_u64_be(p.play_counter) }
+            else { body.push_u32_be(p.play_counter.to_u32()) }
+        } else if id.starts_with("W") && id.len() == 4 && id != "WORK" {
+            if value.is_empty() || value.contains("\0") { fail Error.text_decode("Invalid URL") }
+            for ch in value.chars() {
+                if ch > 255 { fail Error.text_decode("Expected Latin-1 URL") }
+                body.push_byte(ch.to_u8())
+            }
+        } else {
+            body.push_byte(3)
+            if id == "COMM" || id == "USLT" {
+                if item.description.contains("\0") || !languages.insert((id.clone(), std.bytes.load_u24_be(item.lang, 0), item.description.clone())) {
+                    fail Error.text_decode("Invalid or duplicate language frame descriptor")
+                }
+                body.push_bytes(item.lang)
+                body.push_str(item.description)
+                body.push_byte(0)
+            } else if id.len() != 4 || id == "WORK" || id == "PCST" {
+                body.push_str(id)
+                body.push_byte(0)
+                id = "TXXX"
+            }
+            body.push_str(value)
+        }
+        put_frame(mut frames, id, body)?
+    }
+    if !involved.is_empty() { put_frame(mut frames, "TIPL", involved)? }
+    if !credits.is_empty() { put_frame(mut frames, "TMCL", credits)? }
+    let pictures: Set<(PictureType, str)> = Set.new()
+    for pic in t.pictures {
+        let desc = pic.description.clone().unwrap_or("")
+        let mime = picture_mime(pic)?.as_str()
+        if desc.contains("\0") || mime.contains("\0") || !pictures.insert((pic.pic_type, desc.clone())) {
+            fail Error.not_a_picture()
+        }
+        let body = std.bytes.Bytes.new()
+        body.push_byte(3)
+        body.push_str(mime)
+        body.push_byte(0)
+        body.push_byte(pic.pic_type.as_u8())
+        body.push_str(desc)
+        body.push_byte(0)
+        body.push_bytes(pic.data)
+        put_frame(mut frames, "APIC", body)?
+    }
+    out.push_str("ID3")
+    out.push_byte(4)
+    out.push_u16_be(0)
+    sync_size(mut out, frames.len())?
+    out.push_bytes(frames)
+}
