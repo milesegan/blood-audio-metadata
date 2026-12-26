@@ -2,7 +2,7 @@
 
 A library for reading audio properties and reading, writing, and removing tags in [Blood](https://github.com/anomalyco/blood) (package and namespace: `audio_metadata`).
 
-> **Attribution:** This library is a Blood port of [lofty-rs](https://github.com/Serial-ATA/lofty-rs).
+> **Attribution:** This library is a Blood port of [lofty-rs](https://github.com/Serial-ATA/lofty-rs) by [Serial-ATA](https://github.com/Serial-ATA) and contributors. See [License](#license).
 
 ## Supported Formats
 
@@ -186,6 +186,8 @@ Run `make check` from the package root (requires Blood and Python 3). This is th
 
 Blood 0.0.23 runs lint separately from `blood check`. Use `make check` for the complete warning policy. The path functions need `std.sys.Fs` from the caller. Nothing else touches the host.
 
-## Credits
+## License
 
-Ported from [Serial-ATA/lofty-rs](https://github.com/Serial-ATA/lofty-rs) (dual-licensed MIT / Apache-2.0). Test audio fixtures are drawn from `lofty-rs`.
+Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), at your option.
+
+This library is a modified version of [Serial-ATA/lofty-rs](https://github.com/Serial-ATA/lofty-rs), translated from Rust to Blood and redesigned. It uses the same two licenses, and the license files keep the copyright notices of lofty-rs. The test audio files also come from lofty-rs.
