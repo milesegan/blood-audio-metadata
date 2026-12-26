@@ -56,7 +56,7 @@ if file.primary_tag() is .Some(tag) {
 }
 ```
 
-Properties are `Option`s, and `.None` when the file does not state them. `title()` and `text(key)` borrow the first value from the tag, so use `.to_owned()` to keep one after the tag changes. `texts(key)` copies every value. `items()` lists all keyed values, including URLs and binary data. Pictures and ratings are in `tag.pictures` and `tag.ratings`.
+Apart from `duration`, properties are `Option`s, and `.None` when the file does not state them. `title()` and `text(key)` borrow the first value from the tag, so use `.to_owned()` to keep one after the tag changes. `texts(key)` copies every value. `items()` lists all keyed values, including URLs and binary data. Pictures and ratings are in `tag.pictures` and `tag.ratings`.
 
 Give options as labels:
 
@@ -82,7 +82,7 @@ audio_metadata.edit_file_as("song.mp3", .Id3v1) { tag =>
 }?
 ```
 
-`edit` and `edit_file` change the file type's primary tag, or create it. The `_as` forms choose another tag type. An edit keeps every field that you do not touch, including private ID3v2 frames and unknown MP4 atoms. To make sure of that, it reads the tag in `.Strict` mode, so a damaged file that `read` accepts can fail to edit.
+`edit` and `edit_file` change the file type's primary tag, or create it. The `_as` forms choose another tag type. An edit keeps the fields that you do not touch, including private ID3v2 frames and unknown MP4 atoms, within the [limits of the writers](#limits). To make sure of that, it reads the tag in `.Strict` mode, so a damaged file that `read` accepts can fail to edit.
 
 A failure in the callback reaches the caller. When anything fails, or the callback changes nothing, the file stays as it was. Otherwise the whole file is replaced atomically. Symlinks are refused, and other hard links keep the old contents.
 
@@ -90,7 +90,7 @@ A failure in the callback reaches the caller. When anything fails, or the callba
 
 ### Custom fields
 
-`.Custom` names a field that has no shared key. It works for ID3v2 `TXXX` frames, Vorbis comments, APE items, RIFF INFO IDs and iTunes freeform atoms. Letter case is ignored. A name that does have a shared key becomes that key, so `.Custom { name: "TITLE" }` in a Vorbis comment is the same as `.TrackTitle`.
+`.Custom` names a field that has no shared key. It works for ID3v2 `TXXX` frames, Vorbis comments, APE items, RIFF INFO IDs and iTunes freeform atoms. A freeform atom from another vendor is named `----:vendor:name`. Letter case is ignored. A name that does have a shared key becomes that key, so `.Custom { name: "TITLE" }` in a Vorbis comment is the same as `.TrackTitle`.
 
 ### Dates and ratings
 
@@ -102,6 +102,10 @@ tag.ratings.push(audio_metadata.Rating { email: .Some("me@example.org"), stars: 
 ```
 
 `Year` is at most 9999 and `Stars` is 1 to 5. For a number known only at run time, use `Year.check(n)` or `Stars.check(n)`, which return an `Option`. `Timestamp.from_date` fails for a day that the month does not have.
+
+`tag.date()` takes a zero month or day as unknown, so `1998-00-00` is the year 1998.
+
+Only ID3v2 stores play counts. WAV and MP4 store the stars but not who gave them. ID3v1, APE and AIFF text tags cannot hold ratings, so writing one fails.
 
 ### Replacing a whole tag
 
@@ -115,14 +119,16 @@ let smaller = audio_metadata.remove_tag(updated, .Id3v1)?
 
 `write` replaces the tag of the same type and keeps tags of other types. Writing an empty tag removes it, except that Ogg keeps its required vendor text. `tag.with_type(tag_type)` converts a tag so that you can copy it to another format.
 
-The writers have these limits:
+### Limits
 
 - ID3v2 tags are written as version 2.4, and APE tags as version 2.
 - ID3v1 cuts long text to its fixed fields and holds only Latin-1. An edit drops a genre number that has no name.
 - MP4 files must be unfragmented and use iTunes metadata.
 - FLAC and Ogg picture dimensions are read from the image again, and written as zero unless it is a PNG or JPEG.
 - ID3v2.2 frames that have no version 2.4 equivalent stop an edit instead of being lost.
+- An ID3v2 date that is not in the standard form, such as `1998-00-00` or `2024-06-03 14:08:22`, stops an edit.
 - APE tags with read-only items are refused.
+- The vendor string of FLAC and Ogg files reads as `.EncoderSoftware` when there is no `ENCODER` comment. It cannot be changed, and `with_type` leaves it out.
 
 ### Handling failures
 
@@ -159,10 +165,10 @@ Start with the `audio_metadata` namespace for reading files, editing tags, and s
 | `lib.blood`, `write.blood` | Public read, edit and write entry points, format dispatch, and atomic saves |
 | `file.blood`, `probe.blood`, `properties.blood`, `options.blood`, `error.blood` | File types, detection, audio properties, parse options, and errors |
 | `metadata/` | Generic tags, items, field mappings, pictures, timestamps, and ratings |
-| `formats/` | Container readers, audio properties, and file rewriting. WAV and AIFF share chunk handling in `chunks.blood`. Formats with leading or trailing tags share `stream.blood`. |
+| `formats/` | Container readers, audio properties, conversions to the shared types, and file rewriting. WAV and AIFF share chunk handling in `chunks.blood`. Formats with leading or trailing tags share `stream.blood`. |
 | `tags/` | Readers, conversions and encoders for ID3v1, ID3v2, APE, MP4 ilst, and Vorbis comments |
 | `internal/` | Byte cursors, text decoding, arithmetic, and Lyrics3 detection |
-| `tests/` | Per-format reading, writing, and regression tests, shared fixture helpers, and cross-format tests |
+| `tests/` | Per-format reading, writing, and regression tests, shared fixture helpers, and cross-format tests. `lossless_tests.blood` checks that edits keep other fields. |
 
 For example, `tags/mp4_ilst/write.blood` encodes the metadata. `formats/mp4/write.blood` puts it into the file and adjusts audio chunk offsets. Both use private functions in `audio_metadata` so the public writer can call them without exposing encoding helpers.
 
