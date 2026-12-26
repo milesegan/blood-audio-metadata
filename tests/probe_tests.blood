@@ -40,3 +40,23 @@ test "probe skips multiple ID3 tags and leading APE tags" {
     leading_ape.push_str("MAC ")
     assert detect(leading_ape.view_of(), 1024) == .Some(.Ape)
 }
+
+test "read_file reports files that cannot be read" {
+    provide { std.sys.Host } {
+        for path in ["tests/assets/missing.mp3", "tests/assets/minimal"] {
+            let refused = try { let _ = read_file(path)?; false } catch {
+                std.sys.IoError { path: named, .. } => named == path
+                _ => ?
+            }
+            assert refused
+        }
+    }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("empty.mp3", [])?
+        let unknown = try { let _ = read_file("empty.mp3")?; false } catch {
+            Error.UnknownFormat => true
+            _ => ?
+        }
+        assert unknown
+    }
+}

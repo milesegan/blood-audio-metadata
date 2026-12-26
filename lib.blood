@@ -24,7 +24,18 @@ pub fn read_as(data: [u8], file_type: FileType, options: ReadOptions = ReadOptio
 }
 
 /// Read the audio file at a path, recognizing the format from its contents or else from its extension.
+///
+/// This maps the file, so only the parts that it needs are loaded. Nothing may write to the file
+/// meanwhile. On Linux, shortening it can crash the process with `SIGBUS`, which Blood cannot catch. If
+/// that could happen, pass `std.sys.Fs.read(path)?` to `read` instead.
 pub fn read_file(path: str, options: ReadOptions = ReadOptions {}) -> AudioFile needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let data = std.sys.Fs.read(path)?
+    let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path))?
+    let result = try read_named(map.view_of(), path, options)
+    // The result is complete, so a failure to unmap does not matter.
+    let _ = try map.close()
+    result?
+}
+
+priv fn read_named(data: [u8], path: str, options: ReadOptions) -> AudioFile fails { Error } {
     read_as(data, resolve_type(data, FileType.from_path(path), options.max_junk_bytes)?, options)?
 }

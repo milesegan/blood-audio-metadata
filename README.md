@@ -66,6 +66,14 @@ let file = audio_metadata.read_file("track.mp3", pictures: false, mode: .Strict)
 
 The format comes from the file's contents. The path functions use the extension when the contents have no signature. If you already know the format, call `read_as(data, file_type)`. To identify a format without reading the file, call `detect(data)`.
 
+`read_file` maps the file, so it loads only the parts that it needs. Some formats need a scan of the stream for the duration, which loads the whole file for raw AAC. The path must name a regular file or a symlink to one.
+
+Nothing may write to the file during the call. On Linux, shortening it can crash the process, and Blood cannot catch that. Replacing the file by renaming another over it is safe. If something could write to the file, such as a download, read the bytes yourself. `read` does not know the extension, so use `read_as` for contents without a signature:
+
+```blood
+let file = audio_metadata.read(std.sys.Fs.read("song.flac")?)?
+```
+
 ### Editing
 
 ```blood
@@ -84,7 +92,7 @@ audio_metadata.edit_file_as("song.mp3", .Id3v1) { tag =>
 
 `edit` and `edit_file` change the file type's primary tag, or create it. The `_as` forms choose another tag type. An edit keeps the fields that you do not touch, including private ID3v2 frames and unknown MP4 atoms, within the [limits of the writers](#limits). To make sure of that, it reads the tag in `.Strict` mode, so a damaged file that `read` accepts can fail to edit.
 
-A failure in the callback reaches the caller. When anything fails, or the callback changes nothing, the file stays as it was. Otherwise the whole file is replaced atomically. Symlinks are refused, and other hard links keep the old contents.
+A failure in the callback reaches the caller. When anything fails, or the callback changes nothing, the file stays as it was. Otherwise the whole file is replaced atomically. Editing and writing hold both the old and the new file in memory. Symlinks are refused, and other hard links keep the old contents.
 
 `set_text` replaces every value of a key, and `push_text` adds one.
 
