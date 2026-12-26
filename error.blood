@@ -29,6 +29,7 @@ pub enum Error {
     FileDecoding { file_type: Option<FileType>, description: str }
     InvalidPicture
     UnsupportedTag { file_type: FileType, tag_type: TagType }
+    ChangedTagType
     UnsupportedContent
     FakeTag
     InvalidText { message: str }

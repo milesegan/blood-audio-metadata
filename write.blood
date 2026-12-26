@@ -15,6 +15,10 @@ pub fn Tag.write_as(t: Tag, data: [u8], ft: FileType) -> Vec<u8> fails { Error }
         fail Error.UnsupportedTag { file_type: ft, tag_type: t.tag_type }
     }
     let _ = read_as(data, ft, ReadOptions { tags: false })?
+    encode_tag(data, ft, t)?
+}
+
+priv fn encode_tag(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error } {
     match ft {
         .Wav | .Aiff => write_chunks(data, ft, t)?
         .Flac if t.tag_type == .VorbisComments => write_flac(data, t)?
@@ -26,12 +30,21 @@ pub fn Tag.write_as(t: Tag, data: [u8], ft: FileType) -> Vec<u8> fails { Error }
 
 /// Validate and atomically replace a regular file using caller-supplied Fs.
 pub fn Tag.save(t: Tag, path: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let stat = std.sys.Fs.lstat(path)?
-    if stat.kind != .File { fail Error.NotRegularFile { path: path.clone() } }
+    let mode = regular_file_mode(path)?
     let data = std.sys.Fs.read(path)?
     let bytes = t.write(data)?
+    replace_file(path, mode, data, bytes)?
+}
+
+priv fn regular_file_mode(path: str) -> u32 needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let stat = std.sys.Fs.lstat(path)?
+    if stat.kind != .File { fail Error.NotRegularFile { path: path.clone() } }
+    stat.mode.to_u32() & 0x1FF
+}
+
+priv fn replace_file(path: str, mode: u32, data: [u8], bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.bytes.eq(bytes, data) { return }
-    let file = std.sys.AtomicFile.create(path, stat.mode.to_u32() & 0x1FF)?
+    let file = std.sys.AtomicFile.create(path, mode)?
     try {
         file.write_all(bytes)?
     } catch {
@@ -49,4 +62,40 @@ pub fn TagType.remove_from_bytes(kind: TagType, data: [u8]) -> Vec<u8> fails { E
 
 pub fn TagType.remove_from_path(kind: TagType, path: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     Tag.new(kind).save(path)?
+}
+
+/// Edit or create the primary tag. Only commit after the callback and encoding succeed.
+pub fn edit(path: str, change: (mut Tag) -> () fails E) needs { std.sys.Fs } fails { Error, std.sys.IoError, E } {
+    edit_tag(path, .None, change)?
+}
+
+/// Edit or create a specific writable tag, preserving other tag types.
+pub fn edit_as(path: str, kind: TagType, change: (mut Tag) -> () fails E) needs { std.sys.Fs } fails { Error, std.sys.IoError, E } {
+    edit_tag(path, .Some(kind), change)?
+}
+
+priv fn edit_tag(path: str, requested: Option<TagType>, change: (mut Tag) -> () fails E) needs { std.sys.Fs } fails { Error, std.sys.IoError, E } {
+    let mode = regular_file_mode(path)?
+    let data = std.sys.Fs.read(path)?
+    let ft = if detect(data) is .Some(found) {
+        found
+    } else {
+        let .Some(ext) = FileType.from_path(path) else { fail Error.UnknownFormat }
+        ext
+    }
+    let kind = requested ?? ft.primary_tag_type()
+    if !ft.tag_support(kind).is_writable() {
+        fail Error.UnsupportedTag { file_type: ft, tag_type: kind }
+    }
+    let file = read_as(data, ft, ReadOptions {})?
+    let original = file.tag(kind)
+    let tag = if original is .Some(t) { t.to_owned() } else { Tag.new(kind) }
+    change(mut tag)?
+    if tag.tag_type != kind { fail Error.ChangedTagType }
+    // Avoid rewriting native fields that the generic model cannot represent.
+    if original is .Some(t) {
+        if t == tag { return }
+    } else if tag.is_empty() { return }
+    let bytes = encode_tag(data, ft, tag)?
+    replace_file(path, mode, data, bytes)?
 }

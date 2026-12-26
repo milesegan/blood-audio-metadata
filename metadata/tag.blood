@@ -229,3 +229,54 @@ pub fn Tag.set_text(mut t: Tag, key: Key, value: str) {
     t.remove(key)
     t.push_text(key, value)
 }
+
+pub fn Tag.set_title(mut t: Tag, value: str) {
+    t.set_text(.TrackTitle, value)
+}
+
+pub fn Tag.set_artist(mut t: Tag, value: str) {
+    t.set_text(.TrackArtist, value)
+}
+
+pub fn Tag.set_album(mut t: Tag, value: str) {
+    t.set_text(.AlbumTitle, value)
+}
+
+pub fn Tag.set_genre(mut t: Tag, value: str) {
+    t.set_text(.Genre, value)
+}
+
+pub fn Tag.set_comment(mut t: Tag, value: str) {
+    t.set_text(.Comment, value)
+}
+
+pub fn Tag.set_track(mut t: Tag, value: u32) {
+    t.set_text(.TrackNumber, std.text.show(value))
+}
+
+pub fn Tag.set_track_total(mut t: Tag, value: u32) {
+    t.set_text(.TrackTotal, std.text.show(value))
+}
+
+pub fn Tag.set_disc(mut t: Tag, value: u32) {
+    t.set_text(.DiscNumber, std.text.show(value))
+}
+
+pub fn Tag.set_disc_total(mut t: Tag, value: u32) {
+    t.set_text(.DiscTotal, std.text.show(value))
+}
+
+/// Replace the recording date and clear any fallback year.
+pub fn Tag.set_date(mut t: Tag, date: Timestamp) {
+    t.remove(.Year)
+    t.set_text(.RecordingDate, date.to_str())
+}
+
+/// Replace the recording date with a year of precision.
+pub fn Tag.set_year(mut t: Tag, year: u32) fails { Error } {
+    if year > 9999 { fail Error.BadTimestamp { message: "Year exceeds four digits" } }
+    let .Some(value) = Year.check(year.to_u16()) else {
+        fail Error.BadTimestamp { message: "Invalid year" }
+    }
+    t.set_date(Timestamp { year: value })
+}

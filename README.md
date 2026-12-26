@@ -52,29 +52,37 @@ Both readers return an `AudioFile` with `Properties` and tags. Use `open_with(pa
 
 ### Editing and saving tags
 
-Start with a copy of the existing tag to keep its other fields and artwork.
+Use `edit` to update the primary tag or create it if missing. Use `edit_as` to select a specific writable tag type.
 
 ```blood
-let file = audio_metadata.open("song.flac")?
-let tag = if file.primary_tag() is .Some(existing) {
-    existing.clone()
-} else {
-    audio_metadata.Tag.new(file.primary_tag_type())
-}
-tag.set_text(.TrackTitle, "New title")
-tag.remove(.Comment)
-tag.save("song.flac")?
+audio_metadata.edit("song.flac") { tag =>
+    tag.set_title("New title")
+    tag.set_artist("New artist")
+    tag.set_track(3)
+    tag.set_year(2024)?
+    tag.remove(.Comment)
+}?
+
+audio_metadata.edit_as("song.mp3", .Id3v1) { tag =>
+    tag.set_title("Legacy title")
+}?
 ```
 
-`set_text` replaces every value for a key. Use `push_text` to append a value and `push_picture` to add artwork. Path operations require `std.sys.Fs`. Saving reads the entire file and atomically replaces the regular file at that path using a sibling temporary file. Symlinks are rejected. Other hard links still point to the previous file.
+An edit reads the file once, detects the container from its bytes with the extension as a fallback, and passes a mutable tag to the callback. A callback failure propagates to the caller. Failed callbacks, encoding errors, and unchanged tags leave the original bytes untouched. Changing `tag.tag_type` inside the callback fails with `ChangedTagType`.
+
+Use `set_album`, `set_genre`, `set_comment`, `set_track_total`, `set_disc`, and `set_disc_total` for other common fields. `set_date(timestamp)` replaces the recording date and clears any separate year. `set_year(year)?` replaces the whole date with a four-digit year and rejects values above 9999.
+
+`set_text` replaces every value for a key. Use `push_text` to append a value and `push_picture` to add artwork. For an independently constructed tag, `tag.save(path)?` replaces the selected tag in a file. To keep an owned copy of an existing tag, use `.to_owned()` on the view returned by `primary_tag()` after unwrapping it.
+
+Path operations require `std.sys.Fs`. Saving reads the entire file and atomically replaces the regular file at that path using a sibling temporary file. Symlinks are rejected. Other hard links still point to the previous file.
 
 ### Writing and removing tags in memory
 
 ```blood
 let tag = audio_metadata.Tag.new(.Id3v2)
-tag.push_text(.TrackTitle, "First track")
-tag.push_text(.TrackNumber, "1")
-tag.push_text(.TrackTotal, "12")
+tag.set_title("First track")
+tag.set_track(1)
+tag.set_track_total(12)
 let updated = tag.write(mp3_bytes)?
 let without_legacy = audio_metadata.TagType.Id3v1.remove_from_bytes(updated)?
 ```

@@ -1,0 +1,153 @@
+namespace audio_metadata
+
+test "typed setters replace values and keep date and year consistent" {
+    let t = Tag.new(.Id3v2)
+    t.push_text(.Year, "1990")
+    t.set_title("First")
+    t.set_title("Second")
+    t.set_artist("Artist")
+    t.set_album("Album")
+    t.set_genre("Jazz")
+    t.set_comment("Notes")
+    t.set_track(2)
+    t.set_track_total(12)
+    t.set_disc(1)
+    t.set_disc_total(3)
+    assert t.texts(.TrackTitle) == ["Second"]
+    assert t.artist() == .Some("Artist")
+    assert t.album() == .Some("Album")
+    assert t.genre() == .Some("Jazz")
+    assert t.comment() == .Some("Notes")
+    assert t.track() == .Some(2)
+    assert t.track_total() == .Some(12)
+    assert t.disc() == .Some(1)
+    assert t.disc_total() == .Some(3)
+    let date = Timestamp.from_date(2024, 2, 29)
+    t.set_date(date)
+    assert !t.contains(.Year)
+    assert t.date() == .Some(date)
+    t.set_year(2025)?
+    assert t.year() == .Some(2025)
+    assert t.text(.RecordingDate) == .Some("2025")
+    let invalid = try t.set_year(65536)
+    assert invalid.is_err()
+    assert t.year() == .Some(2025)
+}
+
+test "edit updates the primary tag and preserves other fields" {
+    let bytes = provide { std.sys.Host } { source_bytes("full_test.flac")? }
+    provide { std.sys.MemFs } {
+        let path = "song.flac"
+        std.sys.Fs.write(path, bytes)?
+        let title = "New title"
+        edit(path) { tag =>
+            tag.set_title(title)
+            tag.set_track(3)
+            tag.set_year(2024)?
+        }?
+        let file = open(path)?
+        let .Some(tag) = file.primary_tag() else { assert false; return }
+        assert tag.title() == .Some(title)
+        assert tag.track() == .Some(3)
+        assert tag.year() == .Some(2024)
+        assert tag.artist() == .Some("Foo artist")
+    }
+}
+
+test "edit creates missing tags and edit_as preserves other tag types" {
+    let bytes = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
+    provide { std.sys.MemFs } {
+        let path = "song.mp3"
+        std.sys.Fs.write(path, TagType.Id3v2.remove_from_bytes(bytes)?)?
+        edit(path) { tag => tag.set_artist("Primary") }?
+        edit_as(path, .Id3v1) { tag => tag.set_title("Legacy") }?
+        let file = open(path)?
+        let .Some(primary) = file.primary_tag() else { assert false; return }
+        let .Some(legacy) = file.tag(.Id3v1) else { assert false; return }
+        assert primary.artist() == .Some("Primary")
+        assert legacy.title() == .Some("Legacy")
+        assert legacy.artist() == .Some("Bar artist")
+        assert file.has_tag(.Ape)
+    }
+}
+
+priv struct CancelEdit {}
+
+test "failed, cancelled and unchanged edits preserve the original bytes" {
+    let bytes = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
+    provide { std.sys.MemFs } {
+        let path = "song.mp3"
+        std.sys.Fs.write(path, bytes)?
+        edit(path) { tag => assert tag.tag_type == .Id3v2 }?
+        assert std.sys.Fs.read(path)? == bytes
+        let cancelled = try {
+            edit(path) { tag =>
+                tag.set_title("Discard")
+                fail CancelEdit {}
+            }?
+            false
+        } catch {
+            CancelEdit {} => true
+            _ => ?
+        }
+        assert cancelled
+        assert std.sys.Fs.read(path)? == bytes
+        let rejected = try {
+            edit_as(path, .Id3v1) { tag => tag.set_track(256) }?
+            false
+        } catch {
+            Error.TooMuchData => true
+            _ => ?
+        }
+        assert rejected
+        assert std.sys.Fs.read(path)? == bytes
+    }
+}
+
+test "primary edits round trip across all supported file types" {
+    for name in ["full_test.mp3", "full_test.aac", "full_test.aiff", "full_test.ape",
+                "full_test.flac", "m4a_codec_aac.m4a", "mpc_sv5.mpc", "full_test.ogg",
+                "full_test.opus", "full_test.spx", "wav_format_pcm.wav", "full_test.wv"] {
+        let bytes = provide { std.sys.Host } { source_bytes(name)? }
+        provide { std.sys.MemFs } {
+            std.sys.Fs.write(name, bytes)?
+            let before = open(name)?
+            edit(name) { tag => tag.set_title("Updated") }?
+            let after = open(name)?
+            let .Some(primary) = after.primary_tag() else { assert false; return }
+            assert primary.title() == .Some("Updated")
+            assert before.properties.duration_ms() == after.properties.duration_ms()
+            for other in before.tags {
+                if other.tag_type != primary.tag_type {
+                    let .Some(kept) = after.tag(other.tag_type) else { assert false; return }
+                    assert kept == other
+                }
+            }
+        }
+    }
+}
+
+test "edit refuses read-only targets and changing the selected type" {
+    let bytes = provide { std.sys.Host } { source_bytes("full_test.flac")? }
+    provide { std.sys.MemFs } {
+        let path = "song.flac"
+        std.sys.Fs.write(path, bytes)?
+        let unsupported = try {
+            edit_as(path, .Id3v2) { tag => tag.set_title("Discard") }?
+            false
+        } catch {
+            Error.UnsupportedTag { file_type, tag_type } => file_type == .Flac && tag_type == .Id3v2
+            _ => ?
+        }
+        assert unsupported
+        let changed = try {
+            edit(path) { tag => tag.tag_type = .Id3v2 }?
+            false
+        } catch {
+            Error.ChangedTagType => true
+            _ => ?
+        }
+        assert changed
+        assert std.sys.Fs.read(path)? == bytes
+    }
+}
