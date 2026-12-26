@@ -140,3 +140,28 @@ test "APE text at the ID3v1 signature offset survives ID3 removal" {
         assert remove_tag(bytes, .Id3v1)? == bytes
     }
 }
+
+test "a leading APE tag is read, and replaced by an edit" {
+    for name in ["full_test.ape", "mpc_sv7.mpc", "mpc_sv8.mpc"] {
+        let original = provide { std.sys.Host } { source_bytes(name)? }
+        let audio = remove_tag(remove_tag(original, .Ape)?, .Id3v2)?
+        let old = Tag.new(.Ape)
+        old.set_artist("Old")
+        old.set_text(.Custom { name: "KEPT" }, "value")
+        let input = std.bytes.Bytes.new()
+        put_ape(mut input, old)?
+        input.push_bytes(audio)
+
+        let before = read(input)?
+        assert before.file_type == read(original)?.file_type
+        assert before.properties.duration == read(original)?.properties.duration
+        assert primary(input)?.artist() == .Some("Old")
+        let edited = edit(input) { tag => tag.set_artist("New") }?
+        let after = read(edited)?
+        assert after.properties.duration == before.properties.duration
+        let tag = primary(edited)?
+        assert tag.artist() == .Some("New")
+        assert tag.text(.Custom { name: "KEPT" }) == .Some("value")
+        assert std.bytes.eq(edited[..64], audio[..64])
+    }
+}

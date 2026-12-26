@@ -92,7 +92,7 @@ audio_metadata.edit_file_as("song.mp3", .Id3v1) { tag =>
 
 `edit` and `edit_file` change the file type's primary tag, or create it. The `_as` forms choose another tag type. An edit keeps the fields that you do not touch, including private ID3v2 frames and unknown MP4 atoms, within the [limits of the writers](#limits). To make sure of that, it reads the tag in `.Strict` mode, so a damaged file that `read` accepts can fail to edit.
 
-A failure in the callback reaches the caller. When anything fails, or the callback changes nothing, the file stays as it was. Otherwise the whole file is replaced atomically. Editing and writing hold both the old and the new file in memory. Symlinks are refused, and other hard links keep the old contents.
+A failure in the callback reaches the caller. When anything fails, or the callback changes nothing, the file stays as it was. Otherwise the whole file is replaced atomically. The new contents are flushed to the disk first, so a power cut leaves either the old file or the new one. Editing and writing hold both the old and the new file in memory. Symlinks are refused, and other hard links keep the old contents. The new file keeps the permissions, but not the creation date or extended attributes such as Finder tags.
 
 `set_text` replaces every value of a key, and `push_text` adds one.
 

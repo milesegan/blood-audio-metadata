@@ -1,0 +1,118 @@
+namespace audio_metadata
+
+/// Rebuild a movie's atoms with three chunk offsets in place of one: `early`, then two in the first chunk.
+priv fn with_chunk_offsets(atoms: [u8], early: u64, shift: u64, wide: bool) -> Vec<u8> fails { Error } {
+    let out = std.bytes.Bytes.new()
+    let c = audio_metadata.internal.Cursor.new(atoms)
+    while audio_metadata.mp4.read_atom_info(mut c, atoms, atoms.len(), .Strict)? is .Some(atom) {
+        let id = atom.ident.to_key_str()
+        let payload = atoms[c.pos..atom.end()]
+        if id == "stco" {
+            let first = std.bytes.load_u32_be(payload, 8).to_u64() + shift
+            let table = std.bytes.Bytes.new()
+            table.push_u32_be(0)
+            table.push_u32_be(3)
+            for offset in [early, first, first + 100] {
+                if wide { table.push_u64_be(offset) } else { table.push_u32_be(offset.to_u32()) }
+            }
+            push_atom(mut out, if wide { "co64" } else { "stco" }, table)
+        } else if id == "trak" || id == "mdia" || id == "minf" || id == "stbl" {
+            push_atom(mut out, id, with_chunk_offsets(payload, early, shift, wide)?)
+        } else {
+            out.push_bytes(atoms[atom.start..atom.end()])
+        }
+        c.seek(atom.end())?
+    }
+    out.into_vec()
+}
+
+/// Move the movie of a fixture in front of its audio, after a small media atom of its own.
+priv fn movie_first(data: [u8], wide: bool) -> Vec<u8> fails { Error } {
+    let c = audio_metadata.internal.Cursor.new(data)
+    let .Some(ftyp) = audio_metadata.mp4.read_atom_info(mut c, data, data.len(), .Strict)? else { fail Error.UnknownFormat }
+    let head = ftyp.end()
+    let at = head
+    while !std.bytes.eq(data[at + 4..at + 8], b"moov") { at += std.bytes.load_u32_be(data, at).to_u64() }
+    let movie = data[at + 8..]
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(data[..head])
+    push_atom(mut out, "mdat", b"these bytes come before the movie")
+    // The offsets depend on the size of the movie, which does not depend on the offsets.
+    let size = with_chunk_offsets(movie, 0, 0, wide)?.len() + 8
+    let shift = out.len() - head + size
+    push_atom(mut out, "moov", with_chunk_offsets(movie, head + 8, shift, wide)?)
+    out.push_bytes(data[head..at])
+    out.into_vec()
+}
+
+/// The first bytes of every chunk that a movie points to.
+priv fn chunk_starts(data: [u8], start: u64, end: u64, mut found: Vec<Vec<u8>>) fails { Error } {
+    let atoms = data[start..end]
+    let c = audio_metadata.internal.Cursor.new(atoms)
+    while audio_metadata.mp4.read_atom_info(mut c, atoms, atoms.len(), .Strict)? is .Some(atom) {
+        let id = atom.ident.to_key_str()
+        if id == "stco" || id == "co64" {
+            let count = std.bytes.load_u32_be(atoms, c.pos + 4).to_u64()
+            for i in 0..count {
+                let offset = if id == "stco" { std.bytes.load_u32_be(atoms, c.pos + 8 + i * 4).to_u64() }
+                    else { std.bytes.load_u64_be(atoms, c.pos + 8 + i * 8) }
+                found.push(data[offset..offset + 24].to_vec())
+            }
+        } else if id == "moov" || id == "trak" || id == "mdia" || id == "minf" || id == "stbl" {
+            chunk_starts(data, start + c.pos, start + atom.end(), mut found)?
+        }
+        c.seek(atom.end())?
+    }
+}
+
+priv fn all_chunk_starts(data: [u8]) -> Vec<Vec<u8>> fails { Error } {
+    let found: Vec<Vec<u8>> = []
+    chunk_starts(data, 0, data.len(), mut found)?
+    found
+}
+
+test "MP4 edits move the audio offsets when the movie comes first" {
+    let filler = std.bytes.Bytes.new()
+    for _ in 0..500 { filler.push_str("long comment ") }
+    let long = filler.to_str()?
+    for name in ["m4a_codec_aac.m4a", "m4a_codec_alac.m4a", "mp4_codec_flac.mp4", "mp4_codec_als.mp4"] {
+        let source = provide { std.sys.Host } { source_bytes(name)? }
+        let original = all_chunk_starts(source)?
+        for wide in [false, true] {
+            let data = movie_first(source, wide)?
+            let chunks = all_chunk_starts(data)?
+            assert chunks.len() == 3
+            assert std.bytes.eq(chunks[0], b"these bytes come before ")
+            assert chunks[1] == original[0]
+
+            let grown = edit(data) { tag => tag.set_comment(long) }?
+            assert grown.len() > data.len() + long.len()
+            assert all_chunk_starts(grown)? == chunks
+            let shrunk = edit(grown) { tag => tag.remove(.Comment) }?
+            assert shrunk.len() < grown.len()
+            assert all_chunk_starts(shrunk)? == chunks
+            let bare = remove_tag(shrunk, .Mp4Ilst)?
+            assert !read(bare)?.has_tag(.Mp4Ilst)
+            assert all_chunk_starts(bare)? == chunks
+            assert read(grown)?.properties.duration == read(source)?.properties.duration
+        }
+    }
+}
+
+test "MP4 edits refuse files whose offsets they cannot fix" {
+    let data = provide { std.sys.Host } { source_bytes("m4a_codec_aac.m4a")? }
+    for id in ["moof", "sidx"] {
+        let fragmented = std.bytes.Bytes.new()
+        fragmented.push_bytes(data)
+        push_atom(mut fragmented, id, b"\0\0\0\0")
+        let refused = try retitle(fragmented)
+        assert refused is .Err(.Malformed { message: "MP4: Fragmented MP4 editing is unsupported" })
+    }
+    // A table that claims more offsets than it holds.
+    let first = movie_first(data, false)?
+    let at: u64 = 0
+    while !std.bytes.eq(first[at..at + 4], b"stco") { at += 1 }
+    first[at + 11] = 200
+    let refused = try retitle(first)
+    assert refused.is_err()
+}

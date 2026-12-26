@@ -69,3 +69,36 @@ test "write Id3v2 to wav_format_pcm.wav" {
 test "write RiffInfo to wav_format_pcm.wav" {
     provide { std.sys.Host } { check_replace("wav_format_pcm.wav", .RiffInfo)? }
 }
+
+test "WAV extensible headers give the real depth and speakers" {
+    let body = std.bytes.Bytes.new()
+    body.push_str("WAVEfmt ")
+    body.push_u32_le(40)
+    body.push_u16_le(0xFFFE)
+    body.push_u16_le(6)
+    body.push_u32_le(96000)
+    body.push_u32_le(96000 * 24)
+    body.push_u16_le(24)
+    body.push_u16_le(32)
+    body.push_u16_le(22)
+    // 24 bits of sound in each 32-bit sample, for 5.1 speakers, as PCM.
+    body.push_u16_le(24)
+    body.push_u32_le(0x3F)
+    body.push_u16_le(1)
+    body.push_bytes(b"\0\0\0\0\x10\0\x80\0\0\xAA\0\x38\x9B\x71")
+    body.push_str("data")
+    body.push_u32_le(230400)
+    for _ in 0..230400 { body.push_byte(0) }
+    let wav = std.bytes.Bytes.new()
+    wav.push_str("RIFF")
+    wav.push_u32_le(body.len().to_u32())
+    wav.push_bytes(body)
+
+    let found = read(wav)?.properties
+    assert found.bit_depth == .Some(24)
+    assert found.channels == .Some(6)
+    assert found.sample_rate == .Some(96000)
+    assert found.channel_mask == .Some(ChannelMask { bits: 0x3F })
+    // 230400 bytes are 9600 samples of 24 bytes.
+    assert found.duration_ms() == 100
+}

@@ -72,3 +72,23 @@ test "MPEG removal also handles an ID3 tag after junk" {
         assert std.bytes.eq(stripped.view_of()[..4], b"junk")
     }
 }
+
+test "a VBRI header gives the same length as a Xing header" {
+    let data = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
+    let xing = read(data)?.properties
+    let at: u64 = 0
+    while !std.bytes.eq(data[at..at + 4], b"Xing") { at += 1 }
+    let header = std.bytes.Bytes.new()
+    header.push_str("VBRI")
+    header.push_u16_be(1)
+    header.push_u32_be(0)
+    header.push_bytes(data[at + 12..at + 16])
+    header.push_bytes(data[at + 8..at + 12])
+    for i in 0..header.len() { data[at + i] = header.view_of()[i] }
+    let vbri = read(data)?.properties
+    assert vbri.duration == xing.duration
+    assert vbri.audio_bitrate == xing.audio_bitrate
+    // Without either header the length is an estimate from the first frame.
+    for i in 0..4 { data[at + i] = 0 }
+    assert read(data)?.properties.audio_bitrate != xing.audio_bitrate
+}

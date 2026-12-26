@@ -124,5 +124,12 @@ priv fn replace_file(path: str, mode: u32, data: [u8], bytes: [u8]) needs { std.
             fail e
         }
     }
-    file.commit()?
+    // Flush the contents before the rename. Otherwise a power cut could leave the new name on unwritten data.
+    file.commit_durable_staged(.Ordered) catch {
+        // The file is already replaced. A power cut could at most bring back the old one.
+        std.sys.AtomicCommitError.SyncDir { .. } => return
+        std.sys.AtomicCommitError.Sync { error } => fail error
+        std.sys.AtomicCommitError.Close { error } => fail error
+        std.sys.AtomicCommitError.Rename { error } => fail error
+    }
 }

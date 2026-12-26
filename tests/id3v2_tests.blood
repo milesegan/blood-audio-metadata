@@ -585,3 +585,26 @@ test "duplicate descriptions and embedded delimiters are rejected" {
         assert invalid.is_err()
     }
 }
+
+test "UTF-16 text keeps characters outside the basic plane" {
+    let audio = provide { std.sys.Host } { source_bytes("untagged.aac")? }
+    let words: [u16; 7] = [0xFEFF, 0xD83C, 0xDF89, 0x0020, 0x65E5, 0xD834, 0xDD1E]
+    for big_endian in [true, false] {
+        let body = std.bytes.Bytes.new()
+        body.push_byte(1)
+        for word in words { if big_endian { body.push_u16_be(word) } else { body.push_u16_le(word) } }
+        let frames = std.bytes.Bytes.new()
+        push_id3v23_frame(mut frames, "TIT2", body)
+        let data = with_id3_frames(audio, 3, frames)
+        assert primary(data)?.title() == .Some("\u{1F389} \u{65E5}\u{1D11E}")
+        let edited = edit(data) { tag => tag.set_artist("New") }?
+        assert primary(edited)?.title() == .Some("\u{1F389} \u{65E5}\u{1D11E}")
+    }
+    // Half of a pair is not text, so an edit must not drop it unseen.
+    for half in [b"\x01\xFE\xFF\0A\xD8\x3C", b"\x01\xFE\xFF\xDF\x89\0A", b"\x01\xFE\xFF\xD8\x3C\0A"] {
+        let frames = std.bytes.Bytes.new()
+        push_id3v23_frame(mut frames, "TIT2", half)
+        let refused = try retitle(with_id3_frames(audio, 3, frames))
+        assert refused.is_err()
+    }
+}
