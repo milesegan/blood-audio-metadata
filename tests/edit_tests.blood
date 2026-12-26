@@ -23,7 +23,7 @@ test "typed setters replace values and keep date and year consistent" {
     assert t.disc() == .Some(1)
     assert t.disc_total() == .Some(3)
     let date = Timestamp.from_date(2024, 2, 29)
-    t.set_date(date)
+    t.set_date(date)?
     assert !t.contains(.Year)
     assert t.date() == .Some(date)
     t.set_year(2025)?
@@ -149,5 +149,55 @@ test "edit refuses read-only targets and changing the selected type" {
         }
         assert changed
         assert std.sys.Fs.read(path)? == bytes
+    }
+}
+
+test "editing a title must not discard an unreadable FLAC picture" {
+    let source = provide { std.sys.Host } { source_bytes("full_test.flac")? }
+    // Insert a truncated PICTURE block immediately after STREAMINFO.
+    let data = std.bytes.Bytes.new()
+    data.push_bytes(source.view_of()[..42])
+    data.push_bytes([6, 0, 0, 1, 0])
+    data.push_bytes(source.view_of()[42..])
+    provide { std.sys.MemFs } {
+        let path = "picture.flac"
+        let bytes = data.into_vec()
+        std.sys.Fs.write(path, bytes)?
+        assert open(path)?.has_tag(.VorbisComments)
+        let rejected = try {
+            edit(path) { tag => tag.set_title("New") }?
+            false
+        } catch {
+            Error.InvalidPicture => true
+            _ => ?
+        }
+        assert rejected
+        assert std.sys.Fs.read(path)? == bytes
+    }
+}
+
+test "date setter rejects incomplete and impossible dates before replacing the year" {
+    let tag = Tag.new(.VorbisComments)
+    tag.set_year(2000)?
+    for date in [Timestamp { year: 2024, day: .Some(10) }, Timestamp.from_date(2025, 2, 29)] {
+        let invalid = try tag.set_date(date)
+        assert invalid.is_err()
+        assert tag.year() == .Some(2000)
+    }
+}
+
+test "editing MPEG after leading junk keeps existing ID3 fields" {
+    let source = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
+    let data = std.bytes.Bytes.new()
+    data.push_str("junk")
+    data.push_bytes(source)
+    provide { std.sys.MemFs } {
+        let path = "track.mp3"
+        std.sys.Fs.write(path, data.into_vec())?
+        edit(path) { tag => tag.set_title("New title") }?
+        let file = open(path)?
+        let .Some(tag) = file.primary_tag() else { assert false; return }
+        assert tag.title() == .Some("New title")
+        assert tag.artist() == .Some("Foo artist")
     }
 }

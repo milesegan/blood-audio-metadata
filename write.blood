@@ -87,7 +87,9 @@ priv fn edit_tag(path: str, requested: Option<TagType>, change: (mut Tag) -> () 
     if !ft.tag_support(kind).is_writable() {
         fail Error.UnsupportedTag { file_type: ft, tag_type: kind }
     }
-    let file = read_as(data, ft, ReadOptions {})?
+    // Best-effort reads can silently omit malformed frames and artwork.
+    let start = if ft == .Mpeg && kind == .Id3v2 { mpeg_edit_start(data)? } else { 0 }
+    let file = read_as(data.view_of()[start..], ft, ReadOptions { mode: .Strict })?
     let original = file.tag(kind)
     let tag = if original is .Some(t) { t.to_owned() } else { Tag.new(kind) }
     change(mut tag)?

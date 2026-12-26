@@ -68,9 +68,9 @@ audio_metadata.edit_as("song.mp3", .Id3v1) { tag =>
 }?
 ```
 
-An edit reads the file once, detects the container from its bytes with the extension as a fallback, and passes a mutable tag to the callback. A callback failure propagates to the caller. Failed callbacks, encoding errors, and unchanged tags leave the original bytes untouched. Changing `tag.tag_type` inside the callback fails with `ChangedTagType`.
+An edit reads the file once, detects the container from its bytes with the extension as a fallback, and passes a mutable tag to the callback. Edits use strict parsing to avoid overwriting metadata skipped by a best-effort read. A file that opens successfully may therefore fail to edit. A callback failure propagates to the caller. Failed callbacks, encoding errors, and unchanged tags leave the original bytes untouched. Changing `tag.tag_type` inside the callback fails with `ChangedTagType`.
 
-Use `set_album`, `set_genre`, `set_comment`, `set_track_total`, `set_disc`, and `set_disc_total` for other common fields. `set_date(timestamp)` replaces the recording date and clears any separate year. `set_year(year)?` replaces the whole date with a four-digit year and rejects values above 9999.
+Use `set_album`, `set_genre`, `set_comment`, `set_track_total`, `set_disc`, and `set_disc_total` for other common fields. `set_date(timestamp)?` validates the timestamp before it replaces the recording date and clears any separate year. `set_year(year)?` replaces the whole date with a four-digit year and rejects values above 9999.
 
 `set_text` replaces every value for a key. Use `push_text` to append a value and `push_picture` to add artwork. For an independently constructed tag, `tag.save(path)?` replaces the selected tag in a file. To keep an owned copy of an existing tag, use `.to_owned()` on the view returned by `primary_tag()` after unwrapping it.
 

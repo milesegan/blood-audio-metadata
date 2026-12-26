@@ -31,18 +31,11 @@ priv fn write_stream(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error 
             if t.tag_type != .Ape { out.push_bytes(data[start..c.pos]) }
         } else { break }
     }
-    // Match the MPEG reader's recovery of an ID3 tag inside leading junk.
-    // Limit both the search and the removable range to bytes before audio.
-    if ft == .Mpeg && t.tag_type == .Id3v2 && !found_id3 && c.pos < DEFAULT_MAX_JUNK_BYTES {
-        if audio_metadata.mpeg.first_frame_offset(data[c.pos..end]) is .Some(offset) {
-            let frame = c.pos + offset
-            let limit = if frame < DEFAULT_MAX_JUNK_BYTES { frame } else { DEFAULT_MAX_JUNK_BYTES }
-            let idx = std.bytes.find(data, c.pos, limit, b"ID3")
-            if idx < limit && idx + 10 <= frame {
-                let next = after_id3(data[..frame], idx)?
-                out.push_bytes(data[c.pos..idx])
-                c.seek(next)?
-            }
+    if ft == .Mpeg && t.tag_type == .Id3v2 && !found_id3 {
+        if id3_in_junk(data, c.pos) is .Some((idx, frame)) {
+            let next = after_id3(data[..frame], idx)?
+            out.push_bytes(data[c.pos..idx])
+            c.seek(next)?
         }
     }
     if t.tag_type == .Ape { end -= audio_metadata.internal.find_lyrics3v2_size(data, end) }
@@ -53,4 +46,28 @@ priv fn write_stream(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error 
     if t.tag_type == .Ape { put_ape(mut out, t)? }
     out.push_bytes(data[tail..])
     out.into_vec()
+}
+
+// Search only before the first audio frame. Both editing and replacement must
+// agree on which ID3 bytes are metadata, even when there is leading junk.
+priv fn id3_in_junk(data: [u8], start: u64) -> Option<(u64, u64)> {
+    if start >= DEFAULT_MAX_JUNK_BYTES { return .None }
+    let frame = start + audio_metadata.mpeg.first_frame_offset(data[start..])?
+    let limit = if frame < DEFAULT_MAX_JUNK_BYTES { frame } else { DEFAULT_MAX_JUNK_BYTES }
+    let idx = std.bytes.find(data, start, limit, b"ID3")
+    if idx < limit && idx + 10 <= frame { return .Some((idx, frame)) }
+    .None
+}
+
+// Strict MPEG parsing does not scan junk. Start at the recovered tag so that
+// its frames still receive strict validation before the callback runs.
+priv fn mpeg_edit_start(data: [u8]) -> u64 fails { Error } {
+    let c = audio_metadata.internal.Cursor.new(data)
+    while !c.is_empty() && data[c.pos] == 0 { c.skip(1)? }
+    while c.remaining() >= 8 && std.bytes.eq(data[c.pos..c.pos + 8], audio_metadata.ape.PREAMBLE) {
+        skip_leading_ape(mut c, data, false)?
+    }
+    if c.remaining() < 10 || std.bytes.eq(data[c.pos..c.pos + 3], b"ID3") { return 0 }
+    if id3_in_junk(data, c.pos) is .Some((idx, _)) { return idx }
+    0
 }

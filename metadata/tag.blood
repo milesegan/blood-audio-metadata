@@ -267,7 +267,8 @@ pub fn Tag.set_disc_total(mut t: Tag, value: u32) {
 }
 
 /// Replace the recording date and clear any fallback year.
-pub fn Tag.set_date(mut t: Tag, date: Timestamp) {
+pub fn Tag.set_date(mut t: Tag, date: Timestamp) fails { Error } {
+    date.verify()?
     t.remove(.Year)
     t.set_text(.RecordingDate, date.to_str())
 }
@@ -278,5 +279,5 @@ pub fn Tag.set_year(mut t: Tag, year: u32) fails { Error } {
     let .Some(value) = Year.check(year.to_u16()) else {
         fail Error.BadTimestamp { message: "Invalid year" }
     }
-    t.set_date(Timestamp { year: value })
+    t.set_date(Timestamp { year: value })?
 }
