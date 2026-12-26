@@ -1,42 +1,24 @@
 namespace audio_metadata
 
-/// The types of errors that can occur while reading ID3v2 tags.
-@derive(Eq, Show)
-pub enum Id3v2ErrorKind {
-    BadId3v2Version { major: u8, minor: u8 }
-    V2Compression
-    BadExtendedHeaderSize
-    BadFrameId { raw: Vec<u8> }
-    BadFrameLength
-    EmptyFrame { id: str }
-    MissingDataLengthIndicator
-    InvalidUnsynchronisation
-    V2InvalidTextEncoding
-    BadPictureFormat { format: str }
-    BadSyncText
-    MissingUfidOwner
-    BadRva2ChannelType
-    BadTimestampFormat
-    Decompression { message: str }
-}
-
-/// The types of errors that can occur in audio-metadata.
+/// Why audio metadata could not be read or written.
 @derive(Eq, Show)
 pub enum Error {
+    /// The data matches no supported container.
     UnknownFormat
-    TooMuchData
-    SizeMismatch
-    FileDecoding { file_type: Option<FileType>, description: str }
-    InvalidPicture
-    UnsupportedTag { file_type: FileType, tag_type: TagType }
-    ChangedTagType
-    UnsupportedContent
-    FakeTag
+    /// The container or one of its tags breaks the rules of its format.
+    Malformed { message: str }
+    /// A value exceeds `ReadOptions.max_allocation_size` or the field that must hold it.
+    TooLarge
+    /// Text is wrongly encoded, or is not valid for the field that must hold it.
     InvalidText { message: str }
-    BadTimestamp { message: str }
-    Id3v2 { kind: Id3v2ErrorKind }
-    BadAtom { message: str }
-    OggPage { message: str }
+    /// A timestamp is wrongly formatted, or names a date or time that does not exist.
+    InvalidTimestamp { message: str }
+    /// A picture is damaged, or the tag type cannot store it.
+    InvalidPicture
+    /// The container cannot store this tag type, or can only read it.
+    UnsupportedTag { file_type: FileType, tag_type: TagType }
+    /// The tag type has no way to store a value.
+    UnsupportedContent { message: str }
+    /// The path names something other than a regular file, such as a symlink.
     NotRegularFile { path: str }
-    UnexpectedEnd
 }

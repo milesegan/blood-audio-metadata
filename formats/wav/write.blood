@@ -1,19 +1,21 @@
 namespace audio_metadata
 
 priv fn put_riff_info(mut body: std.bytes.Bytes, t: Tag) fails { Error } {
-    if !t.pictures.is_empty() { fail Error.UnsupportedContent }
+    if !t.pictures.is_empty() { fail unsupported(t, "pictures") }
     let payload = std.bytes.Bytes.new()
     payload.push_str("INFO")
     for item in t.items {
-        let .Some(id) = item.item_key.map_key(.RiffInfo) else { fail Error.UnsupportedContent }
-        let text = text_value(item)?
-        if item.item_key == .Popularimeter {
-            let .Some(p) = Popularimeter.from_str(text) else { fail Error.InvalidText { message: "Invalid rating" } }
-            text = std.text.show(rating_byte(p, .RiffInfo))
-        }
-        let value = std.bytes.of_str(text)
-        value.push(0)
-        put_chunk(mut payload, id, value, true)?
+        let id = field_name(t, item.key)?
+        if !audio_metadata.wav.is_info_id(id) { fail unsupported(t, "a field named $id") }
+        put_info(mut payload, id, text_value(item)?)?
     }
+    for rating in t.ratings { put_info(mut payload, "IRTD", std.text.show(raw_rating(t, rating)))? }
     put_chunk(mut body, "LIST", payload, true)?
+}
+
+priv fn put_info(mut out: std.bytes.Bytes, id: str, text: str) fails { Error } {
+    if text.contains("\0") { fail Error.InvalidText { message: "RIFF INFO text cannot contain zero bytes" } }
+    let value = std.bytes.of_str(text)
+    value.push(0)
+    put_chunk(mut out, id, value, true)?
 }

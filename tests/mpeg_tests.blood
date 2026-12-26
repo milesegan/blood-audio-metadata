@@ -67,7 +67,7 @@ test "MPEG removal also handles an ID3 tag after junk" {
         input.push_bytes(source_bytes("full_test.mp3")?)
         let original = read(input)?
         assert original.has_tag(.Id3v2)
-        let stripped = TagType.Id3v2.remove_from_bytes(input)?
+        let stripped = remove_tag(input, .Id3v2)?
         assert !read(stripped)?.has_tag(.Id3v2)
         assert std.bytes.eq(stripped.view_of()[..4], b"junk")
     }

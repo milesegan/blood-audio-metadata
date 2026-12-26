@@ -11,7 +11,7 @@ test "ogg vorbis, opus, and speex tags and exact properties" {
         assert ogg.properties.channels == .Some(2)
         let .Some(otag) = ogg.primary_tag() else { assert false; return }
         assert otag.artist() == .Some("Foo artist")
-        assert otag.item_count() == 2
+        assert otag.items().len() == 2
 
         let opus = read_fixture_by_content("minimal/full_test.opus")?
         assert opus.file_type == .Opus
@@ -23,7 +23,7 @@ test "ogg vorbis, opus, and speex tags and exact properties" {
         assert opus.properties.channel_mask == .Some(ChannelMask.stereo())
         let .Some(optag) = opus.primary_tag() else { assert false; return }
         assert optag.artist() == .Some("Foo artist")
-        assert optag.item_count() == 2
+        assert optag.items().len() == 2
 
         let spx = read_fixture_by_content("minimal/full_test.spx")?
         assert spx.file_type == .Speex
@@ -34,7 +34,7 @@ test "ogg vorbis, opus, and speex tags and exact properties" {
         assert spx.properties.channels == .Some(2)
         let .Some(stag) = spx.primary_tag() else { assert false; return }
         assert stag.artist() == .Some("Foo artist")
-        assert stag.item_count() == 2
+        assert stag.items().len() == 2
     }
 }
 
@@ -93,7 +93,7 @@ test "Opus mapping family 255 and interleaved Ogg streams" {
     let opus = audio_metadata.ogg.read_opus(ogg.view_of(), ReadOptions {})?
     assert opus.properties.channel_mask.is_none()
     let .Some(vc) = opus.vorbis_comments_tag else { assert false; return }
-    assert vc.to_tag().title() == .Some("MuxOK")
+    assert Tag.from_vorbis_comments(move vc).title() == .Some("MuxOK")
 }
 
 test "empty Ogg end page supplies the final granule position" {
@@ -202,7 +202,7 @@ test "Vorbis setup split from a comment has no granule before packet completion"
         input.push_byte((second.segments.len() - 2).to_u8())
         input.push_bytes(second.segments.view_of()[2..])
         input.push_bytes(raw[cursor.pos..])
-        let output = TagType.VorbisComments.remove_from_bytes(input)?
+        let output = remove_tag(input, .VorbisComments)?
         let c = audio_metadata.internal.Cursor.new(output)
         for _ in 0..2 {
             let page = audio_metadata.ogg.read_page_header(mut c, output)?

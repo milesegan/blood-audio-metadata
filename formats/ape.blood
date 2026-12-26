@@ -12,14 +12,14 @@ pub struct Properties {
     pub channels: u8 = 0
 }
 
-pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.Properties {
+pub fn Properties.to_properties(p: Properties) -> audio_metadata.Properties {
     audio_metadata.Properties {
         duration: p.duration,
-        overall_bitrate: .Some(p.overall_bitrate),
-        audio_bitrate: .Some(p.audio_bitrate),
-        sample_rate: .Some(p.sample_rate),
-        bit_depth: .Some(p.bit_depth),
-        channels: .Some(p.channels),
+        overall_bitrate: audio_metadata.internal.known_u32(p.overall_bitrate),
+        audio_bitrate: audio_metadata.internal.known_u32(p.audio_bitrate),
+        sample_rate: audio_metadata.internal.known_u32(p.sample_rate),
+        bit_depth: audio_metadata.internal.known_u8(p.bit_depth),
+        channels: audio_metadata.internal.known_u8(p.channels),
         channel_mask: .None
     }
 }
@@ -33,22 +33,8 @@ pub struct File {
     pub properties: Properties = Properties {}
 }
 
-pub fn File.to_audio_file(f: File) -> audio_metadata.AudioFile {
-    let tags: Vec<audio_metadata.Tag> = []
-    if f.ape_tag is .Some(t) {
-        tags.push(t.to_tag())
-    }
-    if f.id3v2_tag is .Some(t) {
-        tags.push(t.to_tag())
-    }
-    if f.id3v1_tag is .Some(t) {
-        tags.push(t.to_tag())
-    }
-    audio_metadata.AudioFile.new(.Ape, f.properties.to_file_properties(), move tags)
-}
-
 /// Read a Monkey's Audio (APE) file from raw bytes.
-pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { audio_metadata.Error } {
+pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> File fails { audio_metadata.Error } {
     let tags = audio_metadata.id3v2.TagMerger {}
     let file = File {}
     let c = audio_metadata.internal.Cursor.new(data)
@@ -89,13 +75,13 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
     // Verify "MAC " header
     let mac = c.read_slice(data, 4)?
     if !std.bytes.eq(mac, b"MAC ") {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "File missing \"MAC \" header" }
+        fail audio_metadata.Error.Malformed { message: "APE: File missing \"MAC \" header" }
     }
     let after_mac = c.pos
 
     // Trailing tags: ID3v1 -> Lyrics3v2 -> APEv2
     let end = data.len()
-    let id3v1_res = audio_metadata.id3v1.find_with_options(data, end, options)?
+    let id3v1_res = audio_metadata.id3v1.find(data, end, options)?
     file.id3v1_tag = id3v1_res.0
     if id3v1_res.1 < end {
         if stream_len >= 128 { stream_len -= 128 } else { stream_len = 0 }
@@ -177,14 +163,14 @@ priv fn parse_ape_properties(
 
     if channels_u16 == 0 || channels_u16 > 32 {
         if parse_mode is .Strict {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "File has an invalid channel count (must be 1..=32)" }
+            fail audio_metadata.Error.Malformed { message: "APE: File has an invalid channel count (must be 1..=32)" }
         }
         return props
     }
     props.channels = channels_u16.to_u8()
     if total_frames == 0 {
         if parse_mode is .Strict {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "File contains no frames" }
+            fail audio_metadata.Error.Malformed { message: "APE: File contains no frames" }
         }
         return props
     }

@@ -6,28 +6,8 @@ pub struct RiffInfoList {
     pub items: Vec<(str, str)> = []
 }
 
-pub fn RiffInfoList.new() -> RiffInfoList {
-    RiffInfoList {}
-}
-
-pub fn RiffInfoList.len(r: RiffInfoList) -> u64 {
-    r.items.len()
-}
-
-pub fn RiffInfoList.is_empty(r: RiffInfoList) -> bool {
-    r.items.is_empty()
-}
-
-pub fn RiffInfoList.get(r: RiffInfoList, key: str) -> Option<str> {
-    for i in 0..r.items.len() {
-        if r.items[i].0 == key {
-            return .Some(r.items[i].1.clone())
-        }
-    }
-    .None
-}
-
-priv fn verify_riff_info_key(key: str) -> bool {
+/// INFO IDs hold four capital letters or digits.
+pub fn is_info_id(key: str) -> bool {
     if key.len() != 4 {
         return false
     }
@@ -46,7 +26,7 @@ pub fn parse_riff_info(
     start: u64,
     end: u64,
     mut tag: RiffInfoList,
-    options: audio_metadata.ReadOptions
+    options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}
 ) fails { audio_metadata.Error } {
     let parse_mode = options.mode
     let clamped_end = if end <= data.len() { end } else { data.len() }
@@ -57,10 +37,10 @@ pub fn parse_riff_info(
         pos += 8
         let key_res = try audio_metadata.internal.utf8_decode(fourcc)
         let key_str: str = match key_res {
-            .Ok(k) if verify_riff_info_key(k) => k
+            .Ok(k) if is_info_id(k) => k
             _ => {
                 if parse_mode is .Strict {
-                    fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "RIFF INFO item key contains invalid characters" }
+                    fail audio_metadata.Error.Malformed { message: "WAV: RIFF INFO item key contains invalid characters" }
                 }
                 if chunk_size > clamped_end - pos {
                     break
@@ -74,7 +54,7 @@ pub fn parse_riff_info(
         }
         if chunk_size > clamped_end - pos {
             if parse_mode is .Strict {
-                fail audio_metadata.Error.SizeMismatch
+                fail audio_metadata.Error.Malformed { message: "WAV: size does not match the data" }
             }
             break
         }
@@ -92,30 +72,10 @@ pub fn parse_riff_info(
             .Ok(val) => tag.items.push((key_str, val))
             .Err(_) => {
                 if parse_mode is .Strict {
-                    fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "Failed to read RIFF INFO item value" }
+                    fail audio_metadata.Error.Malformed { message: "WAV: Failed to read RIFF INFO item value" }
                 }
                 // Non-UTF-8 system encoding in RIFF INFO: skip in relaxed/best-attempt
             }
         }
     }
-}
-
-/// Convert a RiffInfoList into a generic Tag.
-pub fn RiffInfoList.to_tag(r: RiffInfoList) -> audio_metadata.Tag {
-    let tag = audio_metadata.Tag.new(.RiffInfo)
-    for i in 0..r.items.len() {
-        let k = r.items[i].0
-        let v = r.items[i].1
-        if audio_metadata.Key.from_key(.RiffInfo, k) is .Some(item_key) {
-            if item_key is .Popularimeter {
-                if audio_metadata.internal.parse_u32_opt(v) is .Some(raw_val) && raw_val <= 255 {
-                    let popm = audio_metadata.Popularimeter.from_raw(.None, .RiffInfo, raw_val.to_u8(), 0)
-                    tag.push_text(.Popularimeter, popm.to_str())
-                }
-            } else {
-                tag.push_text(item_key, v)
-            }
-        }
-    }
-    tag
 }

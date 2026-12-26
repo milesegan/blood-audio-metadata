@@ -51,8 +51,8 @@ pub struct Properties {
     pub emphasis: Option<Emphasis> = .None
 }
 
-pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.Properties {
-    if p.channels == 0 { return audio_metadata.Properties.empty() }
+pub fn Properties.to_properties(p: Properties) -> audio_metadata.Properties {
+    if p.channels == 0 { return audio_metadata.Properties {} }
     let channel_mask: Option<audio_metadata.ChannelMask> = match p.channel_mode {
         .SingleChannel => .Some(audio_metadata.ChannelMask.mono())
         .Stereo | .JointStereo => .Some(audio_metadata.ChannelMask.stereo())
@@ -60,11 +60,11 @@ pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.Properties
     }
     audio_metadata.Properties {
         duration: p.duration,
-        overall_bitrate: .Some(p.overall_bitrate),
-        audio_bitrate: .Some(p.audio_bitrate),
-        sample_rate: .Some(p.sample_rate),
+        overall_bitrate: audio_metadata.internal.known_u32(p.overall_bitrate),
+        audio_bitrate: audio_metadata.internal.known_u32(p.audio_bitrate),
+        sample_rate: audio_metadata.internal.known_u32(p.sample_rate),
         bit_depth: .None,
-        channels: .Some(p.channels),
+        channels: audio_metadata.internal.known_u8(p.channels),
         channel_mask
     }
 }
@@ -76,20 +76,6 @@ pub struct File {
     pub id3v1_tag: Option<audio_metadata.id3v1.Tag> = .None
     pub ape_tag: Option<audio_metadata.ape.Tag> = .None
     pub properties: Properties = Properties {}
-}
-
-pub fn File.to_audio_file(f: File) -> audio_metadata.AudioFile {
-    let tags: Vec<audio_metadata.Tag> = []
-    if f.id3v2_tag is .Some(t) {
-        tags.push(t.to_tag())
-    }
-    if f.ape_tag is .Some(t) {
-        tags.push(t.to_tag())
-    }
-    if f.id3v1_tag is .Some(t) {
-        tags.push(t.to_tag())
-    }
-    audio_metadata.AudioFile.new(.Mpeg, f.properties.to_file_properties(), move tags)
 }
 
 priv const HEADER_MASK: u32 = 0xFFFE_0C00
@@ -349,7 +335,7 @@ priv fn find_last_frame_header(data: [u8], first: FrameHeader, search_end: u64) 
 }
 
 /// Read an MPEG (MP1/MP2/MP3) file from raw bytes.
-pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { audio_metadata.Error } {
+pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> File fails { audio_metadata.Error } {
     let tags = audio_metadata.id3v2.TagMerger {}
     let file = File {}
     let c = audio_metadata.internal.Cursor.new(data)
@@ -416,7 +402,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
 
     // Trailing tags: ID3v1 -> Lyrics3v2 -> APEv2
     let audio_end = data.len()
-    let id3v1_res = audio_metadata.id3v1.find_with_options(data, audio_end, options)?
+    let id3v1_res = audio_metadata.id3v1.find(data, audio_end, options)?
     file.id3v1_tag = id3v1_res.0
     audio_end = id3v1_res.1
 
@@ -433,7 +419,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
 
     if options.properties {
         let .Some(pair) = first_frame else {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mpeg), description: "File contains an invalid frame" }
+            fail audio_metadata.Error.Malformed { message: "MPEG: File contains an invalid frame" }
         }
         let fh = pair.0
         let first_off = pair.1

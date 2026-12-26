@@ -1,0 +1,86 @@
+namespace audio_metadata.flac
+
+/// Parse the contents of a PICTURE block, which Vorbis comments also store as base64.
+pub fn parse_picture(
+    content: [u8],
+    mode: audio_metadata.ReadMode = .BestAttempt
+) -> (audio_metadata.Picture, audio_metadata.PictureInfo) fails { audio_metadata.Error } {
+    let size = content.len()
+    if size < 32 {
+        fail audio_metadata.Error.InvalidPicture
+    }
+    let c = audio_metadata.internal.Cursor.new(content)
+    let pic_ty = c.read_u32_be(content)?
+    size -= 4
+
+    if pic_ty > 255 && mode is .Strict {
+        fail audio_metadata.Error.InvalidPicture
+    }
+
+    let mime_len = c.read_u32_be(content)?.to_u64()
+    size -= 4
+    if mime_len > size {
+        fail audio_metadata.Error.Malformed { message: "FLAC: size does not match the data" }
+    }
+    let mime_slice = c.read_slice(content, mime_len)?
+    let mime_type_str = audio_metadata.internal.utf8_decode(mime_slice)?
+    size -= mime_len
+
+    if size < 4 {
+        fail audio_metadata.Error.InvalidPicture
+    }
+    let desc_len = c.read_u32_be(content)?.to_u64()
+    size -= 4
+
+    let description: Option<str> = .None
+    if desc_len > 0 {
+        if desc_len > size {
+            fail audio_metadata.Error.Malformed { message: "FLAC: size does not match the data" }
+        }
+        let desc_slice = c.read_slice(content, desc_len)?
+        let parsed_desc = try audio_metadata.internal.utf8_decode(desc_slice)
+        match parsed_desc {
+            .Ok(d) => description = .Some(d)
+            .Err(err) => {
+                if mode is .Strict {
+                    fail err
+                }
+            }
+        }
+        size -= desc_len
+    }
+
+    if size < 20 {
+        fail audio_metadata.Error.InvalidPicture
+    }
+    let width = c.read_u32_be(content)?
+    let height = c.read_u32_be(content)?
+    let color_depth = c.read_u32_be(content)?
+    let num_colors = c.read_u32_be(content)?
+    let data_len = c.read_u32_be(content)?.to_u64()
+    size -= 20
+
+    if data_len > size {
+        fail audio_metadata.Error.InvalidPicture
+    }
+    let pic_data = c.read_vec(content, data_len)?
+    let mime_type: Option<audio_metadata.MimeType> = if mime_type_str.is_empty() {
+        .None
+    } else {
+        .Some(audio_metadata.MimeType.from_str(mime_type_str))
+    }
+
+    let picture_type = if pic_ty > 255 {
+        audio_metadata.PictureType.Other
+    } else {
+        audio_metadata.PictureType.from_u8(pic_ty.to_u8())
+    }
+    let pic = audio_metadata.Picture {
+        picture_type,
+        mime_type,
+        description,
+        data: pic_data
+    }
+    let info = audio_metadata.PictureInfo { width, height, color_depth, num_colors }
+    (pic, info)
+}

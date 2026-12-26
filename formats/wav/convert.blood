@@ -1,0 +1,10 @@
+namespace audio_metadata
+
+pub fn Tag.from_riff_info(move source: audio_metadata.wav.RiffInfoList) -> Tag {
+    let tag = Tag.new(.RiffInfo)
+    for entry in source.items {
+        if entry.0 == "IRTD" && push_text_rating(mut tag, .None, entry.1) { continue }
+        tag.push_text(.Custom { name: entry.0.clone() }, entry.1)
+    }
+    tag
+}

@@ -1,18 +1,33 @@
 namespace audio_metadata
 
-/// Detect a container using the default junk scan limit.
-pub fn detect(data: [u8]) -> Option<FileType> {
-    detect_with_limit(data, DEFAULT_MAX_JUNK_BYTES)
+/// Recognize a container from its contents, skipping any tags in front of it.
+///
+/// MPEG and AAC have no signature, so this looks for an audio frame in the next `max_junk_bytes`.
+pub fn detect(data: [u8], max_junk_bytes: u64 = DEFAULT_MAX_JUNK_BYTES) -> Option<FileType> {
+    let (signature, start) = find_signature(data)
+    if signature.is_some() { return signature }
+    check_mpeg_or_aac(data, start?, max_junk_bytes)
 }
 
-/// Detect the audio file type from raw file bytes (handling leading ID3v2/APEv2 tags and junk bytes).
-pub fn detect_with_limit(data: [u8], max_junk_bytes: u64) -> Option<FileType> {
+// A signature is the best evidence of the format, then the file name, then a possible audio frame.
+priv fn resolve_type(data: [u8], hint: Option<FileType>, max_junk_bytes: u64) -> FileType fails { Error } {
+    let (signature, start) = find_signature(data)
+    if signature is .Some(found) { return found }
+    if hint is .Some(named) && !data.is_empty() { return named }
+    if start is .Some(at) {
+        if check_mpeg_or_aac(data, at, max_junk_bytes) is .Some(found) { return found }
+    }
+    fail Error.UnknownFormat
+}
+
+/// Returns the file type, or where the audio starts when nothing there has a signature.
+priv fn find_signature(data: [u8]) -> (Option<FileType>, Option<u64>) {
     if data.is_empty() {
-        return .None
+        return (.None, .None)
     }
     let head_len = if data.len() < 36 { data.len() } else { 36 }
-    if FileType.from_buffer(data[0..head_len]) is .Some(ft) {
-        return .Some(ft)
+    if file_type_at_start(data[0..head_len]) is .Some(ft) {
+        return (.Some(ft), .None)
     }
 
     // Skip any consecutive leading ID3v2 or APEv2 headers
@@ -24,7 +39,7 @@ pub fn detect_with_limit(data: [u8], max_junk_bytes: u64) -> Option<FileType> {
             if inspect_header(rem[0..sub_head]) is .Some(.MaybePrecededById3 { size }) {
                 let advance = 10 + size.to_u64()
                 if advance > data.len() - pos {
-                    return .None
+                    return (.None, .None)
                 }
                 pos += advance
                 continue
@@ -35,7 +50,7 @@ pub fn detect_with_limit(data: [u8], max_junk_bytes: u64) -> Option<FileType> {
             let raw_size = std.bytes.load_u32_le(rem, 12).to_u64()
             let advance = 32 + raw_size
             if advance > data.len() - pos {
-                return .None
+                return (.None, .None)
             }
             pos += advance
             continue
@@ -44,16 +59,16 @@ pub fn detect_with_limit(data: [u8], max_junk_bytes: u64) -> Option<FileType> {
     }
 
     if pos >= data.len() {
-        return .None
+        return (.None, .None)
     }
     if pos > 0 {
         let rem = data[pos..]
         let rem_head = if rem.len() < 36 { rem.len() } else { 36 }
-        if FileType.from_buffer(rem[0..rem_head]) is .Some(ft) {
-            return .Some(ft)
+        if file_type_at_start(rem[0..rem_head]) is .Some(ft) {
+            return (.Some(ft), .None)
         }
     }
-    check_mpeg_or_aac(data, pos, max_junk_bytes)
+    (.None, .Some(pos))
 }
 
 priv fn check_mpeg_or_aac(data: [u8], start: u64, max_junk_bytes: u64) -> Option<FileType> {

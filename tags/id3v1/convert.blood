@@ -1,0 +1,13 @@
+namespace audio_metadata
+
+pub fn Tag.from_id3v1(move source: audio_metadata.id3v1.Tag) -> Tag {
+    let tag = Tag.new(.Id3v1)
+    if source.title is .Some(title) { tag.push_text(.TrackTitle, title) }
+    if source.artist is .Some(artist) { tag.push_text(.TrackArtist, artist) }
+    if source.album is .Some(album) { tag.push_text(.AlbumTitle, album) }
+    if source.year is .Some(year) { tag.push_text(.Year, Timestamp.from_year(year).to_str()) }
+    if source.comment is .Some(comment) { tag.push_text(.Comment, comment) }
+    if source.track_number is .Some(number) { tag.push_text(.TrackNumber, std.text.show(number)) }
+    if source.genre_name() is .Some(genre) { tag.push_text(.Genre, genre) }
+    tag
+}

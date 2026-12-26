@@ -1,77 +1,30 @@
 namespace audio_metadata
 
-/// audio-metadata — audio tag reader and writer and audio properties reader for Blood.
-///
-/// Supports reading tags and audio properties from:
-/// - AAC (ADTS)
-/// - AIFF / AIFC
-/// - APE (Monkey's Audio)
-/// - FLAC
-/// - MP4 / M4A (AAC, ALAC, ALS, FLAC)
-/// - MPEG (MP1 / MP2 / MP3)
-/// - Musepack (SV4–SV8)
-/// - Ogg (Vorbis, Opus, Speex)
-/// - WAV (RIFF)
-/// - WavPack
-///
-/// Supported tag formats:
-/// - ID3v1 / ID3v1.1
-/// - ID3v2.2 / ID3v2.3 / ID3v2.4
-/// - APEv1 / APEv2
-/// - Vorbis Comments
-/// - MP4 iTunes-style ilst
-/// - RIFF INFO
-/// - AIFF Text Chunks
-pub const VERSION: str = "0.1.1"
+/// Read an audio file's properties and tags, recognizing the format from its contents.
+pub fn read(data: [u8], options: ReadOptions = ReadOptions {}) -> AudioFile fails { Error } {
+    read_as(data, resolve_type(data, .None, options.max_junk_bytes)?, options)?
+}
 
-/// Read an audio buffer with an explicit `FileType` and `ReadOptions`.
-pub fn read_as(data: [u8], file_type: FileType, options: ReadOptions) -> AudioFile fails { Error } {
-    let file = match file_type {
-        .Aac => audio_metadata.aac.read(data, options)?.to_audio_file()
-        .Aiff => audio_metadata.aiff.read(data, options)?.to_audio_file()
-        .Ape => audio_metadata.ape.read(data, options)?.to_audio_file()
-        .Flac => audio_metadata.flac.read(data, options)?.to_audio_file()
-        .Mpeg => audio_metadata.mpeg.read(data, options)?.to_audio_file()
-        .Mp4 => audio_metadata.mp4.read(data, options)?.to_audio_file()
-        .Mpc => audio_metadata.mpc.read(data, options)?.to_audio_file()
-        .Opus => audio_metadata.ogg.read_opus(data, options)?.to_audio_file()
-        .Vorbis => audio_metadata.ogg.read_vorbis(data, options)?.to_audio_file()
-        .Speex => audio_metadata.ogg.read_speex(data, options)?.to_audio_file()
-        .Wav => audio_metadata.wav.read(data, options)?.to_audio_file()
-        .WavPack => audio_metadata.wavpack.read(data, options)?.to_audio_file()
+/// Read an audio file whose format is already known.
+pub fn read_as(data: [u8], file_type: FileType, options: ReadOptions = ReadOptions {}) -> AudioFile fails { Error } {
+    match file_type {
+        .Aac => AudioFile.from_aac(audio_metadata.aac.read(data, options)?)
+        .Aiff => AudioFile.from_aiff(audio_metadata.aiff.read(data, options)?)
+        .Ape => AudioFile.from_ape(audio_metadata.ape.read(data, options)?)
+        .Flac => AudioFile.from_flac(audio_metadata.flac.read(data, options)?)
+        .Mpeg => AudioFile.from_mpeg(audio_metadata.mpeg.read(data, options)?)
+        .Mp4 => AudioFile.from_mp4(audio_metadata.mp4.read(data, options)?)
+        .Mpc => AudioFile.from_mpc(audio_metadata.mpc.read(data, options)?)
+        .Opus => AudioFile.from_opus(audio_metadata.ogg.read_opus(data, options)?)
+        .Vorbis => AudioFile.from_vorbis(audio_metadata.ogg.read_vorbis(data, options)?)
+        .Speex => AudioFile.from_speex(audio_metadata.ogg.read_speex(data, options)?)
+        .Wav => AudioFile.from_wav(audio_metadata.wav.read(data, options)?)
+        .WavPack => AudioFile.from_wavpack(audio_metadata.wavpack.read(data, options)?)
     }
-    if !options.properties {
-        file.properties = Properties.empty()
-    }
-    file
 }
 
-/// Read tags and properties from a byte slice by guessing the file format from its contents.
-pub fn read(data: [u8]) -> AudioFile fails { Error } {
-    read_with(data, ReadOptions {})?
-}
-
-/// Read tags and properties from a byte slice with custom `ReadOptions`.
-pub fn read_with(data: [u8], options: ReadOptions) -> AudioFile fails { Error } {
-    let .Some(ft) = detect_with_limit(data, options.max_junk_bytes) else {
-        fail Error.UnknownFormat
-    }
-    read_as(data, ft, options)?
-}
-
-/// Read tags and properties from a file path (infers format from extension, falling back to content sniffing).
-pub fn open(path: str) -> AudioFile needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    open_with(path, ReadOptions {})?
-}
-
-/// Read tags and properties from a file path with custom `ReadOptions`.
-pub fn open_with(path: str, options: ReadOptions) -> AudioFile needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+/// Read the audio file at a path, recognizing the format from its contents or else from its extension.
+pub fn read_file(path: str, options: ReadOptions = ReadOptions {}) -> AudioFile needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let data = std.sys.Fs.read(path)?
-    if FileType.from_path(path) is .Some(ft) {
-        if ft != .Vorbis { return read_as(data, ft, options)? }
-        // An .ogg extension can also contain Opus or Speex.
-        let resolved = detect_with_limit(data, options.max_junk_bytes) ?? ft
-        return read_as(data, resolved, options)?
-    }
-    read_with(data, options)?
+    read_as(data, resolve_type(data, FileType.from_path(path), options.max_junk_bytes)?, options)?
 }

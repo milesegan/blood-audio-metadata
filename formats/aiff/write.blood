@@ -1,11 +1,42 @@
 namespace audio_metadata
 
 priv fn put_aiff_text(mut body: std.bytes.Bytes, t: Tag) fails { Error } {
-    if !t.pictures.is_empty() { fail Error.UnsupportedContent }
+    require_text_only(t)?
     let seen: Set<Key> = Set.new()
+    let stamped = std.bytes.Bytes.new()
+    let used: Vec<u64> = []
     for item in t.items {
-        if item.item_key != .Comment && !seen.insert(item.item_key) { fail Error.UnsupportedContent }
-        let .Some(id) = item.item_key.map_key(.AiffText) else { fail Error.UnsupportedContent }
-        put_chunk(mut body, id, std.bytes.of_str(text_value(item)?), false)?
+        let id = field_name(t, item.key)?
+        let text = text_value(item)?
+        if item.key != .Comment {
+            if !seen.insert(item.key.clone()) { fail repeated(t, item.key) }
+        } else if original_comment(t, text, used) is .Some(at) {
+            if t.native[at] is .Comment { timestamp, marker_id, .. } {
+                if text.len() > std.u16.MAX.to_u64() { fail Error.TooLarge }
+                used.push(at)
+                stamped.push_u32_be(timestamp)
+                stamped.push_u16_be(marker_id)
+                stamped.push_u16_be(text.len().to_u16())
+                stamped.push_str(text)
+                if text.len() % 2 == 1 { stamped.push_byte(0) }
+            }
+            continue
+        }
+        put_chunk(mut body, id, std.bytes.of_str(text), false)?
     }
+    if used.is_empty() { return }
+    let comments = std.bytes.Bytes.new()
+    comments.push_u16_be(used.len().to_u16())
+    comments.push_bytes(stamped)
+    put_chunk(mut body, "COMT", comments, false)?
+}
+
+/// Find a comment that the file stored with a time, so that an unchanged one keeps it.
+priv fn original_comment(t: Tag, text: str, used: Vec<u64>) -> Option<u64> {
+    for i in 0..t.native.len() {
+        if t.native[i] is .Comment { text: original, .. } {
+            if original == text && !used.contains(i) { return .Some(i) }
+        }
+    }
+    .None
 }

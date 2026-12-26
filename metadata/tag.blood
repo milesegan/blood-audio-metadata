@@ -1,233 +1,196 @@
 namespace audio_metadata
 
-/// Text encoding used in ID3v2 frames.
-@derive(Copy, Eq, Hash, Show)
-pub enum TextEncoding {
-    /// ISO-8859-1 (Latin-1)
-    Latin1
-    /// UTF-16 with a byte order mark
-    UTF16
-    /// UTF-16 big endian (no BOM)
-    UTF16BE
-    /// UTF-8
-    UTF8
-}
-
-pub fn TextEncoding.from_u8(byte: u8) -> Option<TextEncoding> {
-    match byte {
-        0 => .Some(.Latin1)
-        1 => .Some(.UTF16)
-        2 => .Some(.UTF16BE)
-        3 => .Some(.UTF8)
-        _ => .None
-    }
-}
-
-pub fn TextEncoding.as_u8(enc: TextEncoding) -> u8 {
-    match enc {
-        .Latin1 => 0
-        .UTF16 => 1
-        .UTF16BE => 2
-        .UTF8 => 3
-    }
-}
-
-/// A format-agnostic metadata tag parsed from an audio file.
+/// The metadata of one tag, in terms shared by every tag type.
+///
+/// A tag read from a file also keeps the fields that have no shared equivalent, such as private ID3v2
+/// frames. Writing the tag puts them back.
 @derive(Eq, Show)
 pub struct Tag {
-    pub tag_type: TagType
+    priv tag_type: TagType
+    priv items: Vec<Item> = []
+    priv native: Vec<Native> = []
     pub pictures: Vec<Picture> = []
-    pub items: Vec<Item> = []
+    pub ratings: Vec<Rating> = []
+}
+
+/// Details of a file's own tag that the shared model has no place for.
+@derive(Eq, Show)
+priv enum Native {
+    /// An ID3v2.4 frame. Three-letter IDs from ID3v2.2 have no equivalent and cannot be written.
+    Frame { id: str, flags: u16, data: Vec<u8> }
+    /// A complete MP4 atom.
+    Atom { data: Vec<u8> }
+    /// The exact stored value of a rating.
+    Rating { rating: Rating, raw: u8 }
+    /// Where and when an AIFF comment was made.
+    Comment { timestamp: u32, marker_id: u16, text: str }
+    /// The vendor string of Vorbis comments, which reads as `EncoderSoftware` but is not a comment.
+    Vendor { text: str }
 }
 
 pub fn Tag.new(tag_type: TagType) -> Tag {
     Tag { tag_type }
 }
 
-pub fn Tag.item_count(t: Tag) -> u64 {
-    t.items.len()
+pub fn Tag.tag_type(t: Tag) -> TagType {
+    t.tag_type
 }
 
-pub fn Tag.picture_count(t: Tag) -> u64 {
-    t.pictures.len()
-}
-
-pub fn Tag.len(t: Tag) -> u64 {
-    t.items.len() + t.pictures.len()
-}
-
-pub fn Tag.is_empty(t: Tag) -> bool {
-    t.items.is_empty() && t.pictures.is_empty()
-}
-
-pub fn Tag.push_item(mut t: Tag, move item: Item) {
-    t.items.push(move item)
-}
-
-pub fn Tag.push_text(mut t: Tag, key: Key, value: str) {
-    t.items.push(Item.text(key, value))
-}
-
-pub fn Tag.push_picture(mut t: Tag, move pic: Picture) {
-    t.pictures.push(move pic)
-}
-
-/// Borrow the first Item matching `key`.
-pub fn Tag.get_view(t: view Tag, key: Key) -> Option<view Item> from { t } {
-    for i in 0..t.items.len() {
-        if t.items[i].item_key == key {
-            return t.items.get_view(i)
-        }
-    }
-    .None
-}
-
-/// Get the first text value matching `key`.
-pub fn Tag.text(t: view Tag, key: Key) -> Option<view str> from { t } {
-    for i in 0..t.items.len() {
-        if t.items[i].item_key == key {
-            if t.items[i].item_value is .Text { value } {
-                return .Some(value)
-            }
-        }
-    }
-    .None
-}
-
-/// Get all text values matching `key`.
-pub fn Tag.texts(t: Tag, key: Key) -> Vec<str> {
-    let out: Vec<str> = []
-    for i in 0..t.items.len() {
-        if t.items[i].item_key == key {
-            if t.items[i].item_value is .Text { value } {
-                out.push(value.clone())
-            }
-        }
-    }
+/// Convert to another tag type, dropping fields that only the old type can store.
+pub fn Tag.with_type(move t: Tag, tag_type: TagType) -> Tag {
+    if t.tag_type == tag_type { return t }
+    t.items.retain { item => !is_vendor(t.native, item) }
+    let Tag { items, pictures, ratings, .. } = move t
+    let out = Tag { tag_type, pictures, ratings }
+    for item in move items { out.push_item(move item) }
     out
 }
 
-/// Borrow the first binary value without converting text.
-pub fn Tag.binary(t: view Tag, key: Key) -> Option<[u8]> from { t } {
-    for item in t.items {
-        if item.item_key == key {
-            if item.item_value is .Binary { value } { return .Some(value.view_of()) }
-        }
-    }
-    .None
-}
-
-/// Copy the first matching value, encoding text and locators as UTF-8.
-pub fn Tag.to_bytes(t: Tag, key: Key) -> Option<Vec<u8>> {
-    let item = t.get_view(key)?
-    match item.item_value {
-        .Binary { value } => .Some(value.clone())
-        .Text { value } | .Locator { value } => .Some(std.bytes.of_str(value))
-    }
-}
-
-/// Accessor: track title.
-pub fn Tag.title(t: view Tag) -> Option<view str> from { t } {
-    t.text(.TrackTitle)
-}
-
-/// Accessor: track artist.
-pub fn Tag.artist(t: view Tag) -> Option<view str> from { t } {
-    t.text(.TrackArtist)
-}
-
-/// Accessor: album title.
-pub fn Tag.album(t: view Tag) -> Option<view str> from { t } {
-    t.text(.AlbumTitle)
-}
-
-/// Accessor: genre.
-pub fn Tag.genre(t: view Tag) -> Option<view str> from { t } {
-    t.text(.Genre)
-}
-
-/// Accessor: comment.
-pub fn Tag.comment(t: view Tag) -> Option<view str> from { t } {
-    t.text(.Comment)
-}
-
-/// Accessor: track number.
-pub fn Tag.track(t: Tag) -> Option<u32> {
-    let s = t.text(.TrackNumber)?
-    audio_metadata.internal.parse_u32_opt(s)
-}
-
-/// Accessor: total track count.
-pub fn Tag.track_total(t: Tag) -> Option<u32> {
-    let s = t.text(.TrackTotal)?
-    audio_metadata.internal.parse_u32_opt(s)
-}
-
-/// Accessor: disc number.
-pub fn Tag.disc(t: Tag) -> Option<u32> {
-    let s = t.text(.DiscNumber)?
-    audio_metadata.internal.parse_u32_opt(s)
-}
-
-/// Accessor: total disc count.
-pub fn Tag.disc_total(t: Tag) -> Option<u32> {
-    let s = t.text(.DiscTotal)?
-    audio_metadata.internal.parse_u32_opt(s)
-}
-
-/// Accessor: recording date parsed as a Timestamp (falls back to Year if absent or unparseable).
-pub fn Tag.date(t: Tag) -> Option<Timestamp> {
-    if t.text(.RecordingDate) is .Some(raw) {
-        let parsed = try Timestamp.parse(raw, .Relaxed)
-        if parsed is .Ok(.Some(ts)) {
-            return .Some(ts)
-        }
-    }
-    let year_raw = t.text(.Year)?
-    let parsed_year = try Timestamp.parse(year_raw, .Relaxed)
-    match parsed_year {
-        .Ok(opt) => opt
-        .Err(_) => .None
-    }
-}
-
-/// Accessor: 4-digit year from `date()`.
-pub fn Tag.year(t: Tag) -> Option<u32> {
-    let ts = t.date()?
-    .Some(ts.year.to_u32())
-}
-
-/// Accessor: all parsed Popularimeter ratings.
-pub fn Tag.ratings(t: Tag) -> Vec<Popularimeter> {
-    let out: Vec<Popularimeter> = []
-    let raw = t.texts(.Popularimeter)
-    for i in 0..raw.len() {
-        if Popularimeter.from_str(raw[i]) is .Some(p) {
-            out.push(p)
-        }
-    }
-    out
-}
-
-/// Return true if the tag contains an item with the given key.
-pub fn Tag.contains(t: Tag, key: Key) -> bool {
-    for i in 0..t.items.len() {
-        if t.items[i].item_key == key {
-            return true
-        }
+/// Whether an item only repeats the vendor string.
+priv fn is_vendor(native: [Native], item: Item) -> bool {
+    if item.key != .EncoderSoftware { return false }
+    for entry in native {
+        if entry is .Vendor { text } { return item.value == .Text { value: text.clone() } }
     }
     false
 }
 
-/// Remove every value of a key, retaining the order of the other items.
-pub fn Tag.remove(mut t: Tag, key: Key) {
-    t.items.retain { item => item.item_key != key }
+/// True when writing the tag would store nothing, which removes it from the file.
+pub fn Tag.is_empty(t: Tag) -> bool {
+    for entry in t.native {
+        if entry is .Frame { .. } | .Atom { .. } { return false }
+    }
+    t.items.is_empty() && t.pictures.is_empty() && t.ratings.is_empty()
 }
 
-/// Replace all existing values for a key with one text value.
+/// Remove everything, including fields kept from the file that the tag was read from.
+pub fn Tag.clear(mut t: Tag) {
+    t.items.clear()
+    t.native.clear()
+    t.pictures.clear()
+    t.ratings.clear()
+}
+
+/// Every keyed value in file order. Pictures and ratings have their own fields.
+pub fn Tag.items(t: Tag) -> [Item] {
+    t.items.view_of()
+}
+
+/// Append an item, keeping the existing values of its key.
+pub fn Tag.push_item(mut t: Tag, move item: Item) {
+    if item.key is .Custom { .. } { item.key = resolve_key(t.tag_type, item.key) }
+    t.items.push(move item)
+}
+
+/// Append a text value, keeping the existing values of its key.
+pub fn Tag.push_text(mut t: Tag, key: Key, value: str) {
+    t.push_item(Item.text(key, value))
+}
+
+/// Replace every value of a key with one text value.
 pub fn Tag.set_text(mut t: Tag, key: Key, value: str) {
     t.remove(key)
     t.push_text(key, value)
+}
+
+/// Remove every value of a key, keeping the other items in order.
+pub fn Tag.remove(mut t: Tag, key: Key) {
+    let resolved = resolve_key(t.tag_type, key)
+    t.items.retain { item => !same_key(item.key, resolved) }
+}
+
+pub fn Tag.contains(t: Tag, key: Key) -> bool {
+    t.get_view(key).is_some()
+}
+
+/// Borrow the first item with this key.
+pub fn Tag.get_view(t: view Tag, key: Key) -> Option<view Item> from { t } {
+    let resolved = resolve_key(t.tag_type, key)
+    for i in 0..t.items.len() {
+        if same_key(t.items[i].key, resolved) { return t.items.get_view(i) }
+    }
+    .None
+}
+
+/// Borrow the first text value of a key.
+pub fn Tag.text(t: view Tag, key: Key) -> Option<view str> from { t } {
+    text_at(t, find_text(t, key))
+}
+
+priv fn find_text(t: Tag, key: Key) -> Option<u64> {
+    let resolved = resolve_key(t.tag_type, key)
+    for i in 0..t.items.len() {
+        if t.items[i].value is .Text { .. } && same_key(t.items[i].key, resolved) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn text_at(t: view Tag, at: Option<u64>) -> Option<view str> from { t } {
+    t.items.get_view(at?)?.value.text()
+}
+
+/// Copy every text value of a key.
+pub fn Tag.texts(t: Tag, key: Key) -> Vec<str> {
+    let resolved = resolve_key(t.tag_type, key)
+    let out: Vec<str> = []
+    for item in t.items {
+        if same_key(item.key, resolved) {
+            if item.value is .Text { value } { out.push(value.clone()) }
+        }
+    }
+    out
+}
+
+pub fn Tag.title(t: view Tag) -> Option<view str> from { t } {
+    text_at(t, find_text(t, .TrackTitle))
+}
+
+pub fn Tag.artist(t: view Tag) -> Option<view str> from { t } {
+    text_at(t, find_text(t, .TrackArtist))
+}
+
+pub fn Tag.album(t: view Tag) -> Option<view str> from { t } {
+    text_at(t, find_text(t, .AlbumTitle))
+}
+
+pub fn Tag.genre(t: view Tag) -> Option<view str> from { t } {
+    text_at(t, find_text(t, .Genre))
+}
+
+pub fn Tag.comment(t: view Tag) -> Option<view str> from { t } {
+    text_at(t, find_text(t, .Comment))
+}
+
+pub fn Tag.track(t: Tag) -> Option<u32> {
+    audio_metadata.internal.parse_u32_opt(t.text(.TrackNumber)?)
+}
+
+pub fn Tag.track_total(t: Tag) -> Option<u32> {
+    audio_metadata.internal.parse_u32_opt(t.text(.TrackTotal)?)
+}
+
+pub fn Tag.disc(t: Tag) -> Option<u32> {
+    audio_metadata.internal.parse_u32_opt(t.text(.DiscNumber)?)
+}
+
+pub fn Tag.disc_total(t: Tag) -> Option<u32> {
+    audio_metadata.internal.parse_u32_opt(t.text(.DiscTotal)?)
+}
+
+/// The recording date, or the separate year when there is no valid date.
+pub fn Tag.date(t: Tag) -> Option<Timestamp> {
+    for key in [Key.RecordingDate, Key.Year] {
+        if t.text(key) is .Some(raw) {
+            let parsed: Option<Timestamp> = try Timestamp.parse(raw)
+            if parsed.is_some() { return parsed }
+        }
+    }
+    .None
+}
+
+/// The year of `date()`.
+pub fn Tag.year(t: Tag) -> Option<Year> {
+    .Some(t.date()?.year)
 }
 
 pub fn Tag.set_title(mut t: Tag, value: str) {
@@ -266,18 +229,13 @@ pub fn Tag.set_disc_total(mut t: Tag, value: u32) {
     t.set_text(.DiscTotal, std.text.show(value))
 }
 
-/// Replace the recording date and clear any fallback year.
-pub fn Tag.set_date(mut t: Tag, date: Timestamp) fails { Error } {
-    date.verify()?
+/// Replace the recording date and any separate year.
+pub fn Tag.set_date(mut t: Tag, date: Timestamp) {
     t.remove(.Year)
     t.set_text(.RecordingDate, date.to_str())
 }
 
-/// Replace the recording date with a year of precision.
-pub fn Tag.set_year(mut t: Tag, year: u32) fails { Error } {
-    if year > 9999 { fail Error.BadTimestamp { message: "Year exceeds four digits" } }
-    let .Some(value) = Year.check(year.to_u16()) else {
-        fail Error.BadTimestamp { message: "Invalid year" }
-    }
-    t.set_date(Timestamp { year: value })?
+/// Replace the whole recording date with a year.
+pub fn Tag.set_year(mut t: Tag, year: Year) {
+    t.set_date(Timestamp.from_year(year))
 }

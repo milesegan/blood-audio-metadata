@@ -1,6 +1,6 @@
 # blood-audio-metadata
 
-A library for reading audio properties and reading, writing, and removing tags in [Blood](https://github.com/anomalyco/blood) (package name: `audio-metadata`, namespace: `audio_metadata`).
+A library for reading audio properties and reading, writing, and removing tags in [Blood](https://github.com/anomalyco/blood) (package and namespace: `audio_metadata`).
 
 > **Attribution:** This library is a Blood port of [lofty-rs](https://github.com/Serial-ATA/lofty-rs).
 
@@ -23,81 +23,114 @@ A library for reading audio properties and reading, writing, and removing tags i
 
 All listed combinations support writing except legacy ID3v2 on APE, FLAC, and Musepack, and ID3v1 on Musepack. These can be read and removed. Check `file_type.tag_support(tag_type).is_writable()` before adding a tag.
 
+## Installation
+
+```sh
+blood pkg add https://github.com/milesegan/blood-audio-metadata.git --name=audio_metadata --branch=main --caps=.Fs
+```
+
+The `.Fs` capability is for the functions that take a path.
+
 ## Usage
 
-### Reading from a file path
+Each operation takes bytes, and has a `_file` form that takes a path:
+
+| Bytes | Path | Purpose |
+|---|---|---|
+| `read(data)` | `read_file(path)` | Read properties and tags |
+| `edit(data) { tag => .. }` | `edit_file(path) { tag => .. }` | Change some fields and keep the rest |
+| `tag.write(data)` | `tag.write_file(path)` | Replace a whole tag |
+| `remove_tag(data, tag_type)` | `remove_tag_file(path, tag_type)` | Remove a tag |
+
+### Reading
 
 ```blood
-let file = audio_metadata.open("song.flac")?
-let props = file.properties
+let file = audio_metadata.read_file("song.flac")?
+let rate = file.properties.sample_rate
 
 if file.primary_tag() is .Some(tag) {
     let title = tag.title()
-    let artist = tag.artist()
-    let album = tag.album()
-    let track = tag.track()
+    let composer = tag.text(.Composer)
+    let artists = tag.texts(.TrackArtist)
     let year = tag.year()
 }
 ```
 
-Text accessors such as `title()` and `text(.Composer)` return `Option<view str>`. Use `.to_owned()` on the unwrapped view to keep a string after the tag changes. `texts(key)` collects owned strings. `binary(key)` borrows the first binary value, while `to_bytes(key)` copies the first value, encoding text and locators as UTF-8.
+Properties are `Option`s, and `.None` when the file does not state them. `title()` and `text(key)` borrow the first value from the tag, so use `.to_owned()` to keep one after the tag changes. `texts(key)` copies every value. `items()` lists all keyed values, including URLs and binary data. Pictures and ratings are in `tag.pictures` and `tag.ratings`.
 
-### Reading from bytes with content-based detection
+Give options as labels:
 
 ```blood
-let file = audio_metadata.read(raw_bytes)?
+let file = audio_metadata.read_file("track.mp3", pictures: false, mode: .Strict)?
 ```
 
-Both readers return an `AudioFile` with `Properties` and tags. Use `open_with(path, options)` or `read_with(bytes, options)` for custom settings. For a known container, use `read_as(bytes, .Mpeg, options)`. To identify the format alone, use `detect(bytes)` or `detect_with_limit(bytes, max_junk_bytes)`. Path reads use the extension when available and inspect the content for ambiguous Ogg files.
+The format comes from the file's contents. The path functions use the extension when the contents have no signature. If you already know the format, call `read_as(data, file_type)`. To identify a format without reading the file, call `detect(data)`.
 
-### Editing and saving tags
-
-Use `edit` to update the primary tag or create it if missing. Use `edit_as` to select a specific writable tag type.
+### Editing
 
 ```blood
-audio_metadata.edit("song.flac") { tag =>
+audio_metadata.edit_file("song.flac") { tag =>
     tag.set_title("New title")
-    tag.set_artist("New artist")
     tag.set_track(3)
-    tag.set_year(2024)?
+    tag.set_year(2024)
+    tag.set_text(.Custom { name: "MY_FIELD" }, "value")
     tag.remove(.Comment)
 }?
 
-audio_metadata.edit_as("song.mp3", .Id3v1) { tag =>
+audio_metadata.edit_file_as("song.mp3", .Id3v1) { tag =>
     tag.set_title("Legacy title")
 }?
 ```
 
-An edit reads the file once, detects the container from its bytes with the extension as a fallback, and passes a mutable tag to the callback. Edits use strict parsing to avoid overwriting metadata skipped by a best-effort read. A file that opens successfully may therefore fail to edit. A callback failure propagates to the caller. Failed callbacks, encoding errors, and unchanged tags leave the original bytes untouched. Changing `tag.tag_type` inside the callback fails with `ChangedTagType`.
+`edit` and `edit_file` change the file type's primary tag, or create it. The `_as` forms choose another tag type. An edit keeps every field that you do not touch, including private ID3v2 frames and unknown MP4 atoms. To make sure of that, it reads the tag in `.Strict` mode, so a damaged file that `read` accepts can fail to edit.
 
-Use `set_album`, `set_genre`, `set_comment`, `set_track_total`, `set_disc`, and `set_disc_total` for other common fields. `set_date(timestamp)?` validates the timestamp before it replaces the recording date and clears any separate year. `set_year(year)?` replaces the whole date with a four-digit year and rejects values above 9999.
+A failure in the callback reaches the caller. When anything fails, or the callback changes nothing, the file stays as it was. Otherwise the whole file is replaced atomically. Symlinks are refused, and other hard links keep the old contents.
 
-`set_text` replaces every value for a key. Use `push_text` to append a value and `push_picture` to add artwork. For an independently constructed tag, `tag.save(path)?` replaces the selected tag in a file. To keep an owned copy of an existing tag, use `.to_owned()` on the view returned by `primary_tag()` after unwrapping it.
+`set_text` replaces every value of a key, and `push_text` adds one.
 
-Path operations require `std.sys.Fs`. Saving reads the entire file and atomically replaces the regular file at that path using a sibling temporary file. Symlinks are rejected. Other hard links still point to the previous file.
+### Custom fields
 
-### Writing and removing tags in memory
+`.Custom` names a field that has no shared key. It works for ID3v2 `TXXX` frames, Vorbis comments, APE items, RIFF INFO IDs and iTunes freeform atoms. Letter case is ignored. A name that does have a shared key becomes that key, so `.Custom { name: "TITLE" }` in a Vorbis comment is the same as `.TrackTitle`.
+
+### Dates and ratings
+
+These types cannot hold invalid values, so setting them cannot fail:
+
+```blood
+tag.set_date(audio_metadata.Timestamp.from_date(2024, 6, 3)?)
+tag.ratings.push(audio_metadata.Rating { email: .Some("me@example.org"), stars: .Some(4) })
+```
+
+`Year` is at most 9999 and `Stars` is 1 to 5. For a number known only at run time, use `Year.check(n)` or `Stars.check(n)`, which return an `Option`. `Timestamp.from_date` fails for a day that the month does not have.
+
+### Replacing a whole tag
 
 ```blood
 let tag = audio_metadata.Tag.new(.Id3v2)
 tag.set_title("First track")
 tag.set_track(1)
-tag.set_track_total(12)
 let updated = tag.write(mp3_bytes)?
-let without_legacy = audio_metadata.TagType.Id3v1.remove_from_bytes(updated)?
+let smaller = audio_metadata.remove_tag(updated, .Id3v1)?
 ```
 
-Use `tag.write_as(data, file_type)` for an explicit container and `TagType.remove_from_path(path)` on a specific tag type for file removal. An empty tag also removes that type. Ogg retains its mandatory vendor packet.
+`write` replaces the tag of the same type and keeps tags of other types. Writing an empty tag removes it, except that Ogg keeps its required vendor text. `tag.with_type(tag_type)` converts a tag so that you can copy it to another format.
 
-Each write replaces the **entire selected tag** and keeps other tag types. Fields the generic reader cannot represent, and artwork skipped by parse options, will be lost when replacing that tag. Writers emit ID3v2.4, APEv2, or the container's native metadata. ID3v1 uses fixed-width Latin-1 fields and truncates long text. MP4 writing supports unfragmented files with iTunes metadata. Replacing or removing an APE tag with read-only items returns an error. Duplicate values that conflict in a single-value field may also return an error.
+The writers have these limits:
+
+- ID3v2 tags are written as version 2.4, and APE tags as version 2.
+- ID3v1 cuts long text to its fixed fields and holds only Latin-1. An edit drops a genre number that has no name.
+- MP4 files must be unfragmented and use iTunes metadata.
+- FLAC and Ogg picture dimensions are read from the image again, and written as zero unless it is a PNG or JPEG.
+- ID3v2.2 frames that have no version 2.4 equivalent stop an edit instead of being lost.
+- APE tags with read-only items are refused.
 
 ### Handling failures
 
-In-memory operations can fail with `audio_metadata.Error`. Path operations also propagate `std.sys.IoError` unchanged. Match the failure directly and propagate other cases with `_ => ?`.
+Functions on bytes fail with `audio_metadata.Error`. Path functions also pass on `std.sys.IoError`.
 
 ```blood
 let recognized = try {
-    let _ = audio_metadata.open(path)?
+    let _ = audio_metadata.read_file(path)?
     true
 } catch {
     audio_metadata.Error.UnknownFormat => false
@@ -105,26 +138,16 @@ let recognized = try {
 }
 ```
 
-`UnsupportedTag` carries the file and tag types for an unsupported combination. `UnsupportedContent` means the writer cannot represent or replace the supplied content.
-
-### Custom parse options
-
-```blood
-let opts = audio_metadata.ReadOptions {
-    properties: false,
-    cover_art: false,
-    mode: .Strict,
-}
-let file = audio_metadata.open_with("track.mp3", opts)?
-```
+`UnsupportedTag` means that the format cannot store that type of tag. `UnsupportedContent` means that the tag type cannot store one of the values, and says which.
 
 ### Format-specific readers
 
-Each container format lives in a flat, non-stuttering namespace (`audio_metadata.<format>.File`, `.Properties`, `.read`; `audio_metadata.ogg` groups Vorbis, Opus, and Speex via `read_vorbis`, `read_opus`, and `read_speex`):
+Each format has its own namespace with a `File`, its `Properties` and `read`. `audio_metadata.ogg` has `read_vorbis`, `read_opus` and `read_speex` instead. Use these for native frames, atoms and codec details, and convert the result when you want the shared model:
 
 ```blood
-let flac = audio_metadata.flac.read(raw_bytes, audio_metadata.ReadOptions {})?
-let wav = audio_metadata.wav.read(wav_bytes, audio_metadata.ReadOptions {})?
+let mp3 = audio_metadata.mpeg.read(data)?
+let layer = mp3.properties.layer
+let file = audio_metadata.AudioFile.from_mpeg(move mp3)
 ```
 
 ## API and layout
@@ -133,11 +156,11 @@ Start with the `audio_metadata` namespace for reading files, editing tags, and s
 
 | Location | Responsibility |
 |---|---|
-| `lib.blood`, `write.blood` | Public read and write entry points, format dispatch, and atomic saves |
+| `lib.blood`, `write.blood` | Public read, edit and write entry points, format dispatch, and atomic saves |
 | `file.blood`, `probe.blood`, `properties.blood`, `options.blood`, `error.blood` | File types, detection, audio properties, parse options, and errors |
 | `metadata/` | Generic tags, items, field mappings, pictures, timestamps, and ratings |
 | `formats/` | Container readers, audio properties, and file rewriting. WAV and AIFF share chunk handling in `chunks.blood`. Formats with leading or trailing tags share `stream.blood`. |
-| `tags/` | Readers and encoders for ID3v1, ID3v2, APE, MP4 ilst, and Vorbis comments |
+| `tags/` | Readers, conversions and encoders for ID3v1, ID3v2, APE, MP4 ilst, and Vorbis comments |
 | `internal/` | Byte cursors, text decoding, arithmetic, and Lyrics3 detection |
 | `tests/` | Per-format reading, writing, and regression tests, shared fixture helpers, and cross-format tests |
 
@@ -147,7 +170,7 @@ For example, `tags/mp4_ilst/write.blood` encodes the metadata. `formats/mp4/writ
 
 Run `make check` from the package root (requires Blood and Python 3). This is the default verification command. It runs the compiler checks, lint with naming checks enabled, and the test suite with both guard orientations. Any compiler or lint warning fails the command.
 
-Blood 0.0.23 runs lint separately from `blood check`. Use `make check` for the complete warning policy. The library has no ambient host capabilities. Callers supply filesystem access for path reads and writes, and tests have filesystem access for fixtures.
+Blood 0.0.23 runs lint separately from `blood check`. Use `make check` for the complete warning policy. The path functions need `std.sys.Fs` from the caller. Nothing else touches the host.
 
 ## Credits
 

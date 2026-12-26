@@ -5,12 +5,12 @@ priv fn after_id3(data: [u8], start: u64) -> u64 fails { Error } {
     while c.remaining() >= 3 && std.bytes.eq(data[c.pos..c.pos + 3], b"ID3") {
         let start_pos = c.pos
         let h = audio_metadata.id3v2.read_header(mut c, data, false)?
-        if (std.bytes.load_u32_be(data, start_pos + 6) & 0x8080_8080) != 0 { fail Error.FakeTag }
+        if (std.bytes.load_u32_be(data, start_pos + 6) & 0x8080_8080) != 0 { fail Error.Malformed { message: "ID3v2: invalid tag header" } }
         c.skip(h.size.to_u64())?
         if h.flags.footer {
             let footer = c.read_slice(data, 10)?
             if !std.bytes.eq(footer[..3], b"3DI") || !std.bytes.eq(footer[3..], data[start_pos + 3..start_pos + 10]) {
-                fail Error.FakeTag
+                fail Error.Malformed { message: "ID3v2: invalid tag header" }
             }
         }
     }
@@ -18,25 +18,42 @@ priv fn after_id3(data: [u8], start: u64) -> u64 fails { Error } {
 }
 
 priv fn sync_size(mut out: std.bytes.Bytes, n: u64) fails { Error } {
-    if n > 0x0FFF_FFFF { fail Error.TooMuchData }
+    if n > 0x0FFF_FFFF { fail Error.TooLarge }
     out.push_byte((n >> 21).to_u8())
     out.push_byte(((n >> 14) & 127).to_u8())
     out.push_byte(((n >> 7) & 127).to_u8())
     out.push_byte((n & 127).to_u8())
 }
 
-priv fn put_frame(mut out: std.bytes.Bytes, id: str, payload: [u8]) fails { Error } {
+priv fn put_frame(mut out: std.bytes.Bytes, id: str, payload: [u8], flags: u16 = 0) fails { Error } {
     out.push_str(id)
     sync_size(mut out, payload.len())?
-    out.push_u16_be(0)
+    out.push_u16_be(flags)
     out.push_bytes(payload)
 }
 
 priv fn put_credit(mut body: std.bytes.Bytes, role: str, name: str) {
-    if body.is_empty() { body.push_byte(3) } else { body.push_byte(0) }
+    if body.is_empty() { body.push_byte(UTF8_ENCODING) } else { body.push_byte(0) }
     body.push_str(role)
     body.push_byte(0)
     body.push_str(name)
+}
+
+/// Whether a key needs a `TXXX` or `WXXX` frame, whose description names the field.
+priv fn is_user_defined(key: Key, name: str) -> bool {
+    key is .Custom { .. } || name.len() != 4 || name == "WORK" || name == "PCST"
+}
+
+priv fn put_url(mut out: std.bytes.Bytes, url: str) fails { Error } {
+    if url.is_empty() { fail Error.InvalidText { message: "The URL is empty" } }
+    put_latin1(mut out, url)?
+}
+
+priv fn put_latin1(mut out: std.bytes.Bytes, s: str) fails { Error } {
+    for ch in s.chars() {
+        if ch == 0 || ch > 255 { fail Error.InvalidText { message: "Expected Latin-1 text" } }
+        out.push_byte(ch.to_u8())
+    }
 }
 
 priv fn put_id3v2(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
@@ -45,89 +62,102 @@ priv fn put_id3v2(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
     let involved = std.bytes.Bytes.new()
     let credits = std.bytes.Bytes.new()
     let languages: Set<(str, u32, str)> = Set.new()
-    let owners: Set<str> = Set.new()
+    let links: Set<str> = Set.new()
     for item in frame_items(t)? {
-        let role = match item.item_key {
-            .Producer => "producer"
-            .Arranger => "arranger"
-            .Engineer => "engineer"
-            .MixDj => "DJ-mix"
-            .MixEngineer => "mix"
-            _ => ""
-        }
-        if !role.is_empty() {
-            put_credit(mut involved, role, text_value(item)?)
-            continue
-        }
-        if item.item_key == .MusicianCredits {
-            put_credit(mut credits, item.description, text_value(item)?)
-            continue
-        }
-        if item.item_key == .MusicBrainzRecordingId {
-            let identifier = std.bytes.Bytes.new()
-            identifier.push_str(audio_metadata.id3v2.MUSICBRAINZ_UFID_OWNER)
-            identifier.push_byte(0)
-            identifier.push_str(text_value(item)?)
-            put_frame(mut frames, "UFID", identifier)?
-            continue
-        }
-        let .Some(id) = item.item_key.map_key(.Id3v2) else { fail Error.UnsupportedContent }
         let value = text_value(item)?
+        if role_for_key(item.key) is .Some(role) {
+            put_credit(mut involved, role, value)
+            continue
+        }
+        if item.key == .MusicianCredits {
+            put_credit(mut credits, item.description, value)
+            continue
+        }
         let body = std.bytes.Bytes.new()
+        if item.key == .MusicBrainzRecordingId {
+            put_latin1(mut body, MUSICBRAINZ_UFID_OWNER)?
+            body.push_byte(0)
+            put_latin1(mut body, value)?
+            put_frame(mut frames, "UFID", body)?
+            continue
+        }
+        let id = field_name(t, item.key)?
+        if is_user_defined(item.key, id) {
+            if id.is_empty() || id.contains("\0") { fail unsupported(t, "a field with this name") }
+            body.push_byte(UTF8_ENCODING)
+            body.push_str(id)
+            body.push_byte(0)
+            if item.value is .Locator { .. } {
+                if !links.insert(id.clone()) { fail repeated(t, item.key) }
+                put_url(mut body, value)?
+                put_frame(mut frames, "WXXX", body)?
+            } else {
+                body.push_str(value)
+                put_frame(mut frames, "TXXX", body)?
+            }
+            continue
+        }
+        if id.starts_with("W") {
+            put_url(mut body, value)?
+            put_frame(mut frames, id, body)?
+            continue
+        }
         if id == "TDRC" || id == "TDRL" || id == "TDOR" || id == "TDEN" || id == "TDTG" {
             let _ = Timestamp.parse(value, .Strict)?
         }
-        if id == "POPM" {
-            let .Some(p) = Popularimeter.from_str(value) else { fail Error.InvalidText { message: "Invalid rating" } }
-            if !owners.insert(p.email.clone().unwrap_or("")) { fail Error.UnsupportedContent }
-            if p.email is .Some(email) {
-                for ch in email.chars() {
-                    if ch == 0 || ch > 255 { fail Error.InvalidText { message: "Expected Latin-1 rating owner" } }
-                    body.push_byte(ch.to_u8())
-                }
+        body.push_byte(UTF8_ENCODING)
+        if id == "COMM" || id == "USLT" {
+            if item.description.contains("\0") {
+                fail Error.InvalidText { message: "A description cannot contain zero bytes" }
             }
+            if !languages.insert((id.clone(), std.bytes.load_u24_be(item.language, 0), item.description.clone())) { fail repeated(t, item.key) }
+            body.push_bytes(item.language)
+            body.push_str(item.description)
             body.push_byte(0)
-            body.push_byte(rating_byte(p, .Id3v2))
-            if p.play_counter > std.u32.MAX.to_u64() { body.push_u64_be(p.play_counter) }
-            else { body.push_u32_be(p.play_counter.to_u32()) }
-        } else if id.starts_with("W") && id.len() == 4 && id != "WORK" {
-            if value.is_empty() || value.contains("\0") { fail Error.InvalidText { message: "Invalid URL" } }
-            for ch in value.chars() {
-                if ch > 255 { fail Error.InvalidText { message: "Expected Latin-1 URL" } }
-                body.push_byte(ch.to_u8())
-            }
-        } else {
-            body.push_byte(3)
-            if id == "COMM" || id == "USLT" {
-                if item.description.contains("\0") || !languages.insert((id.clone(), std.bytes.load_u24_be(item.lang, 0), item.description.clone())) {
-                    fail Error.InvalidText { message: "Invalid or duplicate language frame descriptor" }
-                }
-                body.push_bytes(item.lang)
-                body.push_str(item.description)
-                body.push_byte(0)
-            } else if id.len() != 4 || id == "WORK" || id == "PCST" {
-                body.push_str(id)
-                body.push_byte(0)
-                id = "TXXX"
-            }
-            body.push_str(value)
         }
+        body.push_str(value)
         put_frame(mut frames, id, body)?
+    }
+    let owners: Set<str> = Set.new()
+    for rating in t.ratings {
+        let email = rating.email.clone() ?? ""
+        let body = std.bytes.Bytes.new()
+        put_latin1(mut body, email)?
+        if !owners.insert(move email) { fail unsupported(t, "two ratings with the same email") }
+        body.push_byte(0)
+        body.push_byte(raw_rating(t, rating))
+        if rating.play_count > std.u32.MAX.to_u64() { body.push_u64_be(rating.play_count) }
+        else { body.push_u32_be(rating.play_count.to_u32()) }
+        put_frame(mut frames, "POPM", body)?
+    }
+    for entry in t.native {
+        if entry is .Frame { id, flags, data } {
+            if id == "TIPL" && flags == 0 {
+                // A tag holds one list of people, each entry of which starts with a zero byte or the encoding.
+                if involved.is_empty() { involved.push_bytes(data) } else {
+                    involved.push_byte(0)
+                    involved.push_bytes(data[1..])
+                }
+                continue
+            }
+            if id.len() != 4 { fail unsupported(t, "the obsolete frame $id") }
+            put_frame(mut frames, id, data, flags)?
+        }
     }
     if !involved.is_empty() { put_frame(mut frames, "TIPL", involved)? }
     if !credits.is_empty() { put_frame(mut frames, "TMCL", credits)? }
     let pictures: Set<(PictureType, str)> = Set.new()
     for pic in t.pictures {
         let desc = pic.description.clone().unwrap_or("")
-        let mime = picture_mime(pic)?.as_str()
-        if desc.contains("\0") || mime.contains("\0") || !pictures.insert((pic.pic_type, desc.clone())) {
+        let mime = picture_mime(pic)?
+        if desc.contains("\0") || mime.as_str().contains("\0") || !pictures.insert((pic.picture_type, desc.clone())) {
             fail Error.InvalidPicture
         }
         let body = std.bytes.Bytes.new()
-        body.push_byte(3)
-        body.push_str(mime)
+        body.push_byte(UTF8_ENCODING)
+        body.push_str(mime.as_str())
         body.push_byte(0)
-        body.push_byte(pic.pic_type.as_u8())
+        body.push_byte(pic.picture_type.to_u8())
         body.push_str(desc)
         body.push_byte(0)
         body.push_bytes(pic.data)

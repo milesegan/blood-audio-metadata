@@ -33,7 +33,7 @@ test "legacy Musepack detection works after ID3 and rejects unrelated data" {
         let file = read(bytes.view_of())?
         assert file.file_type == .Mpc
         assert file.properties.duration_ms() == 26347
-        assert FileType.from_buffer(bytes.view_of()[31..]) == .Some(.Mpc)
+        assert file_type_at_start(bytes.view_of()[31..]) == .Some(.Mpc)
         let legacy = std.bytes.Bytes.new()
         legacy.push_u32_le((4 << 11) | 1)
         legacy.push_u32_le(12 << 16)
@@ -44,7 +44,7 @@ test "legacy Musepack detection works after ID3 and rejects unrelated data" {
         assert read(sv6.view_of())?.file_type == .Mpc
         let noise: Vec<u8> = Vec.filled(32, 0)
         noise[1] = 0x28
-        assert FileType.from_buffer(noise.view_of()).is_none()
+        assert file_type_at_start(noise.view_of()).is_none()
     }
 }
 
@@ -61,7 +61,7 @@ test "write rejects legacy Musepack ID3 tags but permits removal" {
             tag.push_text(.TrackTitle, "Title")
             let rejected = try tag.write(bytes)
             assert rejected == .Err(Error.UnsupportedTag { file_type: .Mpc, tag_type: tag.tag_type })
-            let stripped = read(kind.remove_from_bytes(bytes)?)?
+            let stripped = read(remove_tag(bytes, kind)?)?
             assert !stripped.has_tag(kind)
             assert stripped.has_tag(.Ape)
         }

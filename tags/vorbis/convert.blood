@@ -1,0 +1,20 @@
+namespace audio_metadata
+
+pub fn Tag.from_vorbis_comments(move source: audio_metadata.ogg.VorbisComments) -> Tag {
+    let tag = Tag.new(.VorbisComments)
+    for entry in source.items {
+        let (name, value) = entry
+        let upper = audio_metadata.internal.ascii_to_upper(name)
+        let email: Option<str> = if upper.starts_with("RATING:") && name.len() > 7 { .Some(name[7..].clone()) } else { .None }
+        if upper == "RATING" || upper.starts_with("RATING:") {
+            if push_text_rating(mut tag, email, value) { continue }
+        }
+        tag.push_text(.Custom { name: name.clone() }, value)
+    }
+    if !source.vendor.is_empty() && !tag.contains(.EncoderSoftware) {
+        tag.push_text(.EncoderSoftware, source.vendor)
+        tag.native.push(.Vendor { text: source.vendor.clone() })
+    }
+    for entry in move source.pictures { tag.pictures.push(entry.0) }
+    tag
+}

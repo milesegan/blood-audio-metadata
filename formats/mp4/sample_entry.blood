@@ -271,7 +271,7 @@ priv fn parse_flac_entry(
     }
     let dc = audio_metadata.internal.Cursor.at(data, dfla.start + dfla.header_size())
     if dfla.end() - dc.pos < 26 {
-        if parse_mode is .Strict { fail audio_metadata.Error.SizeMismatch }
+        if parse_mode is .Strict { fail audio_metadata.Error.Malformed { message: "MP4: size does not match the data" } }
         return
     }
     // Version (1) + Flags (3) + FLAC metadata block header (4)
@@ -279,7 +279,7 @@ priv fn parse_flac_entry(
     let block_hdr = dc.read_u32_be(data)?
     let block_len = (block_hdr & 0xFFFFFF).to_u64()
     if parse_mode is .Strict && (block_len != 34 || dc.pos + block_len > dfla.end()) {
-        fail audio_metadata.Error.SizeMismatch
+        fail audio_metadata.Error.Malformed { message: "MP4: size does not match the data" }
     }
     if block_len >= 18 && dc.pos + block_len <= dfla.end() {
         let si_slice = dc.read_slice(data, block_len)?

@@ -11,14 +11,14 @@ pub struct OpusProperties {
     pub input_sample_rate: u32 = 0
 }
 
-pub fn OpusProperties.to_file_properties(p: OpusProperties) -> audio_metadata.Properties {
+pub fn OpusProperties.to_properties(p: OpusProperties) -> audio_metadata.Properties {
     audio_metadata.Properties {
         duration: p.duration,
-        overall_bitrate: .Some(p.overall_bitrate),
-        audio_bitrate: .Some(p.audio_bitrate),
-        sample_rate: .Some(p.input_sample_rate),
+        overall_bitrate: audio_metadata.internal.known_u32(p.overall_bitrate),
+        audio_bitrate: audio_metadata.internal.known_u32(p.audio_bitrate),
+        sample_rate: audio_metadata.internal.known_u32(p.input_sample_rate),
         bit_depth: .None,
-        channels: .Some(p.channels),
+        channels: audio_metadata.internal.known_u8(p.channels),
         channel_mask: p.channel_mask
     }
 }
@@ -29,30 +29,22 @@ pub struct OpusFile {
     pub properties: OpusProperties = OpusProperties {}
 }
 
-pub fn OpusFile.to_audio_file(f: OpusFile) -> audio_metadata.AudioFile {
-    let tags: Vec<audio_metadata.Tag> = []
-    if f.vorbis_comments_tag is .Some(vc) {
-        tags.push(vc.to_tag())
-    }
-    audio_metadata.AudioFile.new(.Opus, f.properties.to_file_properties(), move tags)
-}
-
 /// Read an Ogg Opus file from raw bytes.
-pub fn read_opus(data: [u8], options: audio_metadata.ReadOptions) -> OpusFile fails { audio_metadata.Error } {
+pub fn read_opus(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> OpusFile fails { audio_metadata.Error } {
     let res = collect_packets(data, 2, options.max_allocation_size, options.tags)?
     let first_hdr = res.0
     let packets = res.1
 
     let id_pkt = packets[0].view_of()
     if id_pkt.len() < 19 || !std.bytes.eq(id_pkt[0..8], b"OpusHead") {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Opus), description: "Invalid OpusHead identification packet" }
+        fail audio_metadata.Error.Malformed { message: "Ogg: Invalid OpusHead identification packet" }
     }
 
     let tag: Option<VorbisComments> = .None
     if options.tags {
         let meta_pkt = packets[1].view_of()
         if meta_pkt.len() < 8 || !std.bytes.eq(meta_pkt[0..8], b"OpusTags") {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Opus), description: "Invalid OpusTags metadata packet" }
+            fail audio_metadata.Error.Malformed { message: "Ogg: Invalid OpusTags metadata packet" }
         }
         let vc = read_vorbis_comments(meta_pkt[8..], options)?
         tag = .Some(vc)
@@ -66,7 +58,7 @@ pub fn read_opus(data: [u8], options: audio_metadata.ReadOptions) -> OpusFile fa
         let input_sample_rate = std.bytes.load_u32_le(id_pkt, 12)
         let mapping_family = id_pkt[18]
         if channels == 0 || (mapping_family == 0 && channels > 2) || (mapping_family == 1 && channels > 8) {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Opus), description: "Invalid channel count for mapping family" }
+            fail audio_metadata.Error.Malformed { message: "Ogg: Invalid channel count for mapping family" }
         }
         let channel_mask: Option<audio_metadata.ChannelMask> = if mapping_family == 0 || mapping_family == 1 {
             if audio_metadata.OpusChannels.check(channels) is .Some(ch) {

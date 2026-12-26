@@ -1,0 +1,56 @@
+namespace audio_metadata.ape
+
+priv const PICTURE_KEYS: [(str, audio_metadata.PictureType); 21] = [
+    ("Cover Art (Other)", .Other),
+    ("Cover Art (Png Icon)", .Icon),
+    ("Cover Art (Icon)", .OtherIcon),
+    ("Cover Art (Front)", .CoverFront),
+    ("Cover Art (Back)", .CoverBack),
+    ("Cover Art (Leaflet)", .Leaflet),
+    ("Cover Art (Media)", .Media),
+    ("Cover Art (Lead Artist)", .LeadArtist),
+    ("Cover Art (Artist)", .Artist),
+    ("Cover Art (Conductor)", .Conductor),
+    ("Cover Art (Band)", .Band),
+    ("Cover Art (Composer)", .Composer),
+    ("Cover Art (Lyricist)", .Lyricist),
+    ("Cover Art (Recording Location)", .RecordingLocation),
+    ("Cover Art (During Recording)", .DuringRecording),
+    ("Cover Art (During Performance)", .DuringPerformance),
+    ("Cover Art (Video Capture)", .ScreenCapture),
+    ("Cover Art (Fish)", .BrightFish),
+    ("Cover Art (Illustration)", .Illustration),
+    ("Cover Art (Band Logotype)", .BandLogo),
+    ("Cover Art (Publisher Logotype)", .PublisherLogo)
+]
+
+/// The key of the item that stores a picture, such as `Cover Art (Front)`.
+pub fn picture_key(picture_type: audio_metadata.PictureType) -> Option<str> {
+    for entry in PICTURE_KEYS {
+        if entry.1 == picture_type { return .Some(entry.0.clone()) }
+    }
+    .None
+}
+
+/// The type of picture that a key names, ignoring letter case.
+pub fn picture_type(key: str) -> Option<audio_metadata.PictureType> {
+    for entry in PICTURE_KEYS {
+        if audio_metadata.internal.eq_ignore_ascii_case(entry.0, key) { return .Some(entry.1) }
+    }
+    .None
+}
+
+/// Parse the value of a picture item: a description, a zero byte and the image.
+pub fn parse_picture(key: str, bytes: [u8]) -> audio_metadata.Picture fails { audio_metadata.Error } {
+    let .Some(picture_type) = picture_type(key) else { fail audio_metadata.Error.InvalidPicture }
+    let end = std.bytes.find_byte(bytes, 0, bytes.len(), 0)
+    if end == bytes.len() { fail audio_metadata.Error.InvalidPicture }
+    let data = bytes[end + 1..]
+    let .Some(mime_type) = audio_metadata.MimeType.detect(data) else { fail audio_metadata.Error.InvalidPicture }
+    audio_metadata.Picture {
+        picture_type,
+        mime_type: .Some(mime_type),
+        description: if end == 0 { .None } else { .Some(audio_metadata.internal.decode_unmarked(bytes[..end])) },
+        data: data.to_vec()
+    }
+}

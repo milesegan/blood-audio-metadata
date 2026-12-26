@@ -1,0 +1,106 @@
+namespace audio_metadata
+
+/// One to five stars.
+pub type Stars = u8 where self >= 1 && self <= 5
+
+impl std.Eq for Stars {
+    fn eq(a: Stars, b: Stars) -> bool {
+        let left: u8 = a
+        left == b
+    }
+}
+
+impl std.Hash for Stars {
+    fn hash(v: Stars) -> u64 {
+        let raw: u8 = v
+        std.Hash.hash(raw)
+    }
+}
+
+impl std.Show for Stars {
+    fn show(x: Stars, mut s: str) {
+        let raw: u8 = x
+        s.push("$raw")
+    }
+}
+
+/// A listener's rating and play count.
+@derive(Eq, Hash, Show)
+pub struct Rating {
+    /// Who gave the rating, usually an email address or a player's name.
+    pub email: Option<str> = .None
+    /// `.None` when the listener has not rated the track.
+    pub stars: Option<Stars> = .None
+    /// Only ID3v2 stores the play count.
+    pub play_count: u64 = 0
+}
+
+// Players store stars on different scales.
+@derive(Copy, Eq)
+priv enum RatingScale {
+    /// 1, 64, 128, 196 and 255
+    Popm
+    /// Multiples of 51
+    Picard
+    /// Multiples of 5
+    PicardText
+    /// Multiples of 20
+    Percent
+}
+
+priv fn rating_scale(email: Option<str>, tag_type: TagType) -> RatingScale {
+    // RIFF INFO and iTunes atoms do not store who gave the rating.
+    if tag_type is .RiffInfo | .Mp4Ilst { return .Percent }
+    if email is .Some(name) {
+        if name == "no@email" { return if tag_type == .Id3v2 { .Picard } else { .PicardText } }
+        if name == "Windows Media Player 9 Series" { return .Popm }
+    }
+    if tag_type == .Id3v2 { .Popm } else { .Percent }
+}
+
+/// The highest stored value for each number of stars, which is also the value written.
+priv fn RatingScale.steps(scale: RatingScale) -> [u8; 5] {
+    match scale {
+        .Popm => [1, 64, 128, 196, 255]
+        .Picard => [51, 102, 153, 204, 255]
+        .PicardText => [5, 10, 15, 20, 25]
+        .Percent => [20, 40, 60, 80, 100]
+    }
+}
+
+priv fn stars_from_raw(scale: RatingScale, raw: u8) -> Option<Stars> {
+    if raw == 0 { return .None }
+    let steps = scale.steps()
+    for i in 0..4 {
+        if raw <= steps[i] { return Stars.check((i + 1).to_u8()) }
+    }
+    .Some(5)
+}
+
+/// Add a rating read from a file, remembering its exact stored value.
+priv fn push_raw_rating(mut t: Tag, email: Option<str>, raw: u8, play_count: u64) {
+    let stars = stars_from_raw(rating_scale(email, t.tag_type), raw)
+    let rating = Rating { email: email.clone(), stars, play_count }
+    t.native.push(.Rating { rating: rating.clone(), raw })
+    t.ratings.push(move rating)
+}
+
+/// Add a rating stored as decimal text. Returns false when it is not a number from 0 to 255.
+priv fn push_text_rating(mut t: Tag, email: Option<str>, text: str) -> bool {
+    let .Some(raw) = audio_metadata.internal.parse_u32_opt(text) else { return false }
+    if raw > 255 { return false }
+    push_raw_rating(mut t, email, raw.to_u8(), 0)
+    true
+}
+
+/// The value to store. A rating with unchanged stars keeps the exact value it was read with.
+priv fn raw_rating(t: Tag, rating: Rating) -> u8 {
+    for entry in t.native {
+        if entry is .Rating { rating: original, raw } {
+            if original.email == rating.email && original.stars == rating.stars { return raw }
+        }
+    }
+    let .Some(stars) = rating.stars else { return 0 }
+    let steps = rating_scale(rating.email, t.tag_type).steps()
+    steps[stars.to_u64() - 1]
+}

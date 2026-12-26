@@ -1,96 +1,77 @@
-namespace audio_metadata.mp4
+namespace audio_metadata
 
-/// Convert an MP4 Ilst tag into a generic Tag.
-pub fn Ilst.to_tag(t: Ilst) -> audio_metadata.Tag {
-    let tag = audio_metadata.Tag.new(.Mp4Ilst)
-    for i in 0..t.atoms.len() {
-        let atom = t.atoms[i]
-        let key_str = atom.ident.to_key_str()
-
-        for j in 0..atom.values.len() {
-            let val = atom.values[j]
-            match val {
-                .Picture { picture } => {
-                    tag.push_picture(picture.clone())
-                }
-                .Utf8 { value } | .Utf16 { value } => {
-                    if audio_metadata.Key.from_key(.Mp4Ilst, key_str) is .Some(ik) {
-                        if ik is .Popularimeter {
-                            if audio_metadata.internal.parse_u32_opt(value) is .Some(raw_val) && raw_val <= 255 {
-                                let popm = audio_metadata.Popularimeter.from_raw(.None, .Mp4Ilst, raw_val.to_u8(), 0)
-                                tag.push_text(.Popularimeter, popm.to_str())
-                            }
-                        } else {
-                            tag.push_text(ik, value)
-                        }
-                    }
-                }
-                .Bool { value } => {
-                    if audio_metadata.Key.from_key(.Mp4Ilst, key_str) is .Some(ik) {
-                        tag.push_text(ik, if value { "1" } else { "0" })
-                    }
-                }
-                .SignedInteger { value } => {
-                    if atom.ident is .Fourcc { bytes } && std.bytes.eq(bytes, b"rtng") {
-                        if value >= 0 && value <= 255 {
-                            if AdvisoryRating.from_u8(value.to_u8()) is .Some(r) {
-                                let code = r.as_u8()
-                                tag.push_text(.ParentalAdvisory, "$code")
-                            }
-                        }
-                    } else if audio_metadata.Key.from_key(.Mp4Ilst, key_str) is .Some(ik) {
-                        if ik is .Popularimeter {
-                            if value >= 0 && value <= 255 {
-                                let popm = audio_metadata.Popularimeter.from_raw(.None, .Mp4Ilst, value.to_u8(), 0)
-                                tag.push_text(.Popularimeter, popm.to_str())
-                            }
-                        } else {
-                            tag.push_text(ik, "$value")
-                        }
-                    }
-                }
-                .UnsignedInteger { value } => {
-                    if atom.ident is .Fourcc { bytes } && std.bytes.eq(bytes, b"rtng") {
-                        if value <= 255 {
-                            if AdvisoryRating.from_u8(value.to_u8()) is .Some(r) {
-                                let code = r.as_u8()
-                                tag.push_text(.ParentalAdvisory, "$code")
-                            }
-                        }
-                    } else if audio_metadata.Key.from_key(.Mp4Ilst, key_str) is .Some(ik) {
-                        if ik is .Popularimeter {
-                            if value <= 255 {
-                                let popm = audio_metadata.Popularimeter.from_raw(.None, .Mp4Ilst, value.to_u8(), 0)
-                                tag.push_text(.Popularimeter, popm.to_str())
-                            }
-                        } else {
-                            tag.push_text(ik, "$value")
-                        }
-                    }
-                }
-                .Unknown { code: .Reserved, data } => {
-                    if data.len() >= 4 && atom.ident is .Fourcc { bytes } {
-                        let dview = data.view_of()
-                        if std.bytes.eq(bytes, b"trkn") {
-                            let cur = std.bytes.load_u16_be(dview, 2)
-                            if cur > 0 { tag.push_text(.TrackNumber, "$cur") }
-                            if data.len() >= 6 {
-                                let tot = std.bytes.load_u16_be(dview, 4)
-                                if tot > 0 { tag.push_text(.TrackTotal, "$tot") }
-                            }
-                        } else if std.bytes.eq(bytes, b"disk") {
-                            let cur = std.bytes.load_u16_be(dview, 2)
-                            if cur > 0 { tag.push_text(.DiscNumber, "$cur") }
-                            if data.len() >= 6 {
-                                let tot = std.bytes.load_u16_be(dview, 4)
-                                if tot > 0 { tag.push_text(.DiscTotal, "$tot") }
-                            }
-                        }
-                    }
-                }
-                .Unknown { .. } => {}
-            }
-        }
+pub fn Tag.from_ilst(move source: audio_metadata.mp4.Ilst) -> Tag {
+    let tag = Tag.new(.Mp4Ilst)
+    for atom in move source.atoms {
+        if !push_ilst_atom(mut tag, atom) && !atom.raw.is_empty() { tag.native.push(.Atom { data: atom.raw }) }
     }
     tag
+}
+
+/// Add an atom's values, or return false without adding any when the shared model cannot hold them all.
+priv fn push_ilst_atom(mut tag: Tag, atom: audio_metadata.mp4.Atom) -> bool {
+    if atom.values.is_empty() { return false }
+    let name = atom.ident.to_key_str()
+    if name == "covr" {
+        for value in atom.values {
+            if value is .Picture { picture } { tag.pictures.push(picture.clone()) }
+        }
+        return true
+    }
+    if atom.values[0] is .Unknown { code: .Reserved, data } && data.len() >= 4 {
+        if name == "trkn" { return push_atom_pair(mut tag, data, .TrackNumber, .TrackTotal) }
+        if name == "disk" { return push_atom_pair(mut tag, data, .DiscNumber, .DiscTotal) }
+    }
+    let texts: Vec<str> = []
+    let only_text = true
+    for value in atom.values {
+        match value {
+            .Utf8 { value: text } | .Utf16 { value: text } => texts.push(text.clone())
+            .SignedInteger { value: number } => {
+                only_text = false
+                texts.push("$number")
+            }
+            .UnsignedInteger { value: number } => {
+                only_text = false
+                texts.push("$number")
+            }
+            .Bool { value: flag } => {
+                only_text = false
+                texts.push(if flag { "1" } else { "0" })
+            }
+            .Picture { .. } | .Unknown { .. } => return false
+        }
+    }
+    if name == "rate" { return texts.len() == 1 && push_text_rating(mut tag, .None, texts[0]) }
+    if name == "rtng" {
+        let code = audio_metadata.internal.parse_u32_opt(texts[0]) ?? 256
+        if texts.len() != 1 || code > 255 { return false }
+        let .Some(rating) = audio_metadata.mp4.AdvisoryRating.from_u8(code.to_u8()) else { return false }
+        tag.push_text(.ParentalAdvisory, std.text.show(rating.to_u8()))
+        return true
+    }
+    let key: Key = if Key.from_name(.Mp4Ilst, name) is .Some(known) { known } else {
+        let .Some(custom) = custom_atom_key(atom.ident) else { return false }
+        if !only_text { return false }
+        custom
+    }
+    for text in texts { tag.push_text(key, text) }
+    true
+}
+
+/// The key of a freeform atom, if writing it back would give the same atom.
+priv fn custom_atom_key(ident: audio_metadata.mp4.AtomIdent) -> Option<Key> {
+    let .Freeform { mean, name } = ident else { return .None }
+    if name.is_empty() || mean.is_empty() || mean.contains(":") || name.starts_with("----:") { return .None }
+    if mean == "com.apple.iTunes" { return .Some(.Custom { name: name.clone() }) }
+    .Some(.Custom { name: "----:$mean:$name" })
+}
+
+/// Numbers and totals are 16-bit integers after two reserved bytes. Zero means unknown.
+priv fn push_atom_pair(mut tag: Tag, data: [u8], number_key: Key, total_key: Key) -> bool {
+    let number = std.bytes.load_u16_be(data, 2)
+    if number > 0 { tag.push_text(number_key, "$number") }
+    let total = if data.len() >= 6 { std.bytes.load_u16_be(data, 4) } else { 0 }
+    if total > 0 { tag.push_text(total_key, "$total") }
+    true
 }

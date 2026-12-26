@@ -1,0 +1,437 @@
+namespace audio_metadata
+
+/// Put an ID3v2 tag with these frames in front of untagged audio.
+priv fn with_id3_frames(audio: [u8], version: u8, frames: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("ID3")
+    out.push_bytes([version, 0, 0])
+    push_synchsafe(mut out, frames.len())
+    out.push_bytes(frames)
+    out.push_bytes(audio)
+    out.into_vec()
+}
+
+priv fn push_id3v23_frame(mut buf: std.bytes.Bytes, id: str, body: [u8]) {
+    buf.push_str(id)
+    buf.push_u32_be(body.len().to_u32())
+    buf.push_u16_be(0)
+    buf.push_bytes(body)
+}
+
+priv fn retitle(data: [u8]) -> Vec<u8> fails { Error } {
+    edit(data) { tag => tag.set_title("New") }?
+}
+
+priv fn primary(data: [u8]) -> Tag fails { Error } {
+    let file = read(data, mode: .Strict)?
+    let .Some(tag) = file.primary_tag() else { fail Error.UnknownFormat }
+    tag.to_owned()
+}
+
+/// Change the title, and check that every other field is what it was.
+priv fn check_only_title_changes(data: [u8]) fails { Error } {
+    let expected = primary(data)?
+    let found = primary(retitle(data)?)?
+    assert found.title() == .Some("New")
+    expected.remove(.TrackTitle)
+    found.remove(.TrackTitle)
+    for item in expected.items() { assert found.items().to_vec().contains(item) }
+    assert found.items().len() == expected.items().len()
+    for entry in expected.native { assert found.native.contains(entry) }
+    assert found.native.len() == expected.native.len()
+    assert found.ratings == expected.ratings
+    assert found.pictures == expected.pictures
+}
+
+test "editing ID3v2 keeps frames without a shared key" {
+    let audio = provide { std.sys.Host } { source_bytes("untagged.aac")? }
+    let frames = std.bytes.Bytes.new()
+    push_frame(mut frames, "TIT2", 0, b"\x03Old")
+    push_frame(mut frames, "TXXX", 0, b"\x03My Field\0one\0two")
+    push_frame(mut frames, "TXXX", 0, b"\x03\0unnamed")
+    push_frame(mut frames, "WXXX", 0, b"\x03Shop\0https://example.org")
+    push_frame(mut frames, "WXXX", 0, b"\x03\0https://example.com")
+    push_frame(mut frames, "PRIV", 0x40, b"\x07owner\0\0\x01\xff")
+    push_frame(mut frames, "UFID", 0, b"http://example.org\0id")
+    push_frame(mut frames, "TIPL", 0, b"\x03producer\0Ann\0mastering\0Bo")
+    push_frame(mut frames, "TSIZ", 0, b"\x031234")
+    push_frame(mut frames, "GEOB", 0x4000, b"\x00a\0b\0c\0data")
+    push_frame(mut frames, "POPM", 0, b"me@example.org\0\xc8\0\0\0\x05")
+    let data = with_id3_frames(audio, 4, frames)
+    check_only_title_changes(data)?
+
+    let edited = retitle(data)?
+    let tag = primary(edited)?
+    assert tag.texts(.Custom { name: "my field" }) == ["one", "two"]
+    let .Some(shop) = tag.get_view(.Custom { name: "Shop" }) else { assert false; return }
+    assert shop.value.locator() == .Some("https://example.org")
+    assert tag.ratings == [Rating { email: .Some("me@example.org"), stars: .Some(5), play_count: 5 }]
+
+    let .Some(native) = audio_metadata.aac.read(edited)?.id3v2_tag else { assert false; return }
+    let found: u64 = 0
+    for frame in native.frames {
+        match frame {
+            .Private { flags, owner, data: content } => {
+                assert flags.grouping_identity == .Some(7) && owner == "owner"
+                assert content == [0, 1, 255]
+                found += 1
+            }
+            .KeyValue { pairs, .. } => {
+                assert pairs == [("producer", "Ann"), ("mastering", "Bo")]
+                found += 1
+            }
+            .Popularimeter { rating, .. } => {
+                assert rating == 200
+                found += 1
+            }
+            _ => {}
+        }
+    }
+    assert found == 3
+}
+
+test "a changed rating is written on the player's scale" {
+    let audio = provide { std.sys.Host } { source_bytes("untagged.aac")? }
+    let frames = std.bytes.Bytes.new()
+    push_frame(mut frames, "POPM", 0, b"\0\xc8")
+    let edited = edit(with_id3_frames(audio, 4, frames)) { tag => tag.ratings[0].stars = .Some(4) }?
+    let .Some(native) = audio_metadata.aac.read(edited)?.id3v2_tag else { assert false; return }
+    let .Popularimeter { rating, .. } = native.frames[0] else { assert false; return }
+    assert rating == 196
+}
+
+test "an unrated play count is not read as one star" {
+    let audio = provide { std.sys.Host } { source_bytes("untagged.aac")? }
+    let frames = std.bytes.Bytes.new()
+    push_frame(mut frames, "POPM", 0, b"\0\0\0\0\0\x09")
+    let data = with_id3_frames(audio, 4, frames)
+    assert primary(data)?.ratings == [Rating { play_count: 9 }]
+    check_only_title_changes(data)?
+}
+
+test "editing ID3v2.3 upgrades the frames inside chapters" {
+    let audio = provide { std.sys.Host } { source_bytes("untagged.aac")? }
+    let title = std.bytes.Bytes.new()
+    title.push_byte(3)
+    for _ in 0..200 { title.push_byte('x') }
+    let chapter = std.bytes.Bytes.new()
+    chapter.push_bytes(b"ch1\0")
+    for _ in 0..16 { chapter.push_byte(1) }
+    push_id3v23_frame(mut chapter, "TIT2", title)
+    let contents = std.bytes.Bytes.new()
+    contents.push_bytes(b"toc\0\x03\x01ch1\0")
+    push_id3v23_frame(mut contents, "TIT2", title)
+    let frames = std.bytes.Bytes.new()
+    push_id3v23_frame(mut frames, "CHAP", chapter)
+    push_id3v23_frame(mut frames, "CTOC", contents)
+    let edited = retitle(with_id3_frames(audio, 3, frames))?
+    let .Some(native) = audio_metadata.aac.read(edited)?.id3v2_tag else { assert false; return }
+    let found: u64 = 0
+    for frame in native.frames {
+        if frame is .Binary { id, data, .. } {
+            let start: u64 = if id.as_str() == "CHAP" { 20 } else { 10 }
+            let embedded = parse_frames(data.view_of()[start..])?
+            let .Text { value, .. } = embedded.frames[0] else { assert false; return }
+            assert value.len() == 200
+            found += 1
+        }
+    }
+    assert found == 2
+}
+
+test "ID3v2.2 dates merge like those of ID3v2.3" {
+    let audio = provide { std.sys.Host } { source_bytes("untagged.aac")? }
+    let frames = std.bytes.Bytes.new()
+    frames.push_bytes(b"TYE\0\0\x05\x002024TDA\0\0\x05\x001506TIM\0\0\x05\x001430")
+    let tag = primary(with_id3_frames(audio, 2, frames))?
+    assert tag.date() == .Some(Timestamp.parse("2024-06-15T14:30")?)
+}
+
+test "an unreadable date is kept as text and stops an edit" {
+    let audio = provide { std.sys.Host } { source_bytes("untagged.aac")? }
+    let frames = std.bytes.Bytes.new()
+    push_frame(mut frames, "TDRC", 0, b"\x03spring")
+    let data = with_id3_frames(audio, 4, frames)
+    let file = read(data)?
+    let .Some(tag) = file.primary_tag() else { assert false; return }
+    assert tag.text(.RecordingDate) == .Some("spring")
+    assert tag.date().is_none()
+    let result = try {
+        let _ = retitle(data)?
+        false
+    } catch {
+        Error.InvalidTimestamp { .. } => true
+        _ => ?
+    }
+    assert result
+}
+
+test "editing Vorbis comments keeps custom fields and exact ratings" {
+    let data = provide { std.sys.Host } { source_bytes("full_test.flac")? }
+    let tag = Tag.new(.VorbisComments)
+    tag.push_text(.Custom { name: "MY_FIELD" }, "a")
+    tag.push_text(.Custom { name: "my_field" }, "b")
+    tag.push_text(.Custom { name: "RATING" }, "great")
+    push_raw_rating(mut tag, .Some("MusicBee"), 37, 0)
+    let written = tag.write(data)?
+    check_only_title_changes(written)?
+    let found = primary(retitle(written)?)?
+    assert found.texts(.Custom { name: "My_Field" }) == ["a", "b"]
+    assert found.text(.Custom { name: "RATING" }) == .Some("great")
+    assert raw_rating(found, found.ratings[0]) == 37
+}
+
+test "editing MP4 keeps unknown atoms" {
+    let data = provide { std.sys.Host } { source_bytes("m4a_codec_aac.m4a")? }
+    let tag = Tag.new(.Mp4Ilst)
+    tag.push_text(.Custom { name: "My: Field" }, "mine")
+    tag.push_text(.Custom { name: "----:org.example:Other" }, "theirs")
+    let kind = std.bytes.Bytes.new()
+    put_data_atom(mut kind, 21, [1])?
+    let atom = std.bytes.Bytes.new()
+    put_atom(mut atom, "stik", kind)?
+    tag.native.push(.Atom { data: atom.into_vec() })
+    let written = tag.write(data)?
+    assert primary(written)?.native == tag.native
+    check_only_title_changes(written)?
+    let found = primary(retitle(written)?)?
+    assert found.text(.Custom { name: "My: Field" }) == .Some("mine")
+    assert found.text(.Custom { name: "----:org.example:Other" }) == .Some("theirs")
+}
+
+test "editing AIFF text keeps the time of each comment" {
+    let data = provide { std.sys.Host } { source_bytes("full_test.aiff")? }
+    let comment = audio_metadata.aiff.Comment { timestamp: 77, marker_id: 2, text: "odd" }
+    let source = audio_metadata.aiff.TextChunks { annotations: ["plain"], comments: [comment.clone()] }
+    let written = Tag.from_aiff_text(move source).write(data)?
+    let edited = edit_as(written, .AiffText) { tag => tag.set_title("New") }?
+    let .Some(found) = audio_metadata.aiff.read(edited)?.text_chunks_tag else { assert false; return }
+    assert found.name == .Some("New")
+    assert found.annotations == ["plain"]
+    assert found.comments == [comment]
+}
+
+test "editing RIFF INFO and APE keeps custom fields" {
+    let wav = provide { std.sys.Host } { source_bytes("wav_format_pcm.wav")? }
+    let riff = Tag.new(.RiffInfo)
+    riff.push_text(.Custom { name: "IKEY" }, "words")
+    let edited = edit_as(riff.write(wav)?, .RiffInfo) { tag => tag.set_title("New") }?
+    let file = read(edited)?
+    let .Some(info) = file.tag(.RiffInfo) else { assert false; return }
+    assert info.text(.Custom { name: "IKEY" }) == .Some("words")
+
+    let wavpack = provide { std.sys.Host } { source_bytes("full_test.wv")? }
+    let ape = Tag.new(.Ape)
+    ape.push_text(.Custom { name: "My Field" }, "one")
+    ape.push_text(.Custom { name: "MY FIELD" }, "two")
+    ape.push_item(Item.binary(.Custom { name: "Blob" }, [0, 255]))
+    let written = ape.write(wavpack)?
+    check_only_title_changes(written)?
+    assert primary(written)?.texts(.Custom { name: "My Field" }) == ["one", "two"]
+}
+
+test "tag types refuse fields that they cannot store" {
+    provide { std.sys.Host } {
+        let custom = Tag.new(.Id3v1)
+        custom.push_text(.Custom { name: "Field" }, "x")
+        let rating = Tag.new(.Ape)
+        rating.ratings.push(Rating { stars: .Some(3) })
+        let info = Tag.new(.RiffInfo)
+        info.push_text(.Custom { name: "too long" }, "x")
+        let ape = Tag.new(.Ape)
+        ape.push_text(.Custom { name: "OggS" }, "x")
+        let vendor = Tag.new(.Mp4Ilst)
+        vendor.push_text(.Custom { name: "----:only" }, "x")
+        let cases: Vec<(str, Tag)> = [("full_test.mp3", custom), ("full_test.wv", rating),
+            ("wav_format_pcm.wav", info), ("full_test.wv", ape), ("m4a_codec_aac.m4a", vendor)]
+        for pair in cases {
+            let refused = try {
+                let _ = pair.1.write(source_bytes(pair.0)?)?
+                false
+            } catch {
+                Error.UnsupportedContent { .. } => true
+                _ => ?
+            }
+            assert refused
+        }
+    }
+}
+
+test "custom names become shared keys, and converting drops native fields" {
+    let tag = Tag.new(.VorbisComments)
+    tag.push_text(.Custom { name: "title" }, "Song")
+    tag.push_text(.Custom { name: "Acoustid Id" }, "abc")
+    assert tag.title() == .Some("Song")
+    tag.native.push(.Atom { data: [1] })
+    let converted = tag.with_type(.Id3v2)
+    assert converted.tag_type() == .Id3v2
+    assert converted.text(.AcoustId) == .Some("abc")
+    assert converted.native.is_empty()
+}
+
+test "contents outrank a misleading extension, which outranks a guess" {
+    let flac = provide { std.sys.Host } { source_bytes("full_test.flac")? }
+    let mp3 = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
+    let hidden = std.bytes.Bytes.new()
+    for _ in 0..2000 { hidden.push_byte('.') }
+    hidden.push_bytes(mp3)
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("song.mp3", flac)?
+        assert read_file("song.mp3")?.file_type == .Flac
+        let tag = Tag.new(.VorbisComments)
+        tag.set_title("Written")
+        tag.write_file("song.mp3")?
+        edit_file("song.mp3") { found => assert found.title() == .Some("Written") }?
+
+        std.sys.Fs.write("hidden.mp3", hidden.view_of().to_vec())?
+        let unknown = try read(hidden)
+        assert unknown.is_err()
+        assert read_file("hidden.mp3")?.file_type == .Mpeg
+        let id3 = Tag.new(.Id3v1)
+        id3.set_title("Found")
+        id3.write_file("hidden.mp3")?
+        let file = read_file("hidden.mp3")?
+        let .Some(found) = file.tag(.Id3v1) else { assert false; return }
+        assert found.title() == .Some("Found")
+    }
+}
+
+test "editing bytes returns them unchanged when the tag is unchanged" {
+    let data = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
+    assert edit(data) { _ => }? == data
+}
+
+test "a new play count keeps the exact rating" {
+    let audio = provide { std.sys.Host } { source_bytes("untagged.aac")? }
+    let frames = std.bytes.Bytes.new()
+    push_frame(mut frames, "POPM", 0, b"\0\xc8\0\0\0\x05")
+    let edited = edit(with_id3_frames(audio, 4, frames)) { tag => tag.ratings[0].play_count += 1 }?
+    let .Some(native) = audio_metadata.aac.read(edited)?.id3v2_tag else { assert false; return }
+    let .Popularimeter { rating, counter, .. } = native.frames[0] else { assert false; return }
+    assert rating == 200
+    assert counter == 6
+}
+
+test "editing Vorbis comments keeps leading zeros" {
+    let data = provide { std.sys.Host } { source_bytes("full_test.flac")? }
+    let tag = Tag.new(.VorbisComments)
+    tag.push_text(.TrackNumber, "01")
+    let found = primary(retitle(tag.write(data)?)?)?
+    assert found.text(.TrackNumber) == .Some("01")
+    assert found.track() == .Some(1)
+}
+
+test "AIFF text that an edit would lose stops it" {
+    let data = provide { std.sys.Host } { source_bytes("full_test.aiff")? }
+    let bare = remove_tag(data, .AiffText)?
+    let repeated_name = std.bytes.Bytes.new()
+    put_chunk(mut repeated_name, "NAME", b"One", false)?
+    put_chunk(mut repeated_name, "NAME", b"Two", false)?
+    let cut_comment = std.bytes.Bytes.new()
+    put_chunk(mut cut_comment, "COMT", b"\0\x02\0\0\0\x01\0\0\0\x02hi", false)?
+    let second_comments = std.bytes.Bytes.new()
+    put_chunk(mut second_comments, "COMT", b"\0\x01\0\0\0\x01\0\0\0\x02hi", false)?
+    put_chunk(mut second_comments, "COMT", b"\0\x01\0\0\0\x01\0\0\0\x02yo", false)?
+    let cases: Vec<Vec<u8>> = [repeated_name.into_vec(), cut_comment.into_vec(), second_comments.into_vec()]
+    for chunks in cases {
+        let file = std.bytes.Bytes.new()
+        file.push_bytes(bare[..4])
+        file.push_u32_be((bare.len() - 8 + chunks.len()).to_u32())
+        file.push_bytes(bare[8..])
+        file.push_bytes(chunks)
+        assert read(file)?.has_tag(.AiffText)
+        let edited = try { let _ = edit_as(file, .AiffText) { tag => tag.set_artist("New") }?; false } catch {
+            Error.Malformed { .. } => true
+            _ => ?
+        }
+        assert edited
+    }
+}
+
+test "an iTunes field has one key however it is named" {
+    let tag = Tag.new(.Mp4Ilst)
+    tag.set_text(.Custom { name: "Field" }, "old")
+    tag.set_text(.Custom { name: "----:com.apple.iTunes:Field" }, "new")
+    assert tag.texts(.Custom { name: "field" }) == ["new"]
+    assert tag.items().len() == 1
+}
+
+test "a zero month or day is unknown" {
+    for pair in [("1998-00-00", "1998"), ("2024-06-00", "2024-06"), ("20240600", "2024-06")] {
+        let tag = Tag.new(.VorbisComments)
+        tag.set_text(.RecordingDate, pair.0)
+        assert tag.date() == .Some(Timestamp.parse(pair.1, .Strict)?)
+        let strict = try Timestamp.parse(pair.0, .Strict)
+        assert strict.is_err()
+    }
+}
+
+test "edits of every fixture keep the other fields and the audio" {
+    let cases: [(str, TagType); 26] = [
+        ("full_test.aac", .Id3v2), ("full_test.aac", .Id3v1), ("untagged.aac", .Id3v2),
+        ("full_test.aiff", .Id3v2), ("full_test.aiff", .AiffText),
+        ("full_test.ape", .Ape), ("full_test.ape", .Id3v1),
+        ("full_test.flac", .VorbisComments),
+        ("full_test.mp1", .Id3v2), ("full_test.mp2", .Id3v2), ("full_test.mp3", .Id3v2),
+        ("full_test.mp3", .Ape), ("full_test.mp3", .Id3v1),
+        ("m4a_codec_aac.m4a", .Mp4Ilst), ("m4a_codec_alac.m4a", .Mp4Ilst),
+        ("mp4_codec_flac.mp4", .Mp4Ilst), ("mp4_codec_als.mp4", .Mp4Ilst),
+        ("mpc_sv5.mpc", .Ape), ("mpc_sv7.mpc", .Ape), ("mpc_sv8.mpc", .Ape),
+        ("full_test.ogg", .VorbisComments), ("full_test.opus", .VorbisComments), ("full_test.spx", .VorbisComments),
+        ("wav_format_pcm.wav", .Id3v2), ("wav_format_pcm.wav", .RiffInfo),
+        ("full_test.wv", .Ape)
+    ]
+    for pair in cases {
+        let data = provide { std.sys.Host } { source_bytes(pair.0)? }
+        let edited = edit_as(data, pair.1) { tag => tag.set_title("New") }?
+        let before = read(data)?
+        let after = read(edited)?
+        assert after.file_type == before.file_type
+        assert after.properties.duration == before.properties.duration
+        assert after.properties.sample_rate == before.properties.sample_rate
+        for tag in before.tags {
+            if tag.tag_type() != pair.1 {
+                let .Some(kept) = after.tag(tag.tag_type()) else { assert false; return }
+                assert kept.to_owned() == tag
+            }
+        }
+        let .Some(found) = after.tag(pair.1) else { assert false; return }
+        assert found.title() == .Some("New")
+        if before.tag(pair.1) is .Some(old) {
+            for item in old.items() { assert item.key == .TrackTitle || found.items().to_vec().contains(item) }
+            assert found.pictures == old.pictures
+            assert found.ratings == old.ratings
+            assert found.native.len() == old.native.len()
+        }
+        assert edit_as(edited, pair.1) { _ => }? == edited
+    }
+}
+
+test "the vendor string is neither written as a comment nor converted" {
+    let flac = provide { std.sys.Host } { source_bytes("full_test.flac")? }
+    let mp3 = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
+    let bare = Tag.new(.VorbisComments)
+    bare.set_title("Old")
+    let edited = retitle(bare.write(flac)?)?
+    let .Some(comments) = audio_metadata.flac.read(edited)?.vorbis_comments_tag else { assert false; return }
+    assert comments.items == [("TITLE", "New")]
+    let tag = primary(edited)?
+    assert tag.text(.EncoderSoftware) == .Some(comments.vendor)
+    let converted = tag.with_type(.Id3v2)
+    assert !converted.contains(.EncoderSoftware)
+    assert primary(converted.write(mp3)?)?.title() == .Some("New")
+}
+
+test "an empty URL does not make the next edit fail" {
+    let audio = provide { std.sys.Host } { source_bytes("untagged.aac")? }
+    let frames = std.bytes.Bytes.new()
+    push_frame(mut frames, "WCOM", 0, b"\0")
+    push_frame(mut frames, "WXXX", 0, b"\x03\0")
+    let edited = retitle(with_id3_frames(audio, 4, frames))?
+    assert primary(retitle(edited)?)?.title() == .Some("New")
+}
+
+test "a genre given as both number and name is one genre" {
+    assert audio_metadata.id3v2.parse_genres("(17)Rock") == ["Rock"]
+    assert audio_metadata.id3v2.parse_genres("(17)Hard Rock") == ["Rock", "Hard Rock"]
+}

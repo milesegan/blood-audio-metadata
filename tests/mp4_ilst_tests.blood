@@ -81,7 +81,7 @@ test "mp4 ilst synthetic atoms: trkn, disk, gnre upgrade, cpil, rtng, freeform, 
     ilst_buf.push_str(val_str)
 
     let ilst = audio_metadata.mp4.parse_ilst(ilst_buf.view_of(), 0, ilst_buf.len(), ReadOptions {})?
-    let tag = ilst.to_tag()
+    let tag = Tag.from_ilst(move ilst)
     assert tag.track() == .Some(5)
     assert tag.track_total() == .Some(12)
     assert tag.disc() == .Some(2)
@@ -90,7 +90,7 @@ test "mp4 ilst synthetic atoms: trkn, disk, gnre upgrade, cpil, rtng, freeform, 
     assert tag.text(.FlagCompilation) == .Some("1")
     assert tag.text(.ParentalAdvisory) == .Some("1")
     assert tag.text(.Isrc) == .Some("USRC17607839")
-    assert tag.picture_count() == 1
+    assert tag.pictures.len() == 1
     assert tag.pictures[0].mime_type == .Some(.Png)
 }
 
@@ -115,7 +115,7 @@ test "mp4 extended data subatom does not underflow, gnre high byte, and covr all
         buf.len(),
         ReadOptions { mode: .BestAttempt }
     )?
-    assert relaxed_tag.is_empty()
+    assert relaxed_tag.atoms.is_empty()
 
     // gnre with [0x01, 0x01] (= 257, out of range) must NOT become Blues
     let gnre_buf = std.bytes.Bytes.new()
@@ -127,7 +127,7 @@ test "mp4 extended data subatom does not underflow, gnre high byte, and covr all
     gnre_buf.push_u32_be(0)
     gnre_buf.push_bytes([0x01, 0x01])
     let gnre_ilst = audio_metadata.mp4.parse_ilst(gnre_buf.view_of(), 0, gnre_buf.len(), ReadOptions {})?
-    assert gnre_ilst.to_tag().genre().is_none()
+    assert Tag.from_ilst(move gnre_ilst).genre().is_none()
 
     // covr enforces max_allocation_size
     let covr_buf = std.bytes.Bytes.new()
@@ -179,13 +179,13 @@ test "MP4 short track atoms, QuickTime integers and ratings" {
     ilst_buf.push_str("Test")
 
     let ilst = audio_metadata.mp4.parse_ilst(ilst_buf.view_of(), 0, ilst_buf.len(), ReadOptions {})?
-    let tag = ilst.to_tag()
+    let tag = Tag.from_ilst(move ilst)
     assert tag.track() == .Some(7)
     assert tag.track_total().is_none()
     assert tag.title() == .Some("Test")
-    let ratings = tag.ratings()
+    let ratings = tag.ratings
     assert ratings.len() == 1
-    assert ratings[0].rating == .Four
+    assert ratings[0].stars == .Some(4)
 }
 
 test "MP4 numeric fields keep their sign and value" {

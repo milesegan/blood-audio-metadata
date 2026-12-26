@@ -1,0 +1,15 @@
+namespace audio_metadata
+
+pub fn Tag.from_aiff_text(move source: audio_metadata.aiff.TextChunks) -> Tag {
+    let tag = Tag.new(.AiffText)
+    if source.name is .Some(name) { tag.push_text(.TrackTitle, name) }
+    if source.author is .Some(author) { tag.push_text(.TrackArtist, author) }
+    if source.copyright is .Some(copyright) { tag.push_text(.CopyrightMessage, copyright) }
+    for annotation in source.annotations { tag.push_text(.Comment, annotation) }
+    for comment in source.comments {
+        tag.push_text(.Comment, comment.text)
+        let audio_metadata.aiff.Comment { timestamp, marker_id, text } = comment.clone()
+        tag.native.push(.Comment { timestamp, marker_id, text })
+    }
+    tag
+}

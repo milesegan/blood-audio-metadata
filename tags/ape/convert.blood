@@ -1,0 +1,31 @@
+namespace audio_metadata
+
+pub fn Tag.from_ape(move source: audio_metadata.ape.Tag) -> Tag {
+    let tag = Tag.new(.Ape)
+    for item in move source.items {
+        if item.value is .Binary { value } {
+            let picture: Option<Picture> = try audio_metadata.ape.parse_picture(item.key, value)
+            if move picture is .Some(found) {
+                tag.pictures.push(move found)
+                continue
+            }
+        }
+        let key = resolve_key(.Ape, .Custom { name: item.key.clone() })
+        if item.value is .Text { value } {
+            let pair: Option<Key> = match key {
+                .TrackNumber => .Some(.TrackTotal)
+                .DiscNumber => .Some(.DiscTotal)
+                .MovementNumber => .Some(.MovementTotal)
+                _ => .None
+            }
+            if pair is .Some(total) {
+                if push_number_pair(mut tag, value, key, total) { continue }
+            }
+            // Zero bytes separate the values of a list.
+            for part in value.split("\0") { tag.push_text(key, part) }
+        } else {
+            tag.push_item(Item { key, value: item.value.clone() })
+        }
+    }
+    tag
+}

@@ -1,0 +1,87 @@
+namespace audio_metadata.id3v2
+
+/// Combine the year, `TDAT` and `TIME` frames of ID3v2.3 into the one timestamp that ID3v2.4 uses.
+priv fn merge_date_frames(mut tag: Tag) {
+    let year: Option<u64> = .None
+    for i in 0..tag.frames.len() {
+        if tag.frames[i] is .Timestamp { id, timestamp, .. } {
+            if id.as_str() == "TDRC" && timestamp.month().is_none() { year = .Some(i) }
+        }
+    }
+    let .Some(at) = year else { return }
+    let .Timestamp { id, flags, encoding, timestamp } = tag.frames[at].clone() else { return }
+    let .Some(date) = tag.get_text("TDAT") else { return }
+    if date.len() != 4 || !std.bytes.is_ascii(date) { return }
+    // TDAT holds DDMM and TIME holds HHMM.
+    let text = "$timestamp-${date[2..4]}-${date[..2]}"
+    let merged: Option<audio_metadata.Timestamp> = try audio_metadata.Timestamp.parse(text, .Strict)
+    let .Some(day) = merged else { return }
+    let full: Option<audio_metadata.Timestamp> = .None
+    if tag.get_text("TIME") is .Some(time) {
+        if time.len() == 4 && std.bytes.is_ascii(time) {
+            full = try audio_metadata.Timestamp.parse("${text}T${time[..2]}:${time[2..4]}", .Strict)
+        }
+    }
+    tag.frames[at] = .Timestamp { id, flags, encoding, timestamp: full ?? day }
+    let _ = tag.remove_by_id("TDAT")
+    if full.is_some() { let _ = tag.remove_by_id("TIME") }
+}
+
+/// Parse an ID3v2 TCON genre string into a list of resolved genre names.
+pub fn parse_genres(value: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let segments = value.split("\0")
+    for seg in segments {
+        parse_genre_segment(seg, mut out)
+    }
+    out
+}
+
+priv fn parse_genre_segment(seg: str, mut out: Vec<str>) {
+    let pos: u64 = 0
+    while pos < seg.len() {
+        let rem: view str = seg[pos..]
+        if rem.starts_with("(") {
+            let close_res = try rem.find(")")
+            if close_res is .Ok(cidx) {
+                let start = pos + 1
+                let end = pos + cidx
+                pos = end + 1
+                if rem.starts_with("((") {
+                    end += 1
+                }
+                let inner: view str = seg[start..end]
+                let resolved = resolve_single_genre(inner.to_owned())
+                if !resolved.is_empty() {
+                    out.push(resolved)
+                }
+                continue
+            }
+        }
+        pos = seg.len()
+        let resolved = resolve_single_genre(rem.to_owned())
+        // Many files give both the number and the name, such as (17)Rock.
+        if !resolved.is_empty() && !out.contains(resolved) {
+            out.push(resolved)
+        }
+    }
+}
+
+priv fn resolve_single_genre(genre: str) -> str {
+    if genre.len() > 3 {
+        return genre.clone()
+    }
+    if audio_metadata.internal.parse_u32_opt(genre) is .Some(id) && id <= 255 {
+        if audio_metadata.id3v1.GenreIndex.check(id.to_u8()) is .Some(idx) {
+            return audio_metadata.id3v1.genre_name(idx)
+        }
+        return genre.clone()
+    }
+    if genre == "RX" {
+        return "Remix"
+    }
+    if genre == "CR" {
+        return "Cover"
+    }
+    genre.clone()
+}

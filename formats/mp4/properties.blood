@@ -25,14 +25,14 @@ pub struct Properties {
     pub drm_protected: bool = false
 }
 
-pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.Properties {
+pub fn Properties.to_properties(p: Properties) -> audio_metadata.Properties {
     audio_metadata.Properties {
         duration: p.duration,
-        overall_bitrate: .Some(p.overall_bitrate),
-        audio_bitrate: .Some(p.audio_bitrate),
-        sample_rate: .Some(p.sample_rate),
-        bit_depth: p.bit_depth,
-        channels: .Some(p.channels),
+        overall_bitrate: audio_metadata.internal.known_u32(p.overall_bitrate),
+        audio_bitrate: audio_metadata.internal.known_u32(p.audio_bitrate),
+        sample_rate: audio_metadata.internal.known_u32(p.sample_rate),
+        bit_depth: audio_metadata.internal.known_u8(p.bit_depth ?? 0),
+        channels: audio_metadata.internal.known_u8(p.channels),
         channel_mask: p.channel_mask
     }
 }
@@ -81,10 +81,10 @@ priv fn read_mp4_properties(
     }
 
     if !found_audio {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mp4), description: "File contains no audio tracks" }
+        fail audio_metadata.Error.Malformed { message: "MP4: File contains no audio tracks" }
     }
     let .Some(mdhd) = mdhd_opt else {
-        fail audio_metadata.Error.BadAtom { message: "Expected atom \"trak.mdia.mdhd\"" }
+        fail audio_metadata.Error.Malformed { message: "MP4: Expected atom \"trak.mdia.mdhd\"" }
     }
 
     // Parse mdhd (timescale and duration), bounded to the mdhd atom slice
@@ -133,7 +133,7 @@ priv fn read_mp4_properties(
     }
     if std.NonZeroU64.check(mdhd_duration) is .Some(nz_dur) {
         if mdat_len == 0 && parse_mode is .Strict {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mp4), description: "Missing media data" }
+            fail audio_metadata.Error.Malformed { message: "MP4: Missing media data" }
         }
         // Only the selected track's size table can separate interleaved tracks.
         let sizes = find_child_fourcc(data, stbl_pay, stbl.end(), b"stsz", parse_mode)?
@@ -147,7 +147,7 @@ priv fn read_mp4_properties(
             if sample_bytes(payload, compact) is .Some(total) && total <= mdat_len {
                 audio_bytes = total
             } else if parse_mode is .Strict {
-                fail audio_metadata.Error.BadAtom { message: "Invalid sample size table" }
+                fail audio_metadata.Error.Malformed { message: "MP4: Invalid sample size table" }
             }
         }
         if audio_bytes == 0 && props.audio_bitrate == 0 && mdias.len() == 1 {

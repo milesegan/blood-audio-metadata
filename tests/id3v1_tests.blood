@@ -23,7 +23,7 @@ test "id3v1 and id3v1.1 parsing" {
     raw.push_byte(32)
 
     let v1 = audio_metadata.id3v1.parse(raw.view_of(), .Strict)?
-    let tag = v1.to_tag()
+    let tag = Tag.from_id3v1(move v1)
     assert tag.title() == .Some("Hello World")
     assert tag.artist() == .Some("Some Artist")
     assert tag.album() == .Some("Some Album")
@@ -58,7 +58,7 @@ test "write ID3v1.1 truncates by Latin-1 byte and keeps the trailer fixed" {
         assert result.genre_name() == .Some("Rock")
         assert result.track_number == .Some(4)
         assert result.year == .Some(2020)
-        assert TagType.Id3v1.remove_from_bytes(output)? == bytes
+        assert remove_tag(output, .Id3v1)? == bytes
     }
 }
 

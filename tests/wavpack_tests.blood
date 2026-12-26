@@ -31,15 +31,15 @@ test "strict WavPack checks payload bounds even without extended metadata" {
     block.push_u32_le(0x1801 | (10 << 23))
     block.push_u32_le(0)
     let strict = ReadOptions { mode: .Strict }
-    let result = try read_with(block.view_of(), strict)
+    let result = try read(block.view_of(), strict)
     assert result.is_err()
     let stream = std.bytes.Bytes.new()
     stream.push_str("wvpk")
     stream.push_u32_le(24)
     stream.push_bytes(block.view_of()[8..])
-    assert read_with(stream.view_of(), strict)?.properties.duration_ms() == 1000
+    assert read(stream.view_of(), strict)?.properties.duration_ms() == 1000
     stream.push_bytes(block.view_of())
-    let later = try read_with(stream.view_of(), strict)
+    let later = try read(stream.view_of(), strict)
     assert later.is_err()
 }
 
@@ -85,8 +85,8 @@ test "wavpack multichannel 1B/6B/7B, custom sample rate persistence, and stream_
     let parsed = audio_metadata.wavpack.read(wv.view_of(), ReadOptions {})?
     assert parsed.properties.sample_rate == 96000
     assert parsed.properties.channels == 300
-    assert parsed.properties.to_file_properties().channels == .Some(255)
-    assert parsed.properties.channel_mask == audio_metadata.ChannelMask.new(0x3F)
+    assert parsed.properties.to_properties().channels == .Some(255)
+    assert parsed.properties.channel_mask == audio_metadata.ChannelMask { bits: 0x3F }
 
     // 2-block WavPack with 1-byte ID_MULTICHANNEL (count=3, odd size -> 2 bytes in stream)
     let wv1 = std.bytes.Bytes.new()

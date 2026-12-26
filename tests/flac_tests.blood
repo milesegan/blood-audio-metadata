@@ -15,7 +15,7 @@ test "flac full_test tags and exact properties" {
         assert tag.tag_type == .VorbisComments
         assert tag.artist() == .Some("Foo artist")
         assert tag.text(.EncoderSoftware) == .Some("Lavf58.76.100")
-        assert tag.item_count() == 2
+        assert tag.items().len() == 2
 
         // Also verify content-based detection (no extension)
         let f2 = read_fixture_by_content("minimal/full_test.flac")?
@@ -50,14 +50,14 @@ test "strict FLAC requires a complete STREAMINFO with valid fields" {
         for _ in 0..6 { data.push_byte(0) }
         data.push_u32_be((48000 << 12) | (15 << 4))
         for _ in 14..size { data.push_byte(0) }
-        let result = try read_with(data.view_of(), strict)
+        let result = try read(data.view_of(), strict)
         if size == 34 { assert result.is_ok() } else { assert result.is_err() }
     }
     let zeros: Vec<u8> = Vec.filled(34, 0)
     let invalid_fields = try audio_metadata.flac.validate_streaminfo(zeros.view_of())
     assert invalid_fields.is_err()
     provide { std.sys.Host } {
-        let file = open_with("tests/assets/minimal/full_test.flac", strict)?
+        let file = read_file("tests/assets/minimal/full_test.flac", strict)?
         assert file.properties.sample_rate == .Some(48000)
     }
 }
@@ -105,7 +105,7 @@ test "write rejects legacy ID3 on FLAC but permits removal" {
         tag.push_text(.TrackTitle, "Title")
         let rejected = try tag.write(data)
         assert rejected == .Err(Error.UnsupportedTag { file_type: .Flac, tag_type: tag.tag_type })
-        let stripped = TagType.Id3v2.remove_from_bytes(data)?
+        let stripped = remove_tag(data, .Id3v2)?
         assert std.bytes.eq(stripped.view_of()[..4], b"fLaC")
         let file = read(stripped)?
         assert !file.has_tag(.Id3v2)
@@ -132,7 +132,7 @@ test "write FLAC preserves vendor and unrelated metadata, including a last STREA
         let added = tag.write(minimal)?
         assert added[4] == 0
         assert added[42] == 132
-        assert TagType.VorbisComments.remove_from_bytes(added)? == minimal
+        assert remove_tag(added, .VorbisComments)? == minimal
         let broken = added.slice(0, 46)
         let result = try tag.write(broken)
         assert result.is_err()

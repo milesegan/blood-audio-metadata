@@ -199,7 +199,29 @@ pub const GENRES: [str; 192] = [
 /// A valid ID3v1 genre table index (`0..=191`).
 pub type GenreIndex = u8 where self < 192
 
+impl std.Eq for GenreIndex {
+    fn eq(a: GenreIndex, b: GenreIndex) -> bool {
+        let left: u8 = a
+        left == b
+    }
+}
+
+impl std.Show for GenreIndex {
+    fn show(x: GenreIndex, mut s: str) {
+        let raw: u8 = x
+        s.push("$raw")
+    }
+}
+
 /// Look up an ID3v1 genre name by a validated `GenreIndex` (guaranteed in bounds).
 pub fn genre_name(index: GenreIndex) -> str {
     GENRES[index.to_u64()].clone()
+}
+
+/// Find a genre by name, ignoring letter case.
+pub fn genre_index(name: str) -> Option<GenreIndex> {
+    for i in 0..GENRES.len() {
+        if audio_metadata.internal.eq_ignore_ascii_case(name, GENRES[i]) { return GenreIndex.check(i.to_u8()) }
+    }
+    .None
 }

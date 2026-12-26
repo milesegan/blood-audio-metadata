@@ -1,69 +1,72 @@
 namespace audio_metadata
 
-/// Represents a tag item's value.
+/// What a tag item holds.
 @derive(Eq, Hash, Show)
 pub enum Value {
-    /// UTF-8 encoded text
     Text { value: str }
-    /// UTF-8 encoded locator (URL / external info)
+    /// A URL or another reference to external information.
     Locator { value: str }
-    /// Raw binary data
     Binary { value: Vec<u8> }
 }
 
 pub fn Value.text(v: view Value) -> Option<view str> from { v } {
     match v {
         .Text { value } => .Some(value)
-        _ => .None
+        .Locator { .. } | .Binary { .. } => .None
     }
 }
 
 pub fn Value.locator(v: view Value) -> Option<view str> from { v } {
     match v {
         .Locator { value } => .Some(value)
-        _ => .None
+        .Text { .. } | .Binary { .. } => .None
     }
 }
 
-pub fn Value.binary_view(v: view Value) -> Option<[u8]> from { v } {
+pub fn Value.binary(v: view Value) -> Option<[u8]> from { v } {
     match v {
         .Binary { value } => .Some(value.view_of())
-        _ => .None
+        .Text { .. } | .Locator { .. } => .None
+    }
+}
+
+/// Copy the value, encoding text and locators as UTF-8.
+pub fn Value.to_bytes(v: Value) -> Vec<u8> {
+    match v {
+        .Binary { value } => value.clone()
+        .Text { value } | .Locator { value } => std.bytes.of_str(value)
     }
 }
 
 pub fn Value.is_empty(v: Value) -> bool {
     match v {
-        .Text { value } => value.is_empty()
-        .Locator { value } => value.is_empty()
+        .Text { value } | .Locator { value } => value.is_empty()
         .Binary { value } => value.is_empty()
     }
 }
 
-/// Default unknown ISO-639-2 language code (`"XXX"`).
+/// The ISO 639-2 code for an unknown language.
 pub const UNKNOWN_LANGUAGE: [u8; 3] = ['X', 'X', 'X']
 
-/// Represents a generic tag item (key, value, optional language and description).
+/// One keyed value in a tag.
 @derive(Eq, Hash, Show)
 pub struct Item {
-    pub lang: [u8; 3] = UNKNOWN_LANGUAGE
+    pub key: Key
+    pub value: Value
+    /// ISO 639-2 code. Only ID3v2 comments and lyrics store it.
+    pub language: [u8; 3] = UNKNOWN_LANGUAGE
+    /// Only ID3v2 comments, lyrics and musician credits store it.
     pub description: str = ""
-    pub item_key: Key
-    pub item_value: Value
 }
 
-pub fn Item.new(item_key: Key, move item_value: Value) -> Item {
-    Item { item_key, item_value }
+pub fn Item.text(key: Key, value: str) -> Item {
+    Item { key: key.clone(), value: .Text { value: value.clone() } }
 }
 
-pub fn Item.text(item_key: Key, text: str) -> Item {
-    Item { item_key, item_value: .Text { value: text.clone() } }
+pub fn Item.locator(key: Key, url: str) -> Item {
+    Item { key: key.clone(), value: .Locator { value: url.clone() } }
 }
 
-pub fn Item.locator(item_key: Key, url: str) -> Item {
-    Item { item_key, item_value: .Locator { value: url.clone() } }
-}
-
-pub fn Item.binary(item_key: Key, move data: Vec<u8>) -> Item {
-    Item { item_key, item_value: .Binary { value: data } }
+pub fn Item.binary(key: Key, move data: Vec<u8>) -> Item {
+    Item { key: key.clone(), value: .Binary { value: data } }
 }

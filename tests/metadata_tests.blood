@@ -1,28 +1,28 @@
 namespace audio_metadata
 
 test "timestamp parsing and formatting" {
-    let ts = Timestamp.from_str("2024-06-03T14:08:49")?
-    assert ts.year == 2024
-    assert ts.month == .Some(6)
-    assert ts.day == .Some(3)
-    assert ts.hour == .Some(14)
-    assert ts.minute == .Some(8)
-    assert ts.second == .Some(49)
+    let ts = Timestamp.parse("2024-06-03T14:08:49")?
+    assert ts.year() == 2024
+    assert ts.month() == .Some(6)
+    assert ts.day() == .Some(3)
+    assert ts.hour() == .Some(14)
+    assert ts.minute() == .Some(8)
+    assert ts.second() == .Some(49)
     assert ts.to_str() == "2024-06-03T14:08:49"
-    ts.verify()?
+    assert "${Timestamp.parse("2024-06")?}" == "2024-06"
 }
 
 test "Timestamp constructors and calendar refinements" {
     // Year & std.time.* refinements on Timestamp
     assert Year.check(2026).is_some()
     assert Year.check(10000).is_none()
-    let dt = Timestamp.from_date_time(2026, 12, 24, 19, 15, 30)
+    let dt = Timestamp.from_date_time(2026, 12, 24, 19, 15, 30)?
     assert dt.to_str() == "2026-12-24T19:15:30"
-    let .Some(std_d) = dt.to_std_date() else { assert false; return }
+    let .Some(std_d) = dt.to_date() else { assert false; return }
     assert std.time.format_date(std_d) == "2026-12-24"
-    // Invalid calendar date (Feb 30) returns .None from to_std_date()
-    let feb30 = Timestamp.from_date(2026, 2, 30)
-    assert feb30.to_std_date().is_none()
+    assert Timestamp.from_year(2026).to_date().is_none()
+    let feb30 = try Timestamp.from_date(2026, 2, 30)
+    assert feb30.is_err()
 }
 
 test "channel mask constructors enforce codec channel counts" {
@@ -36,16 +36,14 @@ test "channel mask constructors enforce codec channel counts" {
     assert ChannelMask.from_mp4_channels(2) == ChannelMask.stereo()
 }
 
-test "non-strict timestamp parsing retains invalid fields for verification" {
-    // Non-strict Timestamp.parse preserves out-of-range fields for verify() and still rejects trailing non-digits
-    let raw_bad = Timestamp.from_str("2024-13-05")?
-    assert raw_bad.year == 2024
-    assert raw_bad.month == .Some(13)
-    assert raw_bad.day == .Some(5)
-    let verify_res = try raw_bad.verify()
-    assert verify_res.is_err()
-    let bad_trailing = try Timestamp.parse("2024-13-XX", .BestAttempt)
-    assert bad_trailing.is_err()
+test "timestamps that do not exist fail in every mode" {
+    for mode in [ReadMode.Strict, .BestAttempt, .Relaxed] {
+        for value in ["2024-13-05", "2024-02-30", "2024-06-03T25", "", "24", "spring", "2024-13-XX"] {
+            let parsed = try Timestamp.parse(value, mode)
+            assert parsed.is_err()
+        }
+    }
+    assert Timestamp.parse(" 2024-6")? == Timestamp.parse("2024-06")?
 }
 
 test "strict timestamps reject impossible dates and leftover characters" {
@@ -53,8 +51,8 @@ test "strict timestamps reject impossible dates and leftover characters" {
         let result = try Timestamp.parse(value, .Strict)
         assert result.is_err()
     }
-    assert Timestamp.parse("2024-02-29", .Strict)?.is_some()
-    assert Timestamp.parse("2024-02", .Strict)?.is_some()
+    assert Timestamp.parse("2024-02-29", .Strict)?.day() == .Some(29)
+    assert Timestamp.parse("2024-02", .Strict)?.month() == .Some(2)
 }
 
 test "strict timestamp parsing rejects month zero" {
@@ -69,4 +67,35 @@ test "Tag.date falls back to Year for unparseable RecordingDate" {
     t.push_text(.RecordingDate, "not-a-date")
     t.push_text(.Year, "2024")
     assert t.year() == .Some(2024)
+}
+
+test "small helpers on the shared types" {
+    let tag = Tag.new(.Id3v2)
+    tag.set_title("Song")
+    tag.ratings.push(Rating { stars: .Some(2) })
+    tag.pictures.push(Picture { mime_type: .Some(.Png), data: b"\x89PNG".to_vec() })
+    tag.clear()
+    assert tag.is_empty()
+    assert tag == Tag.new(.Id3v2)
+
+    assert Item.text(.Composer, "").value.is_empty()
+    assert !Item.binary(.Composer, [0]).value.is_empty()
+    let .Some(mime) = MimeType.detect(b"\xff\xd8\xff\xe0\0\x10JFIF") else { assert false; return }
+    assert mime.ext() == .Some("jpg")
+    assert MimeType.from_str("image/x-odd").ext().is_none()
+
+    assert FileType.Flac.tag_support(.Id3v2).is_readable()
+    assert !FileType.Flac.tag_support(.Id3v2).is_writable()
+    assert !FileType.Flac.tag_support(.Mp4Ilst).is_readable()
+    assert ChannelMask.stereo().contains(.FrontLeft)
+    assert !ChannelMask.stereo().contains(.FrontCenter)
+}
+
+test "refined numbers reject values out of range" {
+    let two_star: u32 = 2
+    let six: u32 = 6
+    assert Stars.check(two_star.to_u8()).is_some()
+    assert Stars.check(six.to_u8()).is_none()
+    let far: u32 = 10_000
+    assert Year.check(far.to_u16()).is_none()
 }

@@ -11,18 +11,18 @@ priv fn put_data_atom(mut out: std.bytes.Bytes, code: u32, payload: [u8]) fails 
 priv fn mp4_number(t: Tag, key: Key) -> u16 fails { Error } {
     if !t.contains(key) { return 0 }
     let values = t.texts(key)
-    if values.len() != 1 { fail Error.BadAtom { message: "Expected one numeric value" } }
+    if values.len() != 1 { fail Error.InvalidText { message: "MP4: expected one numeric value" } }
     let value = values[0]
-    let .Some(n) = audio_metadata.internal.parse_u32_opt(value) else { fail Error.BadAtom { message: "Invalid integer" } }
-    if n > 65535 { fail Error.TooMuchData }
+    let .Some(n) = audio_metadata.internal.parse_u32_opt(value) else { fail Error.InvalidText { message: "MP4: invalid integer" } }
+    if n > 65535 { fail Error.TooLarge }
     n.to_u16()
 }
 
 priv fn encode_ilst(t: Tag) -> Vec<u8> fails { Error } {
     let out = std.bytes.Bytes.new()
     for item in t.items {
-        if (item.item_key is .TrackNumber | .TrackTotal | .DiscNumber | .DiscTotal) && !(item.item_value is .Text { .. }) {
-            fail Error.BadAtom { message: "Expected numeric text" }
+        if (item.key is .TrackNumber | .TrackTotal | .DiscNumber | .DiscTotal) && !(item.value is .Text { .. }) {
+            fail Error.InvalidText { message: "MP4: expected numeric text" }
         }
     }
     let pairs: [(Key, Key); 2] = [(.TrackNumber, .TrackTotal), (.DiscNumber, .DiscTotal)]
@@ -39,19 +39,21 @@ priv fn encode_ilst(t: Tag) -> Vec<u8> fails { Error } {
         put_atom(mut out, if track { "trkn" } else { "disk" }, body)?
     }
     for item in t.items {
-        let k = item.item_key
+        let k = item.key
         if k is .TrackNumber | .TrackTotal | .DiscNumber | .DiscTotal { continue }
-        let .Some(id) = k.map_key(.Mp4Ilst) else { fail Error.UnsupportedContent }
+        let id = field_name(t, k)?
         let body = std.bytes.Bytes.new()
         if id.starts_with("----:") {
-            let parts = id.split(":")
+            let mean = id.split(":")[1]
+            let name = id[std.num.min(6 + mean.len(), id.len())..]
+            if mean.is_empty() || name.is_empty() { fail unsupported(t, "a field named $id") }
             let field = std.bytes.Bytes.new()
             field.push_u32_be(0)
-            field.push_str(parts[1])
+            field.push_str(mean)
             put_atom(mut body, "mean", field)?
             field.clear()
             field.push_u32_be(0)
-            field.push_str(parts[2])
+            field.push_str(name)
             put_atom(mut body, "name", field)?
             id = "----"
         }
@@ -65,18 +67,22 @@ priv fn encode_ilst(t: Tag) -> Vec<u8> fails { Error } {
             let n = mp4_number(t, k)?
             if k == .ParentalAdvisory {
                 if n > 255 || audio_metadata.mp4.AdvisoryRating.from_u8(n.to_u8()).is_none() {
-                    fail Error.BadAtom { message: "Invalid advisory rating" }
+                    fail Error.InvalidText { message: "MP4: invalid advisory rating" }
                 }
-            } else if n > 1 { fail Error.BadAtom { message: "Invalid boolean" } }
+            } else if n > 1 { fail Error.InvalidText { message: "MP4: invalid boolean" } }
             put_data_atom(mut body, 21, [n.to_u8()])?
         } else {
-            if k == .Popularimeter {
-                let .Some(p) = Popularimeter.from_str(value) else { fail Error.BadAtom { message: "Invalid rating" } }
-                value = std.text.show(rating_byte(p, .Mp4Ilst))
-            }
             put_data_atom(mut body, 1, std.bytes.of_str(value))?
         }
         put_atom(mut out, id, body)?
+    }
+    for rating in t.ratings {
+        let body = std.bytes.Bytes.new()
+        put_data_atom(mut body, 1, std.bytes.of_str(std.text.show(raw_rating(t, rating))))?
+        put_atom(mut out, "rate", body)?
+    }
+    for entry in t.native {
+        if entry is .Atom { data } { out.push_bytes(data) }
     }
     if !t.pictures.is_empty() {
         let covers = std.bytes.Bytes.new()

@@ -1,0 +1,105 @@
+namespace audio_metadata
+
+// One conversion from each native file type.
+
+pub fn AudioFile.from_aac(move f: audio_metadata.aac.File) -> AudioFile {
+    let audio_metadata.aac.File { properties, id3v2_tag, id3v1_tag, .. } = move f
+    let tags: Vec<Tag> = []
+    if move id3v2_tag is .Some(tag) { tags.push(Tag.from_id3v2(move tag)) }
+    if move id3v1_tag is .Some(tag) { tags.push(Tag.from_id3v1(move tag)) }
+    AudioFile { file_type: .Aac, properties: properties.to_properties(), tags }
+}
+
+pub fn AudioFile.from_aiff(move f: audio_metadata.aiff.File) -> AudioFile {
+    let audio_metadata.aiff.File { properties, id3v2_tag, text_chunks_tag, .. } = move f
+    let tags: Vec<Tag> = []
+    if move id3v2_tag is .Some(tag) { tags.push(Tag.from_id3v2(move tag)) }
+    if move text_chunks_tag is .Some(tag) { tags.push(Tag.from_aiff_text(move tag)) }
+    AudioFile { file_type: .Aiff, properties: properties.to_properties(), tags }
+}
+
+pub fn AudioFile.from_ape(move f: audio_metadata.ape.File) -> AudioFile {
+    let audio_metadata.ape.File { properties, ape_tag, id3v2_tag, id3v1_tag, .. } = move f
+    let tags: Vec<Tag> = []
+    if move ape_tag is .Some(tag) { tags.push(Tag.from_ape(move tag)) }
+    if move id3v2_tag is .Some(tag) { tags.push(Tag.from_id3v2(move tag)) }
+    if move id3v1_tag is .Some(tag) { tags.push(Tag.from_id3v1(move tag)) }
+    AudioFile { file_type: .Ape, properties: properties.to_properties(), tags }
+}
+
+pub fn AudioFile.from_mpeg(move f: audio_metadata.mpeg.File) -> AudioFile {
+    let audio_metadata.mpeg.File { properties, id3v2_tag, ape_tag, id3v1_tag, .. } = move f
+    let tags: Vec<Tag> = []
+    if move id3v2_tag is .Some(tag) { tags.push(Tag.from_id3v2(move tag)) }
+    if move ape_tag is .Some(tag) { tags.push(Tag.from_ape(move tag)) }
+    if move id3v1_tag is .Some(tag) { tags.push(Tag.from_id3v1(move tag)) }
+    AudioFile { file_type: .Mpeg, properties: properties.to_properties(), tags }
+}
+
+pub fn AudioFile.from_mpc(move f: audio_metadata.mpc.File) -> AudioFile {
+    let audio_metadata.mpc.File { properties, ape_tag, id3v2_tag, id3v1_tag, .. } = move f
+    let tags: Vec<Tag> = []
+    if move ape_tag is .Some(tag) { tags.push(Tag.from_ape(move tag)) }
+    if move id3v2_tag is .Some(tag) { tags.push(Tag.from_id3v2(move tag)) }
+    if move id3v1_tag is .Some(tag) { tags.push(Tag.from_id3v1(move tag)) }
+    AudioFile { file_type: .Mpc, properties: properties.to_properties(), tags }
+}
+
+pub fn AudioFile.from_wav(move f: audio_metadata.wav.File) -> AudioFile {
+    let audio_metadata.wav.File { properties, id3v2_tag, riff_info_tag, .. } = move f
+    let tags: Vec<Tag> = []
+    if move id3v2_tag is .Some(tag) { tags.push(Tag.from_id3v2(move tag)) }
+    if move riff_info_tag is .Some(tag) { tags.push(Tag.from_riff_info(move tag)) }
+    AudioFile { file_type: .Wav, properties: properties.to_properties(), tags }
+}
+
+pub fn AudioFile.from_wavpack(move f: audio_metadata.wavpack.File) -> AudioFile {
+    let audio_metadata.wavpack.File { properties, ape_tag, id3v1_tag, .. } = move f
+    let tags: Vec<Tag> = []
+    if move ape_tag is .Some(tag) { tags.push(Tag.from_ape(move tag)) }
+    if move id3v1_tag is .Some(tag) { tags.push(Tag.from_id3v1(move tag)) }
+    AudioFile { file_type: .WavPack, properties: properties.to_properties(), tags }
+}
+
+pub fn AudioFile.from_mp4(move f: audio_metadata.mp4.File) -> AudioFile {
+    let audio_metadata.mp4.File { properties, ilst_tag, .. } = move f
+    let tags: Vec<Tag> = []
+    if move ilst_tag is .Some(tag) { tags.push(Tag.from_ilst(move tag)) }
+    AudioFile { file_type: .Mp4, properties: properties.to_properties(), tags }
+}
+
+pub fn AudioFile.from_opus(move f: audio_metadata.ogg.OpusFile) -> AudioFile {
+    let audio_metadata.ogg.OpusFile { properties, vorbis_comments_tag, .. } = move f
+    let tags: Vec<Tag> = []
+    if move vorbis_comments_tag is .Some(tag) { tags.push(Tag.from_vorbis_comments(move tag)) }
+    AudioFile { file_type: .Opus, properties: properties.to_properties(), tags }
+}
+
+pub fn AudioFile.from_vorbis(move f: audio_metadata.ogg.VorbisFile) -> AudioFile {
+    let audio_metadata.ogg.VorbisFile { properties, vorbis_comments_tag, .. } = move f
+    let tags: Vec<Tag> = []
+    if move vorbis_comments_tag is .Some(tag) { tags.push(Tag.from_vorbis_comments(move tag)) }
+    AudioFile { file_type: .Vorbis, properties: properties.to_properties(), tags }
+}
+
+pub fn AudioFile.from_speex(move f: audio_metadata.ogg.SpeexFile) -> AudioFile {
+    let audio_metadata.ogg.SpeexFile { properties, vorbis_comments_tag, .. } = move f
+    let tags: Vec<Tag> = []
+    if move vorbis_comments_tag is .Some(tag) { tags.push(Tag.from_vorbis_comments(move tag)) }
+    AudioFile { file_type: .Speex, properties: properties.to_properties(), tags }
+}
+
+pub fn AudioFile.from_flac(move f: audio_metadata.flac.File) -> AudioFile {
+    let audio_metadata.flac.File { properties, vorbis_comments_tag, pictures, id3v2_tag, .. } = move f
+    let tags: Vec<Tag> = []
+    let has_comments = vorbis_comments_tag.is_some()
+    let comments = if move vorbis_comments_tag is .Some(tag) {
+        Tag.from_vorbis_comments(move tag)
+    } else {
+        Tag.new(.VorbisComments)
+    }
+    for entry in move pictures { comments.pictures.push(entry.0) }
+    if has_comments || !comments.pictures.is_empty() { tags.push(move comments) }
+    if move id3v2_tag is .Some(tag) { tags.push(Tag.from_id3v2(move tag)) }
+    AudioFile { file_type: .Flac, properties: properties.to_properties(), tags }
+}

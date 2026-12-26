@@ -13,14 +13,14 @@ pub struct SpeexProperties {
     pub nominal_bitrate: i32 = 0
 }
 
-pub fn SpeexProperties.to_file_properties(p: SpeexProperties) -> audio_metadata.Properties {
+pub fn SpeexProperties.to_properties(p: SpeexProperties) -> audio_metadata.Properties {
     audio_metadata.Properties {
         duration: p.duration,
-        overall_bitrate: .Some(p.overall_bitrate),
-        audio_bitrate: .Some(p.audio_bitrate),
-        sample_rate: .Some(p.sample_rate),
+        overall_bitrate: audio_metadata.internal.known_u32(p.overall_bitrate),
+        audio_bitrate: audio_metadata.internal.known_u32(p.audio_bitrate),
+        sample_rate: audio_metadata.internal.known_u32(p.sample_rate),
         bit_depth: .None,
-        channels: .Some(p.channels),
+        channels: audio_metadata.internal.known_u8(p.channels),
         channel_mask: .None
     }
 }
@@ -31,23 +31,15 @@ pub struct SpeexFile {
     pub properties: SpeexProperties = SpeexProperties {}
 }
 
-pub fn SpeexFile.to_audio_file(f: SpeexFile) -> audio_metadata.AudioFile {
-    let tags: Vec<audio_metadata.Tag> = []
-    if f.vorbis_comments_tag is .Some(vc) {
-        tags.push(vc.to_tag())
-    }
-    audio_metadata.AudioFile.new(.Speex, f.properties.to_file_properties(), move tags)
-}
-
 /// Read an Ogg Speex file from raw bytes.
-pub fn read_speex(data: [u8], options: audio_metadata.ReadOptions) -> SpeexFile fails { audio_metadata.Error } {
+pub fn read_speex(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> SpeexFile fails { audio_metadata.Error } {
     let res = collect_packets(data, 2, options.max_allocation_size, options.tags)?
     let first_hdr = res.0
     let packets = res.1
 
     let id_pkt = packets[0].view_of()
     if id_pkt.len() < 80 || !std.bytes.eq(id_pkt[0..8], b"Speex   ") {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Speex), description: "Invalid Speex header packet" }
+        fail audio_metadata.Error.Malformed { message: "Ogg: Invalid Speex header packet" }
     }
 
     let tag: Option<VorbisComments> = .None
@@ -61,13 +53,13 @@ pub fn read_speex(data: [u8], options: audio_metadata.ReadOptions) -> SpeexFile 
     if options.properties {
         let version = std.bytes.load_u32_le(id_pkt, 28)
         if version > 1 {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Speex), description: "Unknown Speex stream version" }
+            fail audio_metadata.Error.Malformed { message: "Ogg: Unknown Speex stream version" }
         }
         let sample_rate = std.bytes.load_u32_le(id_pkt, 36)
         let mode = std.bytes.load_u32_le(id_pkt, 40)
         let channels = std.bytes.load_u32_le(id_pkt, 48)
         if channels != 1 && channels != 2 {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Speex), description: "Found invalid channel count, must be mono or stereo" }
+            fail audio_metadata.Error.Malformed { message: "Ogg: Found invalid channel count, must be mono or stereo" }
         }
         let nominal_bitrate = std.bytes.load_i32_le(id_pkt, 52)
         let vbr = std.bytes.load_u32_le(id_pkt, 60) == 1

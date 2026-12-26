@@ -29,18 +29,6 @@ pub struct Tag {
     pub items: Vec<Item> = []
 }
 
-pub fn Tag.new() -> Tag {
-    Tag {}
-}
-
-pub fn Tag.len(t: Tag) -> u64 {
-    t.items.len()
-}
-
-pub fn Tag.is_empty(t: Tag) -> bool {
-    t.items.is_empty()
-}
-
 pub fn Tag.insert(mut t: Tag, move item: Item) {
     for i in 0..t.items.len() {
         if audio_metadata.internal.eq_ignore_ascii_case(t.items[i].key, item.key) {
@@ -54,6 +42,15 @@ pub fn Tag.insert(mut t: Tag, move item: Item) {
 priv fn is_illegal_ape_key(key: str) -> bool {
     let up = audio_metadata.internal.ascii_to_upper(key)
     up == "ID3" || up == "TAG" || up == "OGGS" || up == "MP+"
+}
+
+/// Item keys hold 2 to 255 printable ASCII characters, and cannot be `ID3`, `TAG`, `OggS` or `MP+`.
+pub fn is_item_key(key: str) -> bool {
+    if key.len() < 2 || key.len() > 255 || is_illegal_ape_key(key) { return false }
+    for b in std.bytes.of_str(key) {
+        if b < 0x20 || b > 0x7E { return false }
+    }
+    true
 }
 
 /// Parse an APE header or footer at `c.pos` (after the 8-byte `"APETAGEX"` preamble).
@@ -71,7 +68,7 @@ pub fn read_header(
     // Bit 30 (0x4000_0000) in APEv2 flags means the tag has NO footer.
     let has_footer = footer || (flags & 0x4000_0000) == 0
     if has_footer && raw_size < 32 {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "APE tag has an invalid size (< 32)" }
+        fail audio_metadata.Error.Malformed { message: "APE: APE tag has an invalid size (< 32)" }
     }
 
     if footer {
@@ -80,7 +77,7 @@ pub fn read_header(
         // Start of items is `footer_start - (raw_size - 32)` = `c.pos - 24 - (raw_size - 32)` = `c.pos - (raw_size - 8)`.
         let back = (raw_size - 8).to_u64()
         if back > c.pos {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "APE tag has an invalid size (> position)" }
+            fail audio_metadata.Error.Malformed { message: "APE: APE tag has an invalid size (> position)" }
         }
         c.seek(c.pos - back)?
     } else {
@@ -96,7 +93,7 @@ pub fn read_header(
         raw_size
     }
     if total_size.to_u64() > data.len() {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "APE tag has an invalid size (> file size)" }
+        fail audio_metadata.Error.Malformed { message: "APE: APE tag has an invalid size (> file size)" }
     }
 
     let items_size = if has_footer { raw_size - 32 } else { raw_size }
@@ -110,7 +107,7 @@ priv fn read_tag_with_header(
     header: Header,
     options: audio_metadata.ReadOptions
 ) -> Tag fails { audio_metadata.Error } {
-    let tag = Tag.new()
+    let tag = Tag {}
     let positions: Map<str, u64> = Map.new()
     let items_start = c.pos
     let remaining: u64 = header.items_size.to_u64()
@@ -135,23 +132,23 @@ priv fn read_tag_with_header(
             key_bytes.push_byte(ch)
         }
         if !found_nul {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "APE tag item key is not NUL-terminated or exceeds 255 bytes" }
+            fail audio_metadata.Error.Malformed { message: "APE: APE tag item key is not NUL-terminated or exceeds 255 bytes" }
         }
         if value_size > remaining || value_size > c.remaining() {
-            fail audio_metadata.Error.SizeMismatch
+            fail audio_metadata.Error.Malformed { message: "APE: size does not match the data" }
         }
 
         let key = try {
             audio_metadata.internal.utf8_decode(key_bytes.view_of())?
         } catch {
-            _ => fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "APE tag item contains a non UTF-8 key" }
+            _ => fail audio_metadata.Error.Malformed { message: "APE: APE tag item contains a non UTF-8 key" }
         }
 
         if is_illegal_ape_key(key) {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "APE tag item contains an illegal key" }
+            fail audio_metadata.Error.Malformed { message: "APE: APE tag item contains an illegal key" }
         }
 
-        if audio_metadata.is_ape_picture_key(key) && !options.cover_art {
+        if picture_type(key).is_some() && !options.pictures {
             c.skip(value_size)?
             if remaining >= value_size { remaining -= value_size } else { remaining = 0 }
             continue
@@ -175,7 +172,7 @@ priv fn read_tag_with_header(
                 let txt = try {
                     audio_metadata.internal.utf8_decode(val_slice)?
                 } catch {
-                    _ => fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "Failed to convert text item into a UTF-8 string" }
+                    _ => fail audio_metadata.Error.Malformed { message: "APE: Failed to convert text item into a UTF-8 string" }
                 }
                 .Text { value: txt }
             }
@@ -184,11 +181,11 @@ priv fn read_tag_with_header(
                 let loc = try {
                     audio_metadata.internal.utf8_decode(val_slice)?
                 } catch {
-                    _ => fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "Failed to convert locator item into a UTF-8 string" }
+                    _ => fail audio_metadata.Error.Malformed { message: "APE: Failed to convert locator item into a UTF-8 string" }
                 }
                 .Locator { value: loc }
             }
-            _ => fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "APE tag item contains an invalid item type" }
+            _ => fail audio_metadata.Error.Malformed { message: "APE: APE tag item contains an invalid item type" }
         }
 
         let normalized = audio_metadata.internal.ascii_to_lower(key)
@@ -213,7 +210,7 @@ pub fn read_tag(
     mut c: audio_metadata.internal.Cursor,
     data: [u8],
     footer: bool,
-    options: audio_metadata.ReadOptions
+    options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}
 ) -> (Option<Tag>, Option<Header>) fails { audio_metadata.Error } {
     if c.remaining() < 8 {
         return (.None, .None)
@@ -235,7 +232,7 @@ pub fn read_tag(
 pub fn find_footer(
     data: [u8],
     end: u64,
-    options: audio_metadata.ReadOptions
+    options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}
 ) -> (Option<Tag>, u64) fails { audio_metadata.Error } {
     if end < 32 || end > data.len() {
         return (.None, end)
@@ -254,95 +251,4 @@ pub fn find_footer(
         .None => end
     }
     (res.0, new_end)
-}
-
-/// Convert a Tag into a generic Tag.
-pub fn Tag.to_tag(t: Tag) -> audio_metadata.Tag {
-    let tag = audio_metadata.Tag.new(.Ape)
-    for i in 0..t.items.len() {
-        let item = t.items[i]
-        if audio_metadata.is_ape_picture_key(item.key) {
-            if item.value is .Binary { value } {
-                let pic_res = try audio_metadata.Picture.from_ape_bytes(item.key, value.view_of())
-                if pic_res is .Ok(pic) {
-                    tag.push_picture(move pic)
-                    continue
-                }
-            }
-        }
-        let .Some(item_key) = audio_metadata.Key.from_key(.Ape, item.key) else {
-            continue
-        }
-        match item.value {
-            .Text { value } => {
-                if item_key is .TrackNumber {
-                    if split_ape_pair(value, mut tag, .TrackNumber, .TrackTotal) {
-                        continue
-                    }
-                } else if item_key is .DiscNumber {
-                    if split_ape_pair(value, mut tag, .DiscNumber, .DiscTotal) {
-                        continue
-                    }
-                } else if item_key is .MovementNumber {
-                    if split_ape_pair(value, mut tag, .MovementNumber, .MovementTotal) {
-                        continue
-                    }
-                }
-                // APEv2 uses NUL-separated multiple values inside text items
-                let parts = value.split("\0")
-                for p in parts {
-                    tag.push_text(item_key, p)
-                }
-            }
-            .Locator { value } => {
-                tag.push_item(audio_metadata.Item.locator(item_key, value))
-            }
-            .Binary { value } => {
-                tag.push_item(audio_metadata.Item.binary(item_key, value.clone()))
-            }
-        }
-    }
-    tag
-}
-
-priv fn split_ape_pair(
-    content: str,
-    mut tag: audio_metadata.Tag,
-    number_key: audio_metadata.Key,
-    total_key: audio_metadata.Key
-) -> bool {
-    let slash: Option<u64> = .None
-    for i in 0..content.len() {
-        if content.byte(i) == '/' {
-            slash = .Some(i)
-            break
-        }
-    }
-    match slash {
-        .Some(idx) => {
-            let left_v: view str = content[..idx]
-            let right_v: view str = content[idx + 1..]
-            let left = left_v.trim()
-            let right = right_v.trim()
-            if audio_metadata.internal.parse_u32_opt(left).is_none() {
-                return false
-            }
-            if !right.is_empty() && audio_metadata.internal.parse_u32_opt(right).is_none() {
-                return false
-            }
-            tag.push_text(number_key, left)
-            if !right.is_empty() {
-                tag.push_text(total_key, right)
-            }
-            true
-        }
-        .None => {
-            let trimmed = content.trim()
-            if audio_metadata.internal.parse_u32_opt(trimmed).is_none() {
-                return false
-            }
-            tag.push_text(number_key, trimmed)
-            true
-        }
-    }
 }

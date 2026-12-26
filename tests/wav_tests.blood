@@ -57,9 +57,9 @@ test "wav 4-bit ADPCM with fact chunk and RIFF IRTD popularimeter" {
     assert parsed.properties.bit_depth == 4
     assert parsed.properties.duration.ns / 1_000_000 == 1000
     let .Some(riff) = parsed.riff_info_tag else { assert false; return }
-    let ratings = riff.to_tag().ratings()
+    let ratings = Tag.from_riff_info(move riff).ratings
     assert ratings.len() == 1
-    assert ratings[0].rating == .Five
+    assert ratings[0].stars == .Some(5)
 }
 
 test "write Id3v2 to wav_format_pcm.wav" {

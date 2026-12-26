@@ -1,41 +1,54 @@
 namespace audio_metadata
 
-/// Map a format-specific name or alias to a key, ignoring ASCII case.
-pub fn Key.from_key(tag_type: TagType, key: str) -> Option<Key> {
+/// The key that a tag type's own field name stands for, ignoring ASCII case.
+pub fn Key.from_name(tag_type: TagType, name: str) -> Option<Key> {
     match tag_type {
         .Id3v1 => .None
-        .AiffText => from_key_in(AIFF_TEXT_KEYS, key)
-        .RiffInfo => from_key_in(RIFF_INFO_KEYS, key)
-        .Ape => from_key_in(APE_KEYS, key)
-        .Id3v2 => from_key_in(ID3V2_KEYS, key)
-        .Mp4Ilst => from_key_in(ILST_KEYS, key)
-        .VorbisComments => from_key_in(VORBIS_KEYS, key)
+        .AiffText => find_key(AIFF_TEXT_KEYS, name)
+        .RiffInfo => find_key(RIFF_INFO_KEYS, name)
+        .Ape => find_key(APE_KEYS, name)
+        .Id3v2 => find_key(ID3V2_KEYS, name)
+        .Mp4Ilst => {
+            let found = find_key(ILST_KEYS, name)
+            if found.is_some() { found } else { find_key(ILST_KEYS, "$ITUNES_PREFIX$name") }
+        }
+        .VorbisComments => find_key(VORBIS_KEYS, name)
     }
 }
 
-priv fn from_key_in(table: [(str, Key)], key: str) -> Option<Key> {
+priv const ITUNES_PREFIX: str = "----:com.apple.iTunes:"
+
+priv fn find_key(table: [(str, Key)], name: str) -> Option<Key> {
     for entry in table {
-        if audio_metadata.internal.eq_ignore_ascii_case(entry.0, key) { return .Some(entry.1) }
+        if audio_metadata.internal.eq_ignore_ascii_case(entry.0, name) { return .Some(entry.1.clone()) }
     }
     .None
 }
 
-/// Return the first (canonical) spelling used to write this field.
-pub fn Key.map_key(key: Key, tag_type: TagType) -> Option<str> {
-    if key == .UnsyncLyrics && (tag_type is .Id3v2 | .Mp4Ilst) { return Key.Lyrics.map_key(tag_type) }
-    if key == .Year && tag_type != .VorbisComments { return Key.RecordingDate.map_key(tag_type) }
+/// The field name that a tag type writes for this key, or `.None` when it has no such field.
+pub fn Key.name_in(key: Key, tag_type: TagType) -> Option<str> {
+    if key is .Custom { name } {
+        return match tag_type {
+            .Id3v1 | .AiffText => .None
+            .Mp4Ilst if !name.starts_with("----:") => .Some("$ITUNES_PREFIX$name")
+            .Ape | .Id3v2 | .Mp4Ilst | .RiffInfo | .VorbisComments => .Some(name.clone())
+        }
+    }
+    if key == .UnsyncLyrics && (tag_type is .Id3v2 | .Mp4Ilst) { return Key.Lyrics.name_in(tag_type) }
+    if key == .Year && tag_type != .VorbisComments { return Key.RecordingDate.name_in(tag_type) }
     match tag_type {
         .Id3v1 => .None
-        .AiffText => map_key_in(AIFF_TEXT_KEYS, key)
-        .RiffInfo => map_key_in(RIFF_INFO_KEYS, key)
-        .Ape => map_key_in(APE_KEYS, key)
-        .Id3v2 => map_key_in(ID3V2_KEYS, key)
-        .Mp4Ilst => map_key_in(ILST_KEYS, key)
-        .VorbisComments => map_key_in(VORBIS_KEYS, key)
+        .AiffText => find_name(AIFF_TEXT_KEYS, key)
+        .RiffInfo => find_name(RIFF_INFO_KEYS, key)
+        .Ape => find_name(APE_KEYS, key)
+        .Id3v2 => find_name(ID3V2_KEYS, key)
+        .Mp4Ilst => find_name(ILST_KEYS, key)
+        .VorbisComments => find_name(VORBIS_KEYS, key)
     }
 }
 
-priv fn map_key_in(table: [(str, Key)], key: Key) -> Option<str> {
+// The first spelling in each table is the one written.
+priv fn find_name(table: [(str, Key)], key: Key) -> Option<str> {
     for entry in table {
         if entry.1 == key { return .Some(entry.0.clone()) }
     }
@@ -50,7 +63,7 @@ priv const AIFF_TEXT_KEYS: [(str, Key); 5] = [
     ("NAME", .TrackTitle)
 ]
 
-priv const RIFF_INFO_KEYS: [(str, Key); 20] = [
+priv const RIFF_INFO_KEYS: [(str, Key); 19] = [
     ("IPRD", .AlbumTitle),
     ("INAM", .TrackTitle),
     ("IART", .TrackArtist),
@@ -60,7 +73,6 @@ priv const RIFF_INFO_KEYS: [(str, Key); 20] = [
     ("IPRT", .TrackNumber),
     ("ITRK", .TrackNumber),
     ("IFRM", .TrackTotal),
-    ("IRTD", .Popularimeter),
     ("ICRD", .RecordingDate),
     ("TLEN", .Length),
     ("ISRF", .OriginalMediaType),
@@ -142,7 +154,7 @@ priv const APE_KEYS: [(str, Key); 66] = [
     ("MUSICBRAINZ_WORKID", .MusicBrainzWorkId)
 ]
 
-priv const ID3V2_KEYS: [(str, Key); 89] = [
+priv const ID3V2_KEYS: [(str, Key); 88] = [
     ("TALB", .AlbumTitle),
     ("TSST", .SetSubtitle),
     ("TIT1", .ContentGroup),
@@ -175,7 +187,6 @@ priv const ID3V2_KEYS: [(str, Key); 89] = [
     ("TPE4", .Remixer),
     ("TPOS", .DiscNumber),
     ("TRCK", .TrackNumber),
-    ("POPM", .Popularimeter),
     ("ITUNESADVISORY", .ParentalAdvisory),
     ("TDRC", .RecordingDate),
     ("TDOR", .OriginalReleaseDate),
@@ -234,7 +245,7 @@ priv const ID3V2_KEYS: [(str, Key); 89] = [
     ("MusicBrainz Album Release Country", .ReleaseCountry)
 ]
 
-priv const ILST_KEYS: [(str, Key); 78] = [
+priv const ILST_KEYS: [(str, Key); 77] = [
     ("\u{00a9}alb", .AlbumTitle),
     ("----:com.apple.iTunes:DISCSUBTITLE", .SetSubtitle),
     ("tvsh", .ShowName),
@@ -267,7 +278,6 @@ priv const ILST_KEYS: [(str, Key); 78] = [
     ("----:com.apple.iTunes:REMIXER", .Remixer),
     ("disk", .DiscNumber),
     ("trkn", .TrackNumber),
-    ("rate", .Popularimeter),
     ("rtng", .ParentalAdvisory),
     ("\u{00a9}day", .RecordingDate),
     ("----:com.apple.iTunes:ORIGINALDATE", .OriginalReleaseDate),
@@ -315,7 +325,7 @@ priv const ILST_KEYS: [(str, Key); 78] = [
     ("----:com.apple.iTunes:MusicBrainz Album Release Country", .ReleaseCountry)
 ]
 
-priv const VORBIS_KEYS: [(str, Key); 87] = [
+priv const VORBIS_KEYS: [(str, Key); 86] = [
     ("ALBUM", .AlbumTitle),
     ("DISCSUBTITLE", .SetSubtitle),
     ("GROUPING", .ContentGroup),
@@ -359,7 +369,6 @@ priv const VORBIS_KEYS: [(str, Key); 87] = [
     ("TRACKNUMBER", .TrackNumber),
     ("TRACKTOTAL", .TrackTotal),
     ("TOTALTRACKS", .TrackTotal),
-    ("RATING", .Popularimeter),
     ("DATE", .RecordingDate),
     ("YEAR", .Year),
     ("ORIGINALDATE", .OriginalReleaseDate),

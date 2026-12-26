@@ -2,18 +2,12 @@ namespace audio_metadata
 
 test "parse options tags false and properties false" {
     provide { std.sys.Host } {
-        let no_props = open_with(
-            "tests/assets/minimal/full_test.flac",
-            ReadOptions { properties: false }
-        )?
-        assert no_props.properties.is_empty()
+        let no_props = read_file("tests/assets/minimal/full_test.flac", properties: false)?
+        assert no_props.properties == Properties {}
         assert no_props.has_tag(.VorbisComments)
 
-        let no_tags = open_with(
-            "tests/assets/minimal/full_test.flac",
-            ReadOptions { tags: false }
-        )?
-        assert !no_tags.has_tags()
+        let no_tags = read_file("tests/assets/minimal/full_test.flac", tags: false)?
+        assert no_tags.tags.is_empty()
         assert no_tags.properties.sample_rate == .Some(48000)
     }
 }
@@ -24,11 +18,11 @@ test "disabled properties are empty across all file types" {
         for name in ["full_test.mp3", "full_test.aac", "full_test.aiff", "full_test.ape",
                     "full_test.flac", "m4a_codec_aac.m4a", "mpc_sv5.mpc", "full_test.ogg",
                     "full_test.opus", "full_test.spx", "wav_format_pcm.wav", "full_test.wv"] {
-            let file = open_with("tests/assets/minimal/$name", options)?
-            assert file.properties == Properties.empty()
+            let file = read_file("tests/assets/minimal/$name", options)?
+            assert file.properties == Properties {}
         }
         let mp3 = std.sys.Fs.read("tests/assets/minimal/full_test.mp3")?
-        assert audio_metadata.mpeg.read(mp3.view_of(), options)?.to_audio_file().properties.is_empty()
+        assert AudioFile.from_mpeg(audio_metadata.mpeg.read(mp3.view_of(), options)?).properties == Properties {}
     }
 }
 
@@ -41,18 +35,18 @@ test "disabled tags skip invalid ID3 fields and large Ogg comments" {
         raw.push_bytes(mp3.view_of()[..mp3.len() - 128])
         raw.push_str("TAG")
         for _ in 0..125 { raw.push_byte(0) }
-        let file = read_with(raw.view_of(), options)?
-        assert !file.has_tags()
+        let file = read(raw.view_of(), options)?
+        assert file.tags.is_empty()
         assert file.properties.duration_ms() == 1464
         let opus = std.sys.Fs.read("tests/assets/minimal/full_test.opus")?
-        let head = read_with(opus.view_of()[..47], options)?
+        let head = read(opus.view_of()[..47], options)?
         assert head.properties.channels == .Some(2)
         for name in ["full_test.opus", "full_test.ogg", "full_test.spx"] {
             let path = "tests/assets/minimal/$name"
-            let reference = open(path)?
+            let reference = read_file(path)?
             let limit: u64 = if name == "full_test.spx" { 80 } else { 32 }
-            let skipped = open_with(path, ReadOptions { max_allocation_size: limit, ..options })?
-            assert !skipped.has_tags()
+            let skipped = read_file(path, ReadOptions { max_allocation_size: limit, ..options })?
+            assert skipped.tags.is_empty()
             assert skipped.properties == reference.properties
         }
     }
@@ -103,7 +97,7 @@ priv fn check_large_tags() fails { Error } {
     push_frame(mut frames, "TXXX", 0, b"\x03Key0\0updated")
     push_frame(mut frames, "TXXX", 0, b"\x03Key0\0")
     let tag = parse_frames(frames.view_of())?
-    assert tag.len() == 4096
+    assert tag.frames.len() == 4096
     let .UserText { content, .. } = tag.frames[0] else { assert false; return }
     assert content == "updated"
     let .UserText { description, .. } = tag.frames[4095] else { assert false; return }
@@ -121,7 +115,7 @@ priv fn check_large_tags() fails { Error } {
     let c = audio_metadata.internal.Cursor.new(buf.view_of())
     let result = audio_metadata.ape.read_tag(mut c, buf.view_of(), false, ReadOptions {})?
     let .Some(ape) = result.0 else { assert false; return }
-    assert ape.len() == 4096
+    assert ape.items.len() == 4096
     assert ape.items[0].value.text() == .Some("updated")
     assert ape.items[4095].key == "Key4095"
 }
@@ -132,15 +126,15 @@ test "write pictures, multiple artists and number pairs" {
         for name in names {
             let bytes = source_bytes(name)?
             let original = read(bytes)?
-            let tag = Tag.new(original.primary_tag_type())
+            let tag = Tag.new(original.file_type.primary_tag_type())
             tag.push_text(.TrackNumber, "3")
             tag.push_text(.TrackTotal, "10")
             tag.push_text(.DiscNumber, "1")
             tag.push_text(.DiscTotal, "2")
             tag.push_text(.TrackArtist, "One")
             tag.push_text(.TrackArtist, "二")
-            tag.push_picture(Picture {
-                pic_type: .CoverFront, mime_type: .Some(.Png),
+            tag.pictures.push(Picture {
+                picture_type: .CoverFront, mime_type: .Some(.Png),
                 data: [137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]
             })
             let updated = read(tag.write(bytes)?)?
@@ -150,7 +144,7 @@ test "write pictures, multiple artists and number pairs" {
             assert found.disc() == .Some(1)
             assert found.disc_total() == .Some(2)
             assert found.texts(.TrackArtist) == tag.texts(.TrackArtist)
-            assert found.picture_count() == 1
+            assert found.pictures.len() == 1
             assert found.pictures[0].data == tag.pictures[0].data
         }
     }
@@ -164,7 +158,7 @@ test "write to path validates before overwriting" {
         let tag = Tag.new(.Mp4Ilst)
         tag.push_text(.TrackTitle, "Example")
         let rejected = try {
-            tag.save(path)?
+            tag.write_file(path)?
             false
         } catch {
             Error.UnsupportedTag { .. } => true
@@ -172,13 +166,12 @@ test "write to path validates before overwriting" {
         }
         assert rejected
         assert std.sys.Fs.read(path)? == bytes
-        tag.tag_type = .Id3v2
-        tag.save(path)?
-        let saved = open(path)?
+        tag.with_type(.Id3v2).write_file(path)?
+        let saved = read_file(path)?
         let .Some(found) = saved.primary_tag() else { assert false; return }
         assert found.title() == .Some("Example")
-        TagType.Id3v2.remove_from_path(path)?
-        assert !open(path)?.has_tag(.Id3v2)
+        remove_tag_file(path, .Id3v2)?
+        assert !read_file(path)?.has_tag(.Id3v2)
     }
 }
 
@@ -187,10 +180,10 @@ test "ratings survive conversion to numeric formats" {
         let cases: Vec<(str, TagType)> = [("wav_format_pcm.wav", .RiffInfo), ("m4a_codec_aac.m4a", .Mp4Ilst)]
         for pair in cases {
             let tag = Tag.new(pair.1)
-            tag.push_text(.Popularimeter, "no@email|5|0")
+            tag.ratings.push(Rating { email: .Some("no@email"), stars: .Some(5) })
             let file = read(tag.write(source_bytes(pair.0)?)?)?
             let .Some(found) = file.tag(pair.1) else { assert false; return }
-            assert found.text(.Popularimeter) == .Some("|5|0")
+            assert found.ratings == [Rating { stars: .Some(5) }]
         }
     }
 }
@@ -210,25 +203,24 @@ test "reject conflicting single-value fields instead of silently losing data" {
     }
 }
 
-test "borrowed lookups distinguish binary data from UTF-8 conversion" {
-    let tag = Tag.new(.Id3v2)
+test "typed values distinguish binary data from UTF-8 text" {
+    let tag = Tag.new(.Ape)
     tag.set_text(.TrackTitle, "Café")
-    let .Some(title) = tag.title() else { assert false; return }
-    let owned = title.to_owned()
-    assert tag.binary(.TrackTitle).is_none()
-    assert tag.to_bytes(.TrackTitle) == .Some(std.bytes.of_str("Café"))
+    let .Some(item) = tag.get_view(.TrackTitle) else { assert false; return }
+    assert item.value.text() == .Some("Café")
+    assert item.value.binary().is_none()
+    assert item.value.to_bytes() == std.bytes.of_str("Café")
     tag.push_item(Item.binary(.TrackTitle, [255, 0, 1]))
-    let .Some(bytes) = tag.binary(.TrackTitle) else { assert false; return }
-    assert std.bytes.eq(bytes, [255, 0, 1])
+    assert tag.items()[1].value.to_bytes() == [255, 0, 1]
+    assert tag.texts(.TrackTitle) == ["Café"]
     tag.remove(.TrackTitle)
-    assert owned == "Café"
-    assert tag.text(.TrackTitle).is_none()
+    assert tag.is_empty()
 }
 
-test "open preserves filesystem errors and distinguishes unrecognized data" {
+test "read_file preserves filesystem errors and distinguishes unrecognized data" {
     provide { std.sys.MemFs } {
         let missing = try {
-            let _ = open("missing.mp3")?
+            let _ = read_file("missing.mp3")?
             false
         } catch {
             std.sys.IoError { .. } => true
@@ -237,7 +229,7 @@ test "open preserves filesystem errors and distinguishes unrecognized data" {
         assert missing
         std.sys.Fs.write("empty", b"")?
         let invalid = try {
-            let _ = open("empty")?
+            let _ = read_file("empty")?
             false
         } catch {
             Error.UnknownFormat => true

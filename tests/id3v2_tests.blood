@@ -11,7 +11,7 @@ test "id3v2 zero size and bad frame relaxed fixtures" {
             zhdr,
             ReadOptions { mode: .Strict }
         )?
-        assert ztag.is_empty()
+        assert ztag.frames.is_empty()
 
         let bad_bytes = std.sys.Fs.read("tests/assets/tags/bad_frame_otherwise_valid.id3v24")?
         let bc = audio_metadata.internal.Cursor.new(bad_bytes.view_of())
@@ -22,8 +22,8 @@ test "id3v2 zero size and bad frame relaxed fixtures" {
             bhdr,
             ReadOptions { mode: .Relaxed }
         )?
-        assert btag.len() == 6
-        let generic = btag.to_tag()
+        assert btag.frames.len() == 6
+        let generic = Tag.from_id3v2(move btag)
         assert generic.title() == .Some("Foo title")
         assert generic.artist() == .Some("Bar artist")
         assert generic.comment() == .Some("Qux comment")
@@ -103,7 +103,7 @@ test "id3v2 synthetic v2.4 frames, genres, compressed frame, and v2.3 date merge
     let c = audio_metadata.internal.Cursor.new(full.view_of())
     let hdr = audio_metadata.id3v2.parse_header(mut c, full.view_of())?
     let id3 = audio_metadata.id3v2.parse(mut c, full.view_of(), hdr, ReadOptions {})?
-    let tag = id3.to_tag()
+    let tag = Tag.from_id3v2(move id3)
 
     assert tag.title() == .Some("Compressed Title")
     assert tag.track() == .Some(3)
@@ -113,11 +113,11 @@ test "id3v2 synthetic v2.4 frames, genres, compressed frame, and v2.3 date merge
     assert genres[0] == "Classical"
     assert genres[1] == "Remix"
     let .Some(dt) = tag.date() else { assert false; return }
-    assert dt.year == 2024
-    assert dt.month == .Some(6)
-    assert dt.day == .Some(15)
-    assert dt.hour == .Some(14)
-    assert dt.minute == .Some(30)
+    assert dt.year() == 2024
+    assert dt.month() == .Some(6)
+    assert dt.day() == .Some(15)
+    assert dt.hour() == .Some(14)
+    assert dt.minute() == .Some(30)
 }
 
 test "id3v2.2 frames, unsynchronisation, COMM, USLT, TXXX, POPM, UFID, TIPL" {
@@ -157,11 +157,11 @@ test "id3v2.2 frames, unsynchronisation, COMM, USLT, TXXX, POPM, UFID, TIPL" {
     let c22 = audio_metadata.internal.Cursor.new(v22.view_of())
     let h22 = audio_metadata.id3v2.parse_header(mut c22, v22.view_of())?
     let t22 = audio_metadata.id3v2.parse(mut c22, v22.view_of(), h22, ReadOptions {})?
-    let g22 = t22.to_tag()
+    let g22 = Tag.from_id3v2(move t22)
     assert g22.title() == .Some("Retro")
     assert g22.artist() == .Some("Band")
-    assert g22.picture_count() == 1
-    assert g22.pictures[0].pic_type == .CoverFront
+    assert g22.pictures.len() == 1
+    assert g22.pictures[0].picture_type == .CoverFront
     assert g22.pictures[0].mime_type == .Some(.Png)
     assert g22.pictures[0].description == .Some("front")
 
@@ -251,16 +251,16 @@ test "id3v2.2 frames, unsynchronisation, COMM, USLT, TXXX, POPM, UFID, TIPL" {
     let c24 = audio_metadata.internal.Cursor.new(v24.view_of())
     let h24 = audio_metadata.id3v2.parse_header(mut c24, v24.view_of())?
     let t24 = audio_metadata.id3v2.parse(mut c24, v24.view_of(), h24, ReadOptions {})?
-    let g24 = t24.to_tag()
+    let g24 = Tag.from_id3v2(move t24)
     assert g24.comment() == .Some("Great song")
     assert g24.text(.Lyrics) == .Some("La la la")
     assert g24.text(.Barcode) == .Some("0123456789")
     assert g24.text(.MusicBrainzRecordingId) == .Some("11111111-2222-3333-4444-555555555555")
     assert g24.text(.Producer) == .Some("Rick Rubin")
-    let ratings = g24.ratings()
+    let ratings = g24.ratings
     assert ratings.len() == 1
-    assert ratings[0].rating == .Four
-    assert ratings[0].play_counter == 42
+    assert ratings[0].stars == .Some(4)
+    assert ratings[0].play_count == 42
 }
 
 test "SynchsafeU32 accepts up to 28 bits" {
@@ -287,7 +287,7 @@ test "invalid TDRC month does not yield a partial date" {
     let tc = audio_metadata.internal.Cursor.new(tdrc_raw.view_of())
     let th = audio_metadata.id3v2.parse_header(mut tc, tdrc_raw.view_of())?
     let ttag = audio_metadata.id3v2.parse(mut tc, tdrc_raw.view_of(), th, ReadOptions {})?
-    assert ttag.to_tag().date().is_none()
+    assert Tag.from_id3v2(move ttag).date().is_none()
 }
 
 test "COMM and USLT keep one description each with embedded NULs" {
@@ -298,11 +298,11 @@ test "COMM and USLT keep one description each with embedded NULs" {
     let frames = std.bytes.Bytes.new()
     push_frame(mut frames, "COMM", 0, body.view_of())
     push_frame(mut frames, "USLT", 0, body.view_of())
-    let tag = parse_frames(frames.view_of())?.to_tag()
-    assert tag.item_count() == 2
+    let tag = Tag.from_id3v2(parse_frames(frames.view_of())?)
+    assert tag.items().len() == 2
     for i in 0..2 {
-        assert tag.items[i].description.len() == 1024
-        assert tag.items[i].lang == ['e', 'n', 'g']
+        assert tag.items()[i].description.len() == 1024
+        assert tag.items()[i].language == ['e', 'n', 'g']
     }
     let .Some(comment) = tag.comment() else { assert false; return }
     assert comment.len() == 2047 && comment.byte(1) == 0
@@ -313,7 +313,7 @@ test "ID3v2.4 reverses unsynchronisation across the grouping boundary" {
     let frames = std.bytes.Bytes.new()
     push_frame(mut frames, "TIT2", 0x42, b"\xff\0\0Hello")
     push_frame(mut frames, "TALB", 0, b"\0Next")
-    let tag = parse_frames(frames.view_of())?.to_tag()
+    let tag = Tag.from_id3v2(parse_frames(frames.view_of())?)
     assert tag.title() == .Some("Hello")
     assert tag.texts(.TrackTitle).len() == 1
     assert tag.album() == .Some("Next")
@@ -322,10 +322,10 @@ test "ID3v2.4 reverses unsynchronisation across the grouping boundary" {
 test "TMCL preserves each instrument and performer in order" {
     let frames = std.bytes.Bytes.new()
     push_frame(mut frames, "TMCL", 0, b"\x03guitar\0Jane\0bass\0Alex")
-    let tag = parse_frames(frames.view_of())?.to_tag()
+    let tag = Tag.from_id3v2(parse_frames(frames.view_of())?)
     assert tag.texts(.MusicianCredits) == ["Jane", "Alex"]
-    assert tag.items[0].description == "guitar"
-    assert tag.items[1].description == "bass"
+    assert tag.items()[0].description == "guitar"
+    assert tag.items()[1].description == "bass"
 }
 
 test "ID3v2.3 rejects oversized extended headers" {
@@ -364,7 +364,7 @@ test "id3v2.4 single unsynchronisation, v2.3 large compressed frame, extended he
     let c24 = audio_metadata.internal.Cursor.new(v24.view_of())
     let h24 = audio_metadata.id3v2.parse_header(mut c24, v24.view_of())?
     let t24 = audio_metadata.id3v2.parse(mut c24, v24.view_of(), h24, ReadOptions {})?
-    assert t24.len() == 1
+    assert t24.frames.len() == 1
     let .Private { data: pdata, .. } = t24.frames[0] else { assert false; return }
     assert pdata.len() == 3
     assert pdata[0] == 0xFF && pdata[1] == 0x00 && pdata[2] == 0x42
@@ -393,7 +393,7 @@ test "id3v2.4 single unsynchronisation, v2.3 large compressed frame, extended he
     let c23 = audio_metadata.internal.Cursor.new(v23.view_of())
     let h23 = audio_metadata.id3v2.parse_header(mut c23, v23.view_of())?
     let t23 = audio_metadata.id3v2.parse(mut c23, v23.view_of(), h23, ReadOptions {})?
-    let .Some(title23) = t23.to_tag().title() else { assert false; return }
+    let .Some(title23) = Tag.from_id3v2(move t23).title() else { assert false; return }
     assert title23.len() == 200
 
     // 3. ID3v2.4 NUL-separated parenthesized genres
@@ -465,14 +465,12 @@ test "id3v2.3 encrypted/compressed frames, unsynced ext header, dirty footer bit
     assert !hdr.flags.footer
     let tag = audio_metadata.id3v2.parse(mut c, raw.view_of(), hdr, ReadOptions {})?
     // Expect 2 encrypted Binary frames + 2 WOAR frames + 1 TXXX frame = 5 frames
-    assert tag.len() == 5
-    let generic = tag.to_tag()
+    assert tag.frames.len() == 5
+    let generic = Tag.from_id3v2(move tag)
     let urls: Vec<str> = []
-    for i in 0..generic.items.len() {
-        if generic.items[i].item_key == .TrackArtistUrl {
-            if generic.items[i].item_value is .Locator { value } {
-                urls.push(value.clone())
-            }
+    for item in generic.items() {
+        if item.key == .TrackArtistUrl {
+            if item.value is .Locator { value } { urls.push(value.clone()) }
         }
     }
     assert urls.len() == 2
@@ -509,19 +507,20 @@ test "write ID3v2 preserves language, credits, identifiers, ratings and timestam
         let data = source_bytes("full_test.mp3")?
         let t = Tag.new(.Id3v2)
         let comment = Item.text(.Comment, "Très bien")
-        comment.lang = ['f', 'r', 'a']
+        comment.language = ['f', 'r', 'a']
         comment.description = "Note"
         t.push_item(comment.clone())
         t.push_text(.Producer, "A")
         t.push_text(.MixEngineer, "B")
         t.push_text(.RecordingDate, "2024-02-29")
         t.push_text(.MusicBrainzRecordingId, "00000000-0000-0000-0000-000000000001")
-        t.push_text(.Popularimeter, "MusicBee|4|5000000000")
+        t.ratings.push(Rating { email: .Some("MusicBee"), stars: .Some(4), play_count: 5_000_000_000 })
         t.push_text(.Work, "Études")
         let updated = read(t.write(data)?)?
         let .Some(found) = updated.primary_tag() else { assert false; return }
-        assert found.items.contains(comment)
-        for item in t.items { assert found.items.contains(item) }
+        assert found.items().to_vec().contains(comment)
+        assert found.ratings == t.ratings
+        for item in t.items() { assert found.items().to_vec().contains(item) }
     }
 }
 
@@ -530,7 +529,7 @@ test "ID3 missing footer cannot consume the start of the audio" {
         let input = std.bytes.Bytes.new()
         input.push_bytes(b"ID3\x04\0\x10\0\0\0\0")
         input.push_bytes(source_bytes("untagged.aac")?)
-        let result = try TagType.Id3v2.remove_from_bytes(input)
+        let result = try remove_tag(input, .Id3v2)
         assert result.is_err()
     }
 }
@@ -538,10 +537,10 @@ test "ID3 missing footer cannot consume the start of the audio" {
 test "ID3 Latin-1 rating owner survives editing" {
     provide { std.sys.Host } {
         let tag = Tag.new(.Id3v2)
-        tag.push_text(.Popularimeter, "André|3|7")
+        tag.ratings.push(Rating { email: .Some("André"), stars: .Some(3), play_count: 7 })
         let file = read(tag.write(source_bytes("full_test.mp3")?)?)?
         let .Some(found) = file.primary_tag() else { assert false; return }
-        assert found.ratings() == tag.ratings()
+        assert found.ratings == tag.ratings
     }
 }
 
@@ -566,7 +565,7 @@ test "ID3 preserves repeatable artist URLs" {
         tag.push_item(Item.locator(.TrackArtistUrl, "https://example.org/b"))
         let file = read(tag.write(source_bytes("full_test.mp3")?)?)?
         let .Some(found) = file.primary_tag() else { assert false; return }
-        assert found.items == tag.items
+        assert found.items() == tag.items()
     }
 }
 

@@ -38,5 +38,5 @@ test "probe skips multiple ID3 tags and leading APE tags" {
     leading_ape.push_u32_le(0xC000_0000) // header present + no footer
     leading_ape.push_u64_le(0)
     leading_ape.push_str("MAC ")
-    assert detect_with_limit(leading_ape.view_of(), 1024) == .Some(.Ape)
+    assert detect(leading_ape.view_of(), 1024) == .Some(.Ape)
 }

@@ -19,7 +19,7 @@ test "aac full_test and untagged properties and tags" {
 
         let untagged = read_fixture_by_content("minimal/untagged.aac")?
         assert untagged.file_type == .Aac
-        assert !untagged.has_tags()
+        assert untagged.tags.is_empty()
         assert untagged.properties.sample_rate == .Some(48000)
     }
 }

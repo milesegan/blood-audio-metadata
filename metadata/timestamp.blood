@@ -1,29 +1,56 @@
 namespace audio_metadata
 
-/// A 4-digit ISO 8601 calendar year (`0..=9999`).
+/// A four-digit calendar year.
 pub type Year = u16 where self <= 9999
 
-/// A subset of the ISO 8601 timestamp format (YYYY[-MM[-DD[THH[:MM[:SS]]]]]).
-/// `year` is refined to `0..=9999`, and calendar/clock bounds are validated via `std.time.*` refinements.
-@derive(Copy, Eq, Ord, Hash, Show)
+impl std.Eq for Year {
+    fn eq(a: Year, b: Year) -> bool {
+        let left: u16 = a
+        left == b
+    }
+}
+
+impl std.Hash for Year {
+    fn hash(v: Year) -> u64 {
+        let raw: u16 = v
+        std.Hash.hash(raw)
+    }
+}
+
+impl std.Show for Year {
+    fn show(x: Year, mut s: str) {
+        let raw: u16 = x
+        s.push("$raw")
+    }
+}
+
+/// A date with an optional time, to whatever precision is known: a year alone, or down to the second.
+/// Shown as ISO 8601, such as `2024`, `2024-06` or `2024-06-03T14:08`.
+///
+/// Every value names a date and time that exist, because only the constructors and `parse` make one.
+@derive(Copy, Eq, Ord, Hash)
 pub struct Timestamp {
-    pub year: Year = 0
-    pub month: Option<u8> = .None
-    pub day: Option<u8> = .None
-    pub hour: Option<u8> = .None
-    pub minute: Option<u8> = .None
-    pub second: Option<u8> = .None
+    priv year: Year
+    priv month: Option<u8> = .None
+    priv day: Option<u8> = .None
+    priv hour: Option<u8> = .None
+    priv minute: Option<u8> = .None
+    priv second: Option<u8> = .None
 }
 
-/// Construct a date-only `Timestamp` from refined year/month/day bounds.
-/// Note: `std.time.Day` allows `1..=31`; call `to_std_date()` for calendar-date validation (e.g. leap years).
-pub fn Timestamp.from_date(year: Year, month: std.time.Month, day: std.time.Day) -> Timestamp {
-    let m: u8 = month
-    let d: u8 = day
-    Timestamp { year, month: .Some(m), day: .Some(d) }
+pub fn Timestamp.from_year(year: Year) -> Timestamp {
+    Timestamp { year }
 }
 
-/// Construct a date-time `Timestamp` from refined calendar/clock bounds.
+/// Fails when the month has no such day.
+pub fn Timestamp.from_date(year: Year, month: std.time.Month, day: std.time.Day) -> Timestamp fails { Error } {
+    if day > std.time.days_in_month(year.to_i32(), month) {
+        fail Error.InvalidTimestamp { message: "The month has no such day" }
+    }
+    Timestamp { year, month: .Some(month), day: .Some(day) }
+}
+
+/// Fails when the month has no such day.
 pub fn Timestamp.from_date_time(
     year: Year,
     month: std.time.Month,
@@ -31,226 +58,185 @@ pub fn Timestamp.from_date_time(
     hour: std.time.Hour,
     minute: std.time.Minute,
     second: std.time.Second
-) -> Timestamp {
-    let m: u8 = month
-    let d: u8 = day
-    let h: u8 = hour
-    let min: u8 = minute
-    let s: u8 = second
-    Timestamp {
-        year,
-        month: .Some(m),
-        day: .Some(d),
-        hour: .Some(h),
-        minute: .Some(min),
-        second: .Some(s)
-    }
+) -> Timestamp fails { Error } {
+    let date = Timestamp.from_date(year, month, day)?
+    Timestamp { hour: .Some(hour), minute: .Some(minute), second: .Some(second), ..date }
 }
 
-/// Convert a `Timestamp` with a valid calendar date into a `std.time.Date`.
-pub fn Timestamp.to_std_date(ts: Timestamp) -> Option<std.time.Date> {
-    let m = std.time.Month.check(ts.month?)?
-    let d = std.time.Day.check(ts.day?)?
-    let res: Option<std.time.Date> = try std.time.date(ts.year.to_i32(), m, d)
-    res
+pub fn Timestamp.year(ts: Timestamp) -> Year {
+    ts.year
 }
 
-pub const TIMESTAMP_MAX_LENGTH: u64 = 19
+pub fn Timestamp.month(ts: Timestamp) -> Option<u8> {
+    ts.month
+}
+
+pub fn Timestamp.day(ts: Timestamp) -> Option<u8> {
+    ts.day
+}
+
+pub fn Timestamp.hour(ts: Timestamp) -> Option<u8> {
+    ts.hour
+}
+
+pub fn Timestamp.minute(ts: Timestamp) -> Option<u8> {
+    ts.minute
+}
+
+pub fn Timestamp.second(ts: Timestamp) -> Option<u8> {
+    ts.second
+}
+
+/// The calendar date, or `.None` when only the year or month is known.
+pub fn Timestamp.to_date(ts: Timestamp) -> Option<std.time.Date> {
+    let date: Option<std.time.Date> = try std.time.date(ts.year.to_i32(), std.time.Month(ts.month?), std.time.Day(ts.day?))
+    date
+}
 
 pub fn Timestamp.to_str(ts: Timestamp) -> str {
-    let out = std.bytes.Bytes.with_capacity(19)
-    out.push_str(audio_metadata.internal.format_zero_padded(ts.year.to_u64(), 4))
-    if ts.month is .Some(m) {
-        out.push_byte('-')
-        out.push_str(audio_metadata.internal.format_zero_padded(m.to_u64(), 2))
-        if ts.day is .Some(d) {
-            out.push_byte('-')
-            out.push_str(audio_metadata.internal.format_zero_padded(d.to_u64(), 2))
-            if ts.hour is .Some(h) {
-                out.push_byte('T')
-                out.push_str(audio_metadata.internal.format_zero_padded(h.to_u64(), 2))
-                if ts.minute is .Some(min) {
-                    out.push_byte(':')
-                    out.push_str(audio_metadata.internal.format_zero_padded(min.to_u64(), 2))
-                    if ts.second is .Some(sec) {
-                        out.push_byte(':')
-                        out.push_str(audio_metadata.internal.format_zero_padded(sec.to_u64(), 2))
-                    }
-                }
-            }
-        }
-    }
-    out.to_str() ?? ""
+    std.text.show(ts)
 }
 
-pub fn Timestamp.from_str(s: str) -> Timestamp fails { Error } {
-    let parsed = Timestamp.parse(s, .BestAttempt)?
-    match parsed {
-        .Some(ts) => ts
-        .None => fail Error.BadTimestamp { message: "Timestamp frame is empty" }
+impl std.Show for Timestamp {
+    fn show(x: Timestamp, mut s: str) {
+        s.push(audio_metadata.internal.format_zero_padded(x.year.to_u64(), 4))
+        let .Some(month) = x.month else { return }
+        push_segment(mut s, "-", month)
+        let .Some(day) = x.day else { return }
+        push_segment(mut s, "-", day)
+        let .Some(hour) = x.hour else { return }
+        push_segment(mut s, "T", hour)
+        let .Some(minute) = x.minute else { return }
+        push_segment(mut s, ":", minute)
+        let .Some(second) = x.second else { return }
+        push_segment(mut s, ":", second)
     }
 }
 
-pub fn Timestamp.parse(input: [u8], parse_mode: ReadMode) -> Option<Timestamp> fails { Error } {
-    let pos: u64 = 0
-    if !(parse_mode is .Strict) {
-        while pos < input.len() && audio_metadata.internal.is_ascii_whitespace(input[pos]) {
-            pos += 1
-        }
-    }
-    if pos >= input.len() {
-        if parse_mode is .Strict {
-            fail Error.BadTimestamp { message: "Timestamp frame is empty" }
-        }
-        return .None
-    }
+priv fn push_segment(mut s: str, separator: str, value: u8) {
+    s.push(separator)
+    s.push(audio_metadata.internal.format_zero_padded(value.to_u64(), 2))
+}
 
-    let rem = input.len() - pos
-    if parse_mode is .Strict && rem > TIMESTAMP_MAX_LENGTH {
-        fail Error.BadTimestamp { message: "Timestamp exceeds maximum length (19 bytes)" }
-    }
-    let take_len = if rem > TIMESTAMP_MAX_LENGTH { TIMESTAMP_MAX_LENGTH } else { rem }
-    let slice = input[pos..pos + take_len]
+priv const TIMESTAMP_MAX_LENGTH: u64 = 19
 
-    let has_seps = for i in 0..slice.len() {
-        let b = slice[i]
-        if b == '-' || b == ':' {
-            break true
-        }
-    } else {
-        false
+/// Parse `YYYY[-MM[-DD[THH[:MM[:SS]]]]]`.
+///
+/// Except in `.Strict` mode, this also accepts leading spaces, missing separators, one-digit final
+/// segments and trailing text, and takes a zero month or day as unknown: `1998-00-00` is the year 1998.
+/// Any other date or time that does not exist fails in every mode.
+pub fn Timestamp.parse(s: str, mode: ReadMode = .BestAttempt) -> Timestamp fails { Error } {
+    let strict = mode is .Strict
+    let input = std.bytes.of_str(s)
+    let start: u64 = 0
+    if !strict {
+        while start < input.len() && audio_metadata.internal.is_ascii_whitespace(input[start]) { start += 1 }
     }
+    if start >= input.len() { fail Error.InvalidTimestamp { message: "The timestamp is empty" } }
+    if strict && input.len() > TIMESTAMP_MAX_LENGTH {
+        fail Error.InvalidTimestamp { message: "The timestamp is longer than 19 bytes" }
+    }
+    let end = std.num.min(input.len(), start + TIMESTAMP_MAX_LENGTH)
+    let content = input.view_of()[start..end]
+    let separated = s.contains("-") || s.contains(":")
+    let dash: Option<u8> = if separated { .Some('-') } else { .None }
+    let colon: Option<u8> = if separated { .Some(':') } else { .None }
 
     let at: u64 = 0
-    let yr_res = parse_ts_segment(slice, mut at, 4, .None, parse_mode)?
-    if yr_res.1 != 4 {
-        fail Error.BadTimestamp { message: "Encountered an invalid year length (should be 4 digits)" }
+    let first = parse_segment(content, mut at, 4, .None, strict)?
+    let .Some(year) = Year.check(first ?? 0) else {
+        fail Error.InvalidTimestamp { message: "The year has more than four digits" }
     }
-    let .Some(year) = Year.check(yr_res.0) else {
-        fail Error.BadTimestamp { message: "Timestamp year exceeds 9999" }
+    if first.is_none() || at != 4 {
+        fail Error.InvalidTimestamp { message: "The year must have four digits" }
     }
-
     let ts = Timestamp { year }
-    if at < slice.len() {
-        let dash_sep: Option<u8> = if has_seps { .Some('-') } else { .None }
-        let colon_sep: Option<u8> = if has_seps { .Some(':') } else { .None }
-
-        let m_res = parse_ts_segment(slice, mut at, 2, dash_sep, parse_mode)?
-        if m_res.1 > 0 {
-            ts.month = .Some(m_res.0.to_u8())
-            let d_res = parse_ts_segment(slice, mut at, 2, dash_sep, parse_mode)?
-            if d_res.1 > 0 {
-                ts.day = .Some(d_res.0.to_u8())
-                let h_res = parse_ts_segment(slice, mut at, 2, .Some('T'), parse_mode)?
-                if h_res.1 > 0 {
-                    ts.hour = .Some(h_res.0.to_u8())
-                    let min_res = parse_ts_segment(slice, mut at, 2, colon_sep, parse_mode)?
-                    if min_res.1 > 0 {
-                        ts.minute = .Some(min_res.0.to_u8())
-                        let sec_res = parse_ts_segment(slice, mut at, 2, colon_sep, parse_mode)?
-                        if sec_res.1 > 0 {
-                            ts.second = .Some(sec_res.0.to_u8())
-                        }
-                    }
-                }
-            }
-        }
+    parse_parts(content, mut at, dash, colon, strict, mut ts)?
+    if strict && at != content.len() {
+        fail Error.InvalidTimestamp { message: "Unexpected text after the timestamp" }
     }
-
-    if parse_mode is .Strict {
-        if at != slice.len() {
-            fail Error.BadTimestamp { message: "Unexpected trailing timestamp data" }
-        }
-        ts.verify()?
-    }
-    .Some(ts)
+    ts
 }
 
-priv fn parse_ts_segment(
+/// Fill in the parts after the year.
+priv fn parse_parts(
+    content: [u8],
+    mut at: u64,
+    dash: Option<u8>,
+    colon: Option<u8>,
+    strict: bool,
+    mut ts: Timestamp
+) fails { Error } {
+    let .Some(month) = parse_segment(content, mut at, 2, dash, strict)? else { return }
+    if month == 0 && !strict { return }
+    ts.month = in_range(month, 1, 12)
+    if ts.month.is_none() { fail Error.InvalidTimestamp { message: "The month is out of range" } }
+
+    let .Some(day) = parse_segment(content, mut at, 2, dash, strict)? else { return }
+    if day == 0 && !strict { return }
+    ts.day = in_range(day, 1, 31)
+    if ts.to_date().is_none() { fail Error.InvalidTimestamp { message: "The month has no such day" } }
+
+    let .Some(hour) = parse_segment(content, mut at, 2, .Some('T'), strict)? else { return }
+    ts.hour = in_range(hour, 0, 23)
+    if ts.hour.is_none() { fail Error.InvalidTimestamp { message: "The hour is out of range" } }
+
+    let .Some(minute) = parse_segment(content, mut at, 2, colon, strict)? else { return }
+    ts.minute = in_range(minute, 0, 59)
+    if ts.minute.is_none() { fail Error.InvalidTimestamp { message: "The minute is out of range" } }
+
+    let .Some(second) = parse_segment(content, mut at, 2, colon, strict)? else { return }
+    ts.second = in_range(second, 0, 59)
+    if ts.second.is_none() { fail Error.InvalidTimestamp { message: "The second is out of range" } }
+}
+
+priv fn in_range(value: u16, low: u16, high: u16) -> Option<u8> {
+    if value < low || value > high { .None } else { .Some(value.to_u8()) }
+}
+
+/// Read up to `size` digits after an optional separator. `.None` means the timestamp ends here.
+priv fn parse_segment(
     content: [u8],
     mut at: u64,
     size: u64,
-    sep: Option<u8>,
-    parse_mode: ReadMode
-) -> (u16, u64) fails { Error } {
-    if at >= content.len() {
-        return (0, 0)
-    }
-    if sep is .Some(expected) {
-        let byte = content[at]
-        if byte != expected {
-            if parse_mode is .Strict {
-                fail Error.BadTimestamp { message: "Expected a separator" }
-            }
-            return (0, 0)
+    separator: Option<u8>,
+    strict: bool
+) -> Option<u16> fails { Error } {
+    if at >= content.len() { return .None }
+    if separator is .Some(expected) {
+        if content[at] != expected {
+            if strict { fail Error.InvalidTimestamp { message: "Expected a separator" } }
+            return .None
         }
         at += 1
     }
     if content.len() - at < size {
-        if parse_mode is .Strict {
-            fail Error.BadTimestamp { message: "Timestamp segment is too short" }
-        }
-        // In non-strict mode, allow single-digit segments followed by end-of-input if size == 2
-        if size == 2 && content.len() - at == 1 && audio_metadata.internal.is_ascii_digit(content[at]) && sep.is_some() {
-            let v = (content[at] - '0').to_u16()
+        if strict { fail Error.InvalidTimestamp { message: "A timestamp segment is too short" } }
+        // Accept a final one-digit segment, such as the day in 2024-06-3.
+        if size == 2 && content.len() - at == 1 && audio_metadata.internal.is_ascii_digit(content[at]) && separator.is_some() {
+            let value = (content[at] - '0').to_u16()
             at += 1
-            return (v, 1)
+            return .Some(value)
         }
-        return (0, 0)
+        return .None
     }
 
-    let num: Option<u16> = .None
+    let number: Option<u16> = .None
     let count: u64 = 0
     for i in 0..size {
         let ch = content[at + i]
         if ch == ' ' {
-            if parse_mode is .Strict {
-                fail Error.BadTimestamp { message: "Timestamp contains spaces" }
-            }
+            if strict { fail Error.InvalidTimestamp { message: "The timestamp contains spaces" } }
             count += 1
             continue
         }
         if !audio_metadata.internal.is_ascii_digit(ch) {
-            if sep.is_some() && (ch == '-' || ch == 'T' || ch == ':') && !(parse_mode is .Strict) {
-                break
-            }
-            fail Error.BadTimestamp { message: "Timestamp segment contains non-digit characters" }
+            if separator.is_some() && (ch == '-' || ch == 'T' || ch == ':') && !strict { break }
+            fail Error.InvalidTimestamp { message: "A timestamp segment contains a character other than a digit" }
         }
-        let cur = num ?? 0
-        num = .Some(cur * 10 + (ch - '0').to_u16())
+        number = .Some((number ?? 0) * 10 + (ch - '0').to_u16())
         count += 1
     }
-
-    let .Some(val) = num else {
-        return (0, 0)
-    }
-    at += count
-    (val, count)
-}
-
-/// Verify value bounds and hierarchical consistency between optional Timestamp fields.
-pub fn Timestamp.verify(ts: Timestamp) fails { Error } {
-    if ts.month is .Some(m) && std.time.Month.check(m).is_none() {
-        fail Error.BadTimestamp { message: "Timestamp month out of range (1..=12)" }
-    }
-    if ts.day is .Some(d) {
-        if std.time.Day.check(d).is_none() || ts.to_std_date().is_none() {
-            fail Error.BadTimestamp { message: "Timestamp day invalid" }
-        }
-    }
-    if ts.hour is .Some(h) {
-        if ts.day.is_none() || std.time.Hour.check(h).is_none() {
-            fail Error.BadTimestamp { message: "Timestamp hour invalid" }
-        }
-    }
-    if ts.minute is .Some(min) {
-        if ts.hour.is_none() || std.time.Minute.check(min).is_none() {
-            fail Error.BadTimestamp { message: "Timestamp minute invalid" }
-        }
-    }
-    if ts.second is .Some(sec) {
-        if ts.minute.is_none() || std.time.Second.check(sec).is_none() {
-            fail Error.BadTimestamp { message: "Timestamp second invalid" }
-        }
-    }
+    if number.is_some() { at += count }
+    number
 }

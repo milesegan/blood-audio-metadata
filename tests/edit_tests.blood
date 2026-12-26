@@ -22,16 +22,13 @@ test "typed setters replace values and keep date and year consistent" {
     assert t.track_total() == .Some(12)
     assert t.disc() == .Some(1)
     assert t.disc_total() == .Some(3)
-    let date = Timestamp.from_date(2024, 2, 29)
-    t.set_date(date)?
+    let date = Timestamp.from_date(2024, 2, 29)?
+    t.set_date(date)
     assert !t.contains(.Year)
     assert t.date() == .Some(date)
-    t.set_year(2025)?
+    t.set_year(2025)
     assert t.year() == .Some(2025)
     assert t.text(.RecordingDate) == .Some("2025")
-    let invalid = try t.set_year(65536)
-    assert invalid.is_err()
-    assert t.year() == .Some(2025)
 }
 
 test "edit updates the primary tag and preserves other fields" {
@@ -40,12 +37,12 @@ test "edit updates the primary tag and preserves other fields" {
         let path = "song.flac"
         std.sys.Fs.write(path, bytes)?
         let title = "New title"
-        edit(path) { tag =>
+        edit_file(path) { tag =>
             tag.set_title(title)
             tag.set_track(3)
-            tag.set_year(2024)?
+            tag.set_year(2024)
         }?
-        let file = open(path)?
+        let file = read_file(path)?
         let .Some(tag) = file.primary_tag() else { assert false; return }
         assert tag.title() == .Some(title)
         assert tag.track() == .Some(3)
@@ -58,10 +55,10 @@ test "edit creates missing tags and edit_as preserves other tag types" {
     let bytes = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
     provide { std.sys.MemFs } {
         let path = "song.mp3"
-        std.sys.Fs.write(path, TagType.Id3v2.remove_from_bytes(bytes)?)?
-        edit(path) { tag => tag.set_artist("Primary") }?
-        edit_as(path, .Id3v1) { tag => tag.set_title("Legacy") }?
-        let file = open(path)?
+        std.sys.Fs.write(path, remove_tag(bytes, .Id3v2)?)?
+        edit_file(path) { tag => tag.set_artist("Primary") }?
+        edit_file_as(path, .Id3v1) { tag => tag.set_title("Legacy") }?
+        let file = read_file(path)?
         let .Some(primary) = file.primary_tag() else { assert false; return }
         let .Some(legacy) = file.tag(.Id3v1) else { assert false; return }
         assert primary.artist() == .Some("Primary")
@@ -71,6 +68,7 @@ test "edit creates missing tags and edit_as preserves other tag types" {
     }
 }
 
+@derive(Copy)
 priv struct CancelEdit {}
 
 test "failed, cancelled and unchanged edits preserve the original bytes" {
@@ -78,10 +76,10 @@ test "failed, cancelled and unchanged edits preserve the original bytes" {
     provide { std.sys.MemFs } {
         let path = "song.mp3"
         std.sys.Fs.write(path, bytes)?
-        edit(path) { tag => assert tag.tag_type == .Id3v2 }?
+        edit_file(path) { tag => assert tag.tag_type() == .Id3v2 }?
         assert std.sys.Fs.read(path)? == bytes
         let cancelled = try {
-            edit(path) { tag =>
+            edit_file(path) { tag =>
                 tag.set_title("Discard")
                 fail CancelEdit {}
             }?
@@ -93,10 +91,10 @@ test "failed, cancelled and unchanged edits preserve the original bytes" {
         assert cancelled
         assert std.sys.Fs.read(path)? == bytes
         let rejected = try {
-            edit_as(path, .Id3v1) { tag => tag.set_track(256) }?
+            edit_file_as(path, .Id3v1) { tag => tag.set_track(256) }?
             false
         } catch {
-            Error.TooMuchData => true
+            Error.TooLarge => true
             _ => ?
         }
         assert rejected
@@ -111,9 +109,9 @@ test "primary edits round trip across all supported file types" {
         let bytes = provide { std.sys.Host } { source_bytes(name)? }
         provide { std.sys.MemFs } {
             std.sys.Fs.write(name, bytes)?
-            let before = open(name)?
-            edit(name) { tag => tag.set_title("Updated") }?
-            let after = open(name)?
+            let before = read_file(name)?
+            edit_file(name) { tag => tag.set_title("Updated") }?
+            let after = read_file(name)?
             let .Some(primary) = after.primary_tag() else { assert false; return }
             assert primary.title() == .Some("Updated")
             assert before.properties.duration_ms() == after.properties.duration_ms()
@@ -133,7 +131,7 @@ test "edit refuses read-only targets and changing the selected type" {
         let path = "song.flac"
         std.sys.Fs.write(path, bytes)?
         let unsupported = try {
-            edit_as(path, .Id3v2) { tag => tag.set_title("Discard") }?
+            edit_file_as(path, .Id3v2) { tag => tag.set_title("Discard") }?
             false
         } catch {
             Error.UnsupportedTag { file_type, tag_type } => file_type == .Flac && tag_type == .Id3v2
@@ -141,10 +139,10 @@ test "edit refuses read-only targets and changing the selected type" {
         }
         assert unsupported
         let changed = try {
-            edit(path) { tag => tag.tag_type = .Id3v2 }?
+            edit_file(path) { tag => tag = Tag.new(.Id3v2) }?
             false
         } catch {
-            Error.ChangedTagType => true
+            Error.UnsupportedTag { file_type, tag_type } => file_type == .Flac && tag_type == .Id3v2
             _ => ?
         }
         assert changed
@@ -163,9 +161,9 @@ test "editing a title must not discard an unreadable FLAC picture" {
         let path = "picture.flac"
         let bytes = data.into_vec()
         std.sys.Fs.write(path, bytes)?
-        assert open(path)?.has_tag(.VorbisComments)
+        assert read_file(path)?.has_tag(.VorbisComments)
         let rejected = try {
-            edit(path) { tag => tag.set_title("New") }?
+            edit_file(path) { tag => tag.set_title("New") }?
             false
         } catch {
             Error.InvalidPicture => true
@@ -173,16 +171,6 @@ test "editing a title must not discard an unreadable FLAC picture" {
         }
         assert rejected
         assert std.sys.Fs.read(path)? == bytes
-    }
-}
-
-test "date setter rejects incomplete and impossible dates before replacing the year" {
-    let tag = Tag.new(.VorbisComments)
-    tag.set_year(2000)?
-    for date in [Timestamp { year: 2024, day: .Some(10) }, Timestamp.from_date(2025, 2, 29)] {
-        let invalid = try tag.set_date(date)
-        assert invalid.is_err()
-        assert tag.year() == .Some(2000)
     }
 }
 
@@ -194,8 +182,8 @@ test "editing MPEG after leading junk keeps existing ID3 fields" {
     provide { std.sys.MemFs } {
         let path = "track.mp3"
         std.sys.Fs.write(path, data.into_vec())?
-        edit(path) { tag => tag.set_title("New title") }?
-        let file = open(path)?
+        edit_file(path) { tag => tag.set_title("New title") }?
+        let file = read_file(path)?
         let .Some(tag) = file.primary_tag() else { assert false; return }
         assert tag.title() == .Some("New title")
         assert tag.artist() == .Some("Foo artist")

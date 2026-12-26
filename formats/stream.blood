@@ -5,7 +5,7 @@ priv fn write_stream(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error 
     let out = std.bytes.Bytes.with_capacity(data.len())
     let end = data.len()
     if t.tag_type != .Id3v2 {
-        let trailer = audio_metadata.id3v1.find_with_options(data, end, ReadOptions { tags: false })?
+        let trailer = audio_metadata.id3v1.find(data, end, tags: false)?
         end = trailer.1
     }
     if t.tag_type == .Id3v1 {
@@ -41,7 +41,7 @@ priv fn write_stream(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error 
     if t.tag_type == .Ape { end -= audio_metadata.internal.find_lyrics3v2_size(data, end) }
     let tail = end
     if t.tag_type == .Ape { end = before_trailing_ape(data, tail)? }
-    if end <= c.pos { fail Error.SizeMismatch }
+    if end <= c.pos { fail Error.Malformed { message: "Tag: size does not match the data" } }
     out.push_bytes(data[c.pos..end])
     if t.tag_type == .Ape { put_ape(mut out, t)? }
     out.push_bytes(data[tail..])

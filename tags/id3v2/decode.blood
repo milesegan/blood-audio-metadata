@@ -1,10 +1,10 @@
 namespace audio_metadata.id3v2
 
-priv fn verify_encoding(enc_byte: u8, version: Version) -> audio_metadata.TextEncoding fails { audio_metadata.Error } {
+priv fn verify_encoding(enc_byte: u8, version: Version) -> TextEncoding fails { audio_metadata.Error } {
     if version is .V2 && enc_byte != 0 && enc_byte != 1 {
-        fail audio_metadata.Error.Id3v2 { kind: .V2InvalidTextEncoding }
+        fail audio_metadata.Error.Malformed { message: "ID3v2: invalid text encoding for version 2.2" }
     }
-    let .Some(enc) = audio_metadata.TextEncoding.from_u8(enc_byte) else {
+    let .Some(enc) = TextEncoding.from_u8(enc_byte) else {
         fail audio_metadata.Error.InvalidText { message: "Found invalid encoding" }
     }
     enc
@@ -52,6 +52,9 @@ priv fn parse_frame_content(
     }
     if id_str.starts_with("T") || id_str == "GRP1" || id_str == "MVNM" || id_str == "MVIN" {
         return parse_text_frame(mut c, body, id, flags, version)?
+    }
+    if version is .V3 && (id_str == "CHAP" || id_str == "CTOC") {
+        return .Some(.Binary { id: id.clone(), flags, data: upgrade_embedded_frames(body, id_str == "CHAP")? })
     }
     if id_str.starts_with("W") {
         let content = audio_metadata.internal.decode_text(
@@ -212,7 +215,7 @@ priv fn parse_apic(
             .Some(.Jpeg)
         } else {
             let fmt_str = std.text.from_utf8_lossy(fmt)
-            fail audio_metadata.Error.Id3v2 { kind: .BadPictureFormat { format: fmt_str } }
+            fail audio_metadata.Error.Malformed { message: "ID3v2: unknown picture format $fmt_str" }
         }
     } else {
         let mime_res = audio_metadata.internal.decode_text(
@@ -225,7 +228,7 @@ priv fn parse_apic(
             .None => .None
         }
     }
-    let pic_type = audio_metadata.PictureType.from_u8(c.read_u8(body)?)
+    let picture_type = audio_metadata.PictureType.from_u8(c.read_u8(body)?)
     let desc_res = audio_metadata.internal.decode_text(
         mut c,
         body,
@@ -234,7 +237,7 @@ priv fn parse_apic(
     let description = desc_res.text_or_none()
     let pic_data = c.read_to_end_vec(body)
     let picture = audio_metadata.Picture {
-        pic_type,
+        picture_type,
         mime_type,
         description,
         data: pic_data
@@ -304,7 +307,7 @@ priv fn parse_ufid(
             if parse_mode is .BestAttempt {
                 ""
             } else {
-                fail audio_metadata.Error.Id3v2 { kind: .MissingUfidOwner }
+                fail audio_metadata.Error.Malformed { message: "ID3v2: UFID frame has no owner" }
             }
         }
     }
@@ -363,7 +366,7 @@ priv fn parse_timestamp_frame(
     }
     let enc_byte = c.read_u8(body)?
     let enc_res = try verify_encoding(enc_byte, version)
-    let enc: audio_metadata.TextEncoding = match enc_res {
+    let enc: TextEncoding = match enc_res {
         .Ok(e) => e
         .Err(err) => {
             if !(parse_mode is .Relaxed) {
@@ -377,24 +380,41 @@ priv fn parse_timestamp_frame(
         body,
         audio_metadata.internal.TextDecodeOptions.new().with_encoding(enc)
     )?.content
-    if !std.bytes.is_ascii(value) {
-        if parse_mode is .Strict {
-            fail audio_metadata.Error.BadTimestamp { message: "Timestamp contains non-ASCII characters" }
-        }
-        return .None
-    }
     let parsed = try audio_metadata.Timestamp.parse(value, parse_mode)
-    let ts_opt: Option<audio_metadata.Timestamp> = match parsed {
-        .Ok(opt) => opt
+    match parsed {
+        .Ok(timestamp) => .Some(.Timestamp { id: id.clone(), flags, encoding: enc, timestamp })
         .Err(err) => {
-            if !(parse_mode is .Relaxed) {
-                fail err
-            }
-            return .None
+            if parse_mode is .Strict { fail err }
+            // Keep the text so that nothing is lost.
+            .Some(.Text { id: id.clone(), flags, encoding: enc, value })
         }
     }
-    let .Some(timestamp) = ts_opt else {
-        return .None
+}
+
+/// Give the frames embedded in a `CHAP` or `CTOC` frame ID3v2.4 headers, which differ in their sizes.
+priv fn upgrade_embedded_frames(body: [u8], is_chapter: bool) -> Vec<u8> fails { audio_metadata.Error } {
+    let c = audio_metadata.internal.Cursor.new(body)
+    while c.read_u8(body)? != 0 {}
+    if is_chapter {
+        c.skip(16)?
+    } else {
+        c.skip(1)?
+        for _ in 0..c.read_u8(body)?.to_u64() {
+            while c.read_u8(body)? != 0 {}
+        }
     }
-    .Some(.Timestamp { id: id.clone(), flags, encoding: enc, timestamp })
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(body[..c.pos])
+    while c.remaining() >= 10 && body[c.pos] != 0 {
+        let header = c.read_slice(body, 10)?
+        let size = std.bytes.load_u32_be(header, 4)
+        if size > 0x0FFF_FFFF || std.bytes.load_u16_be(header, 8) != 0 {
+            fail audio_metadata.Error.Malformed { message: "ID3v2: unsupported embedded frame" }
+        }
+        out.push_bytes(header[..4])
+        for shift in [21u32, 14, 7, 0] { out.push_byte(((size >> shift) & 127).to_u8()) }
+        out.push_u16_be(0)
+        out.push_bytes(c.read_slice(body, size.to_u64())?)
+    }
+    out.into_vec()
 }

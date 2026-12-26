@@ -13,14 +13,14 @@ pub struct VorbisProperties {
     pub bitrate_minimum: i32 = 0
 }
 
-pub fn VorbisProperties.to_file_properties(p: VorbisProperties) -> audio_metadata.Properties {
+pub fn VorbisProperties.to_properties(p: VorbisProperties) -> audio_metadata.Properties {
     audio_metadata.Properties {
         duration: p.duration,
-        overall_bitrate: .Some(p.overall_bitrate),
-        audio_bitrate: .Some(p.audio_bitrate),
-        sample_rate: .Some(p.sample_rate),
+        overall_bitrate: audio_metadata.internal.known_u32(p.overall_bitrate),
+        audio_bitrate: audio_metadata.internal.known_u32(p.audio_bitrate),
+        sample_rate: audio_metadata.internal.known_u32(p.sample_rate),
         bit_depth: .None,
-        channels: .Some(p.channels),
+        channels: audio_metadata.internal.known_u8(p.channels),
         channel_mask: .None
     }
 }
@@ -31,30 +31,22 @@ pub struct VorbisFile {
     pub properties: VorbisProperties = VorbisProperties {}
 }
 
-pub fn VorbisFile.to_audio_file(f: VorbisFile) -> audio_metadata.AudioFile {
-    let tags: Vec<audio_metadata.Tag> = []
-    if f.vorbis_comments_tag is .Some(vc) {
-        tags.push(vc.to_tag())
-    }
-    audio_metadata.AudioFile.new(.Vorbis, f.properties.to_file_properties(), move tags)
-}
-
 /// Read an Ogg Vorbis file from raw bytes.
-pub fn read_vorbis(data: [u8], options: audio_metadata.ReadOptions) -> VorbisFile fails { audio_metadata.Error } {
+pub fn read_vorbis(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> VorbisFile fails { audio_metadata.Error } {
     let res = collect_packets(data, 2, options.max_allocation_size, options.tags)?
     let first_hdr = res.0
     let packets = res.1
 
     let id_pkt = packets[0].view_of()
     if id_pkt.len() < 28 || id_pkt[0] != 1 || !std.bytes.eq(id_pkt[1..7], b"vorbis") {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Vorbis), description: "Invalid Vorbis identification header" }
+        fail audio_metadata.Error.Malformed { message: "Vorbis comments: Invalid Vorbis identification header" }
     }
 
     let tag: Option<VorbisComments> = .None
     if options.tags {
         let meta_pkt = packets[1].view_of()
         if meta_pkt.len() < 7 || meta_pkt[0] != 3 || !std.bytes.eq(meta_pkt[1..7], b"vorbis") {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Vorbis), description: "Invalid Vorbis comment header" }
+            fail audio_metadata.Error.Malformed { message: "Vorbis comments: Invalid Vorbis comment header" }
         }
         let vc = read_vorbis_comments(meta_pkt[7..], options)?
         tag = .Some(vc)

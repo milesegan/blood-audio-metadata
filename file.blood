@@ -24,7 +24,7 @@ priv const EXTENSIONS: [str; 26] = [
     "m4p", "m4r", "m4v", "3gp", "mpc", "mp+", "mpp"
 ]
 
-/// Returns the file type's primary TagType.
+/// The tag type that most software uses for this file type.
 pub fn FileType.primary_tag_type(ft: FileType) -> TagType {
     match ft {
         .Aac | .Aiff | .Mpeg | .Wav => .Id3v2
@@ -34,7 +34,7 @@ pub fn FileType.primary_tag_type(ft: FileType) -> TagType {
     }
 }
 
-/// Describes how `ft` supports `tag_type` (for tag reading/writing).
+/// Whether files of this type can hold a tag type, and whether this package can write it there.
 pub fn FileType.tag_support(ft: FileType, tag_type: TagType) -> TagSupport {
     match tag_type {
         .Ape => match ft {
@@ -70,7 +70,7 @@ pub fn FileType.tag_support(ft: FileType, tag_type: TagType) -> TagSupport {
     }
 }
 
-/// Guess a FileType from a file extension (case-insensitive, without leading dot).
+/// The file type of an extension, given without its dot and in any letter case.
 pub fn FileType.from_ext(ext: str) -> Option<FileType> {
     let lower = audio_metadata.internal.ascii_to_lower(ext)
     if lower == "aac" { return .Some(.Aac) }
@@ -90,7 +90,7 @@ pub fn FileType.from_ext(ext: str) -> Option<FileType> {
     .None
 }
 
-/// Guess a FileType from a file path's extension.
+/// The file type of a path's extension.
 pub fn FileType.from_path(path: str) -> Option<FileType> {
     let dot: Option<u64> = .None
     let i = path.len()
@@ -126,8 +126,8 @@ priv fn verify_frame_sync(b0: u8, b1: u8) -> bool {
     b0 == 0xFF && (b1 & 0xE0) == 0xE0
 }
 
-/// Quick magic-byte guess without skipping ID3v2 headers or junk bytes.
-pub fn FileType.from_buffer(buf: [u8]) -> Option<FileType> {
+/// Recognize a signature at the very start of the data.
+priv fn file_type_at_start(buf: [u8]) -> Option<FileType> {
     match inspect_header(buf) {
         .Some(.Determined { file_type }) => .Some(file_type)
         _ => .None
@@ -214,48 +214,27 @@ priv fn quick_type_guess(buf: [u8]) -> Option<FileType> {
     .None
 }
 
-/// A generic representation of a parsed audio file with its properties and tags.
+/// What was read from an audio file.
 @derive(Eq, Show)
 pub struct AudioFile {
     pub file_type: FileType
-    pub properties: Properties
-    pub tags: Vec<Tag>
-}
-
-pub fn AudioFile.new(file_type: FileType, properties: Properties, move tags: Vec<Tag>) -> AudioFile {
-    AudioFile { file_type, properties, tags }
-}
-
-pub fn AudioFile.primary_tag_type(f: AudioFile) -> TagType {
-    f.file_type.primary_tag_type()
+    pub properties: Properties = Properties {}
+    /// In file order, with at most one tag of each type.
+    pub tags: Vec<Tag> = []
 }
 
 pub fn AudioFile.tag(f: view AudioFile, tag_type: TagType) -> Option<view Tag> from { f } {
     for i in 0..f.tags.len() {
-        if f.tags[i].tag_type == tag_type {
-            return f.tags.get_view(i)
-        }
+        if f.tags[i].tag_type == tag_type { return f.tags.get_view(i) }
     }
     .None
 }
 
+pub fn AudioFile.has_tag(f: AudioFile, tag_type: TagType) -> bool {
+    f.tag(tag_type).is_some()
+}
+
+/// The tag that most software uses for this file type.
 pub fn AudioFile.primary_tag(f: view AudioFile) -> Option<view Tag> from { f } {
     f.tag(f.file_type.primary_tag_type())
-}
-
-pub fn AudioFile.first_tag(f: view AudioFile) -> Option<view Tag> from { f } {
-    f.tags.get_view(0)
-}
-
-pub fn AudioFile.has_tags(f: AudioFile) -> bool {
-    !f.tags.is_empty()
-}
-
-pub fn AudioFile.has_tag(f: AudioFile, tag_type: TagType) -> bool {
-    for i in 0..f.tags.len() {
-        if f.tags[i].tag_type == tag_type {
-            return true
-        }
-    }
-    false
 }

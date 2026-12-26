@@ -43,9 +43,9 @@ pub fn read_atom_info(
     mut c: audio_metadata.internal.Cursor,
     data: [u8],
     bound_end: u64,
-    parse_mode: audio_metadata.ReadMode
+    mode: audio_metadata.ReadMode = .BestAttempt
 ) -> Option<AtomInfo> fails { audio_metadata.Error } {
-    read_atom_info_bounded(mut c, data, bound_end, parse_mode, audio_metadata.DEFAULT_MAX_ALLOCATION_SIZE)?
+    read_atom_info_bounded(mut c, data, bound_end, mode, audio_metadata.DEFAULT_MAX_ALLOCATION_SIZE)?
 }
 
 priv fn read_atom_info_bounded(
@@ -61,7 +61,7 @@ priv fn read_atom_info_bounded(
     let rem = bound_end - c.pos
     if rem < ATOM_HEADER_LEN {
         if parse_mode is .Strict {
-            fail audio_metadata.Error.SizeMismatch
+            fail audio_metadata.Error.Malformed { message: "MP4: size does not match the data" }
         }
         c.pos = bound_end
         return .None
@@ -79,7 +79,7 @@ priv fn read_atom_info_bounded(
     if !valid_id {
         c.pos = bound_end
         if parse_mode is .Strict {
-            fail audio_metadata.Error.BadAtom { message: "Encountered an atom with invalid characters" }
+            fail audio_metadata.Error.Malformed { message: "MP4: Encountered an atom with invalid characters" }
         }
         return .None
     }
@@ -90,7 +90,7 @@ priv fn read_atom_info_bounded(
     } else if len_raw == 1 {
         extended = true
         if bound_end - c.pos < 8 {
-            fail audio_metadata.Error.BadAtom { message: "Truncated extended atom length" }
+            fail audio_metadata.Error.Malformed { message: "MP4: Truncated extended atom length" }
         }
         c.read_u64_be(data)?
     } else {
@@ -100,7 +100,7 @@ priv fn read_atom_info_bounded(
     let hdr_sz: u64 = if extended { 16 } else { 8 }
     if len < hdr_sz {
         c.pos = bound_end
-        fail audio_metadata.Error.BadAtom { message: "Found an invalid length (< header size)" }
+        fail audio_metadata.Error.Malformed { message: "MP4: Found an invalid length (< header size)" }
     }
 
     if len > bound_end - start {
@@ -110,7 +110,7 @@ priv fn read_atom_info_bounded(
         if skippable {
             return .None
         }
-        fail audio_metadata.Error.SizeMismatch
+        fail audio_metadata.Error.Malformed { message: "MP4: size does not match the data" }
     }
 
     let ident: AtomIdent = if id_bytes[0] == '-' && id_bytes[1] == '-' && id_bytes[2] == '-' && id_bytes[3] == '-' {
@@ -143,15 +143,15 @@ priv fn read_freeform_subchunk(
     max_alloc: u64
 ) -> str fails { audio_metadata.Error } {
     if atom_end - c.pos < 12 {
-        fail audio_metadata.Error.BadAtom { message: "Found an incomplete freeform identifier" }
+        fail audio_metadata.Error.Malformed { message: "MP4: Found an incomplete freeform identifier" }
     }
     let chunk_len = c.read_u32_be(data)?.to_u64()
     let tag = c.read_slice(data, 4)?
     if !std.bytes.eq(tag, expected) {
-        fail audio_metadata.Error.BadAtom { message: "Expected mean/name chunk in freeform atom" }
+        fail audio_metadata.Error.Malformed { message: "MP4: Expected mean/name chunk in freeform atom" }
     }
     if chunk_len < 12 || chunk_len > atom_end - (c.pos - 8) {
-        fail audio_metadata.Error.BadAtom { message: "Invalid mean/name chunk length in freeform atom" }
+        fail audio_metadata.Error.Malformed { message: "MP4: Invalid mean/name chunk length in freeform atom" }
     }
     // Skip 4-byte version/flags
     c.skip(4)?

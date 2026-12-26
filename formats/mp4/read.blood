@@ -8,30 +8,22 @@ pub struct File {
     pub properties: Properties = Properties {}
 }
 
-pub fn File.to_audio_file(f: File) -> audio_metadata.AudioFile {
-    let tags: Vec<audio_metadata.Tag> = []
-    if f.ilst_tag is .Some(ilst) {
-        tags.push(ilst.to_tag())
-    }
-    audio_metadata.AudioFile.new(.Mp4, f.properties.to_file_properties(), move tags)
-}
-
 /// Read an MP4 / M4A file from raw bytes.
-pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { audio_metadata.Error } {
+pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> File fails { audio_metadata.Error } {
     let parse_mode = options.mode
     let c = audio_metadata.internal.Cursor.new(data)
 
     // Verify first atom is `ftyp`
     let first_opt = read_atom_info(mut c, data, data.len(), parse_mode)?
     let .Some(ftyp_atom) = first_opt else {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mp4), description: "File does not start with an ftyp atom" }
+        fail audio_metadata.Error.Malformed { message: "MP4: File does not start with an ftyp atom" }
     }
     let is_ftyp = match ftyp_atom.ident {
         .Fourcc { bytes } => std.bytes.eq(bytes, b"ftyp")
         _ => false
     }
     if !is_ftyp {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mp4), description: "File does not start with an ftyp atom" }
+        fail audio_metadata.Error.Malformed { message: "MP4: File does not start with an ftyp atom" }
     }
     let ftyp_brand = if ftyp_atom.end() - c.pos >= 4 {
         let brand_slice = c.read_slice(data, 4)?
@@ -62,7 +54,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
     }
 
     let .Some(moov) = moov_opt else {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mp4), description: "No \"moov\" atom found" }
+        fail audio_metadata.Error.Malformed { message: "MP4: No \"moov\" atom found" }
     }
 
     // Parse children of `moov`: `trak` (for properties) and `udta` (for `ilst` tags)

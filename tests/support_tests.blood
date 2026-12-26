@@ -1,7 +1,7 @@
 namespace audio_metadata
 
 priv fn read_fixture(rel_path: str) -> AudioFile needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    open("tests/assets/$rel_path")?
+    read_file("tests/assets/$rel_path")?
 }
 
 priv fn read_fixture_by_content(rel_path: str) -> AudioFile needs { std.sys.Fs } fails { Error, std.sys.IoError } {
@@ -62,7 +62,7 @@ priv fn check_replace(name: str, kind: TagType) needs { std.sys.Fs } fails { Err
     let .Some(new_tag) = edited.tag(kind) else { assert false; return }
     assert new_tag.title() == .Some("New title")
     assert new_tag.artist().is_none()
-    let removed = kind.remove_from_bytes(second)?
+    let removed = remove_tag(second, kind)?
     let clean = read(removed)?
     if clean.file_type is .Vorbis | .Opus | .Speex {
         let .Some(vendor) = clean.tag(kind) else { assert false; return }

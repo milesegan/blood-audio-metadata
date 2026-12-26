@@ -99,9 +99,9 @@ test "MP4 audio bitrate counts only the selected track for stsz and stz2" {
         assert file.properties.duration_ms() == 10
     }
     let truncated = multiplexed_mp4("stz2", 16, b"\0\x05")
-    let strict = try read_with(truncated.view_of(), ReadOptions { mode: .Strict })
+    let strict = try read(truncated.view_of(), ReadOptions { mode: .Strict })
     assert strict.is_err()
-    assert read(truncated.view_of())?.properties.audio_bitrate == .Some(0)
+    assert read(truncated.view_of())?.properties.audio_bitrate.is_none()
 }
 
 test "MP4 sample entry supplies the rate when esds is unavailable" {
@@ -273,7 +273,7 @@ test "MP4 protects non-iTunes metadata and uses canonical identifiers" {
     push_atom(mut meta, "ilst", b"other metadata")
     let result = try rewrite_children(meta, 2, b"")
     assert result.is_err()
-    assert Key.MusicBrainzRecordingId.map_key(.Mp4Ilst) == .Some("----:com.apple.iTunes:MusicBrainz Track Id")
+    assert Key.MusicBrainzRecordingId.name_in(.Mp4Ilst) == .Some("----:com.apple.iTunes:MusicBrainz Track Id")
 }
 
 test "zero-size MP4 siblings do not swallow appended metadata" {

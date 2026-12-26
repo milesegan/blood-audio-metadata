@@ -25,14 +25,14 @@ pub struct Properties {
     pub channel_mask: Option<audio_metadata.ChannelMask> = .None
 }
 
-pub fn Properties.to_file_properties(p: Properties) -> audio_metadata.Properties {
+pub fn Properties.to_properties(p: Properties) -> audio_metadata.Properties {
     audio_metadata.Properties {
         duration: p.duration,
-        overall_bitrate: .Some(p.overall_bitrate),
-        audio_bitrate: .Some(p.audio_bitrate),
-        sample_rate: .Some(p.sample_rate),
-        bit_depth: .Some(p.bit_depth),
-        channels: .Some(p.channels),
+        overall_bitrate: audio_metadata.internal.known_u32(p.overall_bitrate),
+        audio_bitrate: audio_metadata.internal.known_u32(p.audio_bitrate),
+        sample_rate: audio_metadata.internal.known_u32(p.sample_rate),
+        bit_depth: audio_metadata.internal.known_u8(p.bit_depth),
+        channels: audio_metadata.internal.known_u8(p.channels),
         channel_mask: p.channel_mask
     }
 }
@@ -45,28 +45,17 @@ pub struct File {
     pub id3v2_tag: Option<audio_metadata.id3v2.Tag> = .None
 }
 
-pub fn File.to_audio_file(f: File) -> audio_metadata.AudioFile {
-    let tags: Vec<audio_metadata.Tag> = []
-    if f.id3v2_tag is .Some(t) {
-        tags.push(t.to_tag())
-    }
-    if f.riff_info_tag is .Some(t) {
-        tags.push(t.to_tag())
-    }
-    audio_metadata.AudioFile.new(.Wav, f.properties.to_file_properties(), move tags)
-}
-
 /// Read a WAV (RIFF WAVE) file from raw bytes.
-pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { audio_metadata.Error } {
+pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> File fails { audio_metadata.Error } {
     let tags = audio_metadata.id3v2.TagMerger {}
     if data.len() < 12 {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "WAV file is too short" }
+        fail audio_metadata.Error.Malformed { message: "WAV: WAV file is too short" }
     }
     if !std.bytes.eq(data[0..4], b"RIFF") {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "WAV file doesn't contain a RIFF chunk" }
+        fail audio_metadata.Error.Malformed { message: "WAV: WAV file doesn't contain a RIFF chunk" }
     }
     if !std.bytes.eq(data[8..12], b"WAVE") {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "Found RIFF file, format is not WAVE" }
+        fail audio_metadata.Error.Malformed { message: "WAV: Found RIFF file, format is not WAVE" }
     }
 
     let fmt_start: u64 = 0
@@ -75,7 +64,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
     let stream_len: u32 = 0
     let total_samples: u32 = 0
 
-    let riff_info = RiffInfoList.new()
+    let riff_info = RiffInfoList {}
 
     let pos: u64 = 12
     while pos + 8 <= data.len() {
@@ -99,17 +88,17 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
             stream_len = avail.to_u32()
         } else if std.bytes.eq(fourcc, b"LIST") {
             if avail < 4 {
-                fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "Invalid LIST chunk size" }
+                fail audio_metadata.Error.Malformed { message: "WAV: Invalid LIST chunk size" }
             }
             if std.bytes.eq(data[content_start..content_start + 4], b"INFO") && options.tags {
                 if chunk_size > rem {
-                    fail audio_metadata.Error.SizeMismatch
+                    fail audio_metadata.Error.Malformed { message: "WAV: size does not match the data" }
                 }
                 parse_riff_info(data, content_start + 4, content_start + chunk_size, mut riff_info, options)?
             }
         } else if (std.bytes.eq(fourcc, b"ID3 ") || std.bytes.eq(fourcc, b"id3 ")) && options.tags {
             if chunk_size > rem {
-                fail audio_metadata.Error.SizeMismatch
+                fail audio_metadata.Error.Malformed { message: "WAV: size does not match the data" }
             }
             let chunk_slice = data[content_start..content_start + chunk_size]
             let ic = audio_metadata.internal.Cursor.new(chunk_slice)
@@ -124,14 +113,14 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
     let id3v2_tag = tags.finish()
     let properties = if options.properties {
         if !has_fmt {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "File does not contain a valid \"fmt \" chunk" }
+            fail audio_metadata.Error.Malformed { message: "WAV: File does not contain a valid \"fmt \" chunk" }
         }
         parse_wav_properties(data[fmt_start..fmt_start + fmt_len], total_samples, stream_len, data.len())?
     } else {
         Properties {}
     }
 
-    let riff_opt: Option<RiffInfoList> = if riff_info.is_empty() { .None } else { .Some(riff_info) }
+    let riff_opt: Option<RiffInfoList> = if riff_info.items.is_empty() { .None } else { .Some(riff_info) }
     File { properties, riff_info_tag: riff_opt, id3v2_tag }
 }
 
@@ -142,10 +131,10 @@ priv fn parse_wav_properties(
     file_length: u64
 ) -> Properties fails { audio_metadata.Error } {
     if fmt.len() < 16 {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "File does not contain a valid \"fmt \" chunk" }
+        fail audio_metadata.Error.Malformed { message: "WAV: File does not contain a valid \"fmt \" chunk" }
     }
     if stream_len == 0 {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "File does not contain a \"data\" chunk" }
+        fail audio_metadata.Error.Malformed { message: "WAV: File does not contain a \"data\" chunk" }
     }
 
     let format_tag = std.bytes.load_u16_le(fmt, 0)
@@ -160,15 +149,15 @@ priv fn parse_wav_properties(
 
     if format_tag == FMT_EXTENSIBLE {
         if fmt.len() < 40 {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "Extensible format identified, invalid \"fmt \" chunk size (< 40)" }
+            fail audio_metadata.Error.Malformed { message: "WAV: Extensible format identified, invalid \"fmt \" chunk size (< 40)" }
         }
         valid_bps = std.bytes.load_u16_le(fmt, 18)
-        channel_mask = .Some(audio_metadata.ChannelMask.new(std.bytes.load_u32_le(fmt, 20)))
+        channel_mask = .Some(audio_metadata.ChannelMask { bits: std.bytes.load_u32_le(fmt, 20) })
         format_tag = std.bytes.load_u16_le(fmt, 24)
     }
 
     if channels_u16 == 0 || channels_u16 > 255 {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "File contains invalid channel count (must be 1..=255)" }
+        fail audio_metadata.Error.Malformed { message: "WAV: File contains invalid channel count (must be 1..=255)" }
     }
 
     let channels = channels_u16.to_u8()
@@ -185,11 +174,11 @@ priv fn parse_wav_properties(
     let is_pcm = format_tag == FMT_PCM || format_tag == FMT_IEEE_FLOAT
     let total_samples = total_samples_in
     if !is_pcm && total_samples == 0 {
-        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "Non-PCM format identified, no \"fact\" chunk found" }
+        fail audio_metadata.Error.Malformed { message: "WAV: Non-PCM format identified, no \"fact\" chunk found" }
     }
     if is_pcm {
         if bits_per_sample % 8 != 0 {
-            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "Bits per sample is not a multiple of 8" }
+            fail audio_metadata.Error.Malformed { message: "WAV: Bits per sample is not a multiple of 8" }
         }
         if bits_per_sample > 0 {
             let denom = channels.to_u32() * (bits_per_sample / 8).to_u32()

@@ -1,20 +1,40 @@
 namespace audio_metadata
 
 priv fn checked_size(n: u64) -> u32 fails { Error } {
-    if n > std.u32.MAX.to_u64() { fail Error.TooMuchData }
+    if n > std.u32.MAX.to_u64() { fail Error.TooLarge }
     n.to_u32()
 }
 
 priv fn picture_mime(pic: Picture) -> MimeType fails { Error } {
     if pic.mime_type is .Some(mime) { return mime.clone() }
-    Picture.mimetype_from_bin(pic.data)?
+    let .Some(found) = MimeType.detect(pic.data) else { fail Error.InvalidPicture }
+    found
 }
 
 priv fn text_value(item: Item) -> str fails { Error } {
-    match item.item_value {
+    match item.value {
         .Text { value } | .Locator { value } => value.clone()
-        .Binary { .. } => fail Error.UnsupportedContent
+        .Binary { .. } => fail Error.UnsupportedContent { message: "Only APE tags can store binary values" }
     }
+}
+
+priv fn unsupported(t: Tag, what: str) -> Error {
+    .UnsupportedContent { message: "${t.tag_type} tags cannot store $what" }
+}
+
+priv fn repeated(t: Tag, key: Key) -> Error {
+    unsupported(t, "these values of $key together")
+}
+
+/// The name of the field that stores a key.
+priv fn field_name(t: Tag, key: Key) -> str fails { Error } {
+    let .Some(name) = key.name_in(t.tag_type) else { fail unsupported(t, std.text.show(key)) }
+    name
+}
+
+priv fn require_text_only(t: Tag) fails { Error } {
+    if !t.pictures.is_empty() { fail unsupported(t, "pictures") }
+    if !t.ratings.is_empty() { fail unsupported(t, "ratings") }
 }
 
 priv fn latin_field(mut out: std.bytes.Bytes, s: str, width: u64) fails { Error } {
@@ -27,42 +47,48 @@ priv fn latin_field(mut out: std.bytes.Bytes, s: str, width: u64) fails { Error 
     while out.len() < end { out.push_byte(0) }
 }
 
-/// ID3v2.4 and APEv2 both store number/total pairs and NUL-separated text.
+/// Gather the items that share a field, for tags that store each field once. ID3v2.4 and APEv2 both
+/// write a number with its total, and separate the texts of a list with zero bytes.
 priv fn frame_items(t: Tag) -> Vec<Item> fails { Error } {
     let result: Vec<Item> = []
     let seen: Set<Key> = Set.new()
     let joined: Set<Key> = Set.new()
     for item in t.items {
-        let k = item.item_key
-        if k is .TrackNumber | .TrackTotal | .DiscNumber | .DiscTotal | .MovementNumber | .MovementTotal {
-            if !(item.item_value is .Text { .. }) || !seen.insert(k) { fail Error.UnsupportedContent }
+        let is_text = item.value is .Text { .. }
+        // ID3v2 repeats these fields.
+        if t.tag_type == .Id3v2 && (item.key is .Lyrics | .UnsyncLyrics | .Comment | .MusicianCredits | .Producer
+            | .Arranger | .Engineer | .MixDj | .MixEngineer | .TrackArtistUrl | .CommercialInformationUrl
+            || (!is_text && is_user_defined(item.key, field_name(t, item.key)?))) {
+            result.push(item.clone())
             continue
         }
-        if t.tag_type == .Id3v2 && (k is .Lyrics | .UnsyncLyrics | .Comment | .Popularimeter | .MusicianCredits
-            | .Producer | .Arranger | .Engineer | .MixDj | .MixEngineer | .TrackArtistUrl | .CommercialInformationUrl) {
+        let id = if item.key is .Custom { name } {
+            Key.Custom { name: audio_metadata.internal.ascii_to_lower(name) }
+        } else { item.key.clone() }
+        let first = seen.insert(id.clone())
+        if item.key is .TrackNumber | .TrackTotal | .DiscNumber | .DiscTotal | .MovementNumber | .MovementTotal {
+            if !is_text || !first { fail repeated(t, item.key) }
+        } else if first && is_text {
+            if item.key == .Year && t.contains(.RecordingDate) { continue }
+            let _ = joined.insert(move id)
+            result.push(Item.text(item.key, std.text.join(t.texts(item.key), "\0")))
+        } else if first {
             result.push(item.clone())
-        } else if seen.insert(k) {
-            if item.item_value is .Text { .. } {
-                if k == .Year && t.contains(.RecordingDate) { continue }
-                let _ = joined.insert(k)
-                result.push(Item.text(k, std.text.join(t.texts(k), "\0")))
-            } else { result.push(item.clone()) }
-        } else if !joined.contains(k) || !(item.item_value is .Text { .. }) {
-            fail Error.UnsupportedContent
+        } else if !is_text || !joined.contains(id) {
+            if item.key != .Year { fail repeated(t, item.key) }
         }
     }
     let pairs: [(Key, Key); 3] = [(.TrackNumber, .TrackTotal), (.DiscNumber, .DiscTotal), (.MovementNumber, .MovementTotal)]
     for pair in pairs {
-        if t.contains(pair.0) || t.contains(pair.1) {
-            let s = (t.text(pair.0) ?? "0").to_owned()
-            if t.text(pair.1) is .Some(total) {
-                if audio_metadata.internal.parse_u32_opt(s).is_none() || audio_metadata.internal.parse_u32_opt(total).is_none() {
-                    fail Error.InvalidText { message: "Invalid number/total pair" }
-                }
-                s.push("/$total")
+        if !t.contains(pair.0) && !t.contains(pair.1) { continue }
+        let text = (t.text(pair.0) ?? "0").to_owned()
+        if t.text(pair.1) is .Some(total) {
+            if audio_metadata.internal.parse_u32_opt(text).is_none() || audio_metadata.internal.parse_u32_opt(total).is_none() {
+                fail Error.InvalidText { message: "${pair.0} and ${pair.1} must be numbers" }
             }
-            result.push(Item.text(pair.0, s))
+            text.push("/$total")
         }
+        result.push(Item.text(pair.0, text))
     }
     result
 }

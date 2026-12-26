@@ -31,17 +31,29 @@ pub fn MimeType.from_str(mime_type: str) -> MimeType {
     .Unknown { mime: mime_type.clone() }
 }
 
-pub fn MimeType.as_str(m: MimeType) -> str {
+pub fn MimeType.as_str(m: view MimeType) -> view str from { m } {
     match m {
         .Jpeg => "image/jpeg"
         .Png => "image/png"
         .Tiff => "image/tiff"
         .Bmp => "image/bmp"
         .Gif => "image/gif"
-        .Unknown { mime } => mime.clone()
+        .Unknown { mime } => mime
     }
 }
 
+/// Recognize an image from its first bytes.
+pub fn MimeType.detect(data: [u8]) -> Option<MimeType> {
+    if data.len() < 8 { return .None }
+    if std.bytes.starts_with(data, b"\x89PNG\r\n\x1A\n") { return .Some(.Png) }
+    if std.bytes.starts_with(data, b"\xFF\xD8") { return .Some(.Jpeg) }
+    if std.bytes.starts_with(data, b"GIF87a") || std.bytes.starts_with(data, b"GIF89a") { return .Some(.Gif) }
+    if std.bytes.starts_with(data, b"BM") { return .Some(.Bmp) }
+    if std.bytes.starts_with(data, b"II*\0") || std.bytes.starts_with(data, b"MM\0*") { return .Some(.Tiff) }
+    .None
+}
+
+/// The usual file extension, without a dot.
 pub fn MimeType.ext(m: MimeType) -> Option<str> {
     match m {
         .Jpeg => .Some("jpg")
@@ -53,7 +65,10 @@ pub fn MimeType.ext(m: MimeType) -> Option<str> {
     }
 }
 
-/// The picture type, according to ID3v2 APIC.
+/// A picture code with no assigned meaning.
+pub type UndefinedPictureCode = u8 where self > 20
+
+/// What a picture shows, using the codes of ID3v2 `APIC` frames.
 @derive(Copy, Eq, Hash, Show)
 pub enum PictureType {
     Other
@@ -77,10 +92,10 @@ pub enum PictureType {
     Illustration
     BandLogo
     PublisherLogo
-    Undefined { code: u8 }
+    Undefined { code: UndefinedPictureCode }
 }
 
-pub fn PictureType.as_u8(pt: PictureType) -> u8 {
+pub fn PictureType.to_u8(pt: PictureType) -> u8 {
     match pt {
         .Other => 0
         .Icon => 1
@@ -130,76 +145,20 @@ pub fn PictureType.from_u8(byte: u8) -> PictureType {
         18 => .Illustration
         19 => .BandLogo
         20 => .PublisherLogo
-        i => .Undefined { code: i }
+        code => .Undefined { code: UndefinedPictureCode(code) }
     }
 }
 
-pub fn PictureType.as_ape_key(pt: PictureType) -> Option<str> {
-    match pt {
-        .Other => .Some("Cover Art (Other)")
-        .Icon => .Some("Cover Art (Png Icon)")
-        .OtherIcon => .Some("Cover Art (Icon)")
-        .CoverFront => .Some("Cover Art (Front)")
-        .CoverBack => .Some("Cover Art (Back)")
-        .Leaflet => .Some("Cover Art (Leaflet)")
-        .Media => .Some("Cover Art (Media)")
-        .LeadArtist => .Some("Cover Art (Lead Artist)")
-        .Artist => .Some("Cover Art (Artist)")
-        .Conductor => .Some("Cover Art (Conductor)")
-        .Band => .Some("Cover Art (Band)")
-        .Composer => .Some("Cover Art (Composer)")
-        .Lyricist => .Some("Cover Art (Lyricist)")
-        .RecordingLocation => .Some("Cover Art (Recording Location)")
-        .DuringRecording => .Some("Cover Art (During Recording)")
-        .DuringPerformance => .Some("Cover Art (During Performance)")
-        .ScreenCapture => .Some("Cover Art (Video Capture)")
-        .BrightFish => .Some("Cover Art (Fish)")
-        .Illustration => .Some("Cover Art (Illustration)")
-        .BandLogo => .Some("Cover Art (Band Logotype)")
-        .PublisherLogo => .Some("Cover Art (Publisher Logotype)")
-        .Undefined { .. } => .None
-    }
-}
-
-pub fn PictureType.from_ape_key(key: str) -> PictureType {
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Other)") { return .Other }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Png Icon)") { return .Icon }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Icon)") { return .OtherIcon }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Front)") { return .CoverFront }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Back)") { return .CoverBack }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Leaflet)") { return .Leaflet }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Media)") { return .Media }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Lead Artist)") { return .LeadArtist }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Artist)") { return .Artist }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Conductor)") { return .Conductor }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Band)") { return .Band }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Composer)") { return .Composer }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Lyricist)") { return .Lyricist }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Recording Location)") { return .RecordingLocation }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (During Recording)") { return .DuringRecording }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (During Performance)") { return .DuringPerformance }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Video Capture)") { return .ScreenCapture }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Fish)") { return .BrightFish }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Illustration)") { return .Illustration }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Band Logotype)") { return .BandLogo }
-    if audio_metadata.internal.eq_ignore_ascii_case(key, "Cover Art (Publisher Logotype)") { return .PublisherLogo }
-    .Undefined { code: 0 }
-}
-
-pub fn is_ape_picture_key(key: str) -> bool {
-    !(PictureType.from_ape_key(key) is .Undefined { .. })
-}
-
-/// Dimensions and color information for a Picture (used by FLAC METADATA_BLOCK_PICTURE).
+/// The dimensions and colors of a picture, as FLAC and Ogg store them. Zero means unknown.
 @derive(Copy, Eq, Hash, Show)
-pub struct PictureInformation {
+pub struct PictureInfo {
     pub width: u32 = 0
     pub height: u32 = 0
     pub color_depth: u32 = 0
     pub num_colors: u32 = 0
 }
 
-pub fn PictureInformation.from_png(data: [u8]) -> PictureInformation fails { Error } {
+priv fn png_info(data: [u8]) -> PictureInfo fails { Error } {
     if data.len() < 26 {
         fail Error.InvalidPicture
     }
@@ -237,10 +196,10 @@ pub fn PictureInformation.from_png(data: [u8]) -> PictureInformation fails { Err
             pos += chunk_size + 4
         }
     }
-    PictureInformation { width, height, color_depth, num_colors }
+    PictureInfo { width, height, color_depth, num_colors }
 }
 
-pub fn PictureInformation.from_jpeg(data: [u8]) -> PictureInformation fails { Error } {
+priv fn jpeg_info(data: [u8]) -> PictureInfo fails { Error } {
     if data.len() < 4 {
         fail Error.InvalidPicture
     }
@@ -288,7 +247,7 @@ pub fn PictureInformation.from_jpeg(data: [u8]) -> PictureInformation fails { Er
             let height = std.bytes.load_u16_be(data, seg_start + 1).to_u32()
             let width = std.bytes.load_u16_be(data, seg_start + 3).to_u32()
             let components = data[seg_start + 5].to_u32()
-            return PictureInformation {
+            return PictureInfo {
                 width,
                 height,
                 color_depth: precision * components,
@@ -300,179 +259,21 @@ pub fn PictureInformation.from_jpeg(data: [u8]) -> PictureInformation fails { Er
     fail Error.InvalidPicture
 }
 
-pub fn PictureInformation.from_picture(pic: Picture) -> PictureInformation fails { Error } {
-    let data = pic.data.view_of()
-    if data.len() < 8 {
-        fail Error.InvalidPicture
+/// Read the header of a PNG or JPEG image.
+pub fn PictureInfo.from_bytes(data: [u8]) -> PictureInfo fails { Error } {
+    match MimeType.detect(data) {
+        .Some(.Png) => png_info(data)?
+        .Some(.Jpeg) => jpeg_info(data)?
+        _ => fail Error.InvalidPicture
     }
-    if data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G' {
-        return PictureInformation.from_png(data) ?? PictureInformation {}
-    }
-    if data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF {
-        return PictureInformation.from_jpeg(data) ?? PictureInformation {}
-    }
-    PictureInformation {}
 }
 
-/// An embedded image (cover art or related picture).
+/// An embedded image, such as cover art.
 @derive(Eq, Hash, Show)
 pub struct Picture {
-    pub pic_type: PictureType = .Other
+    pub picture_type: PictureType = .Other
+    /// `.None` when unknown. Writing the picture then recognizes the type from its data.
     pub mime_type: Option<MimeType> = .None
     pub description: Option<str> = .None
     pub data: Vec<u8> = []
-}
-
-pub fn Picture.mimetype_from_bin(bytes: [u8]) -> MimeType fails { Error } {
-    if bytes.len() < 8 {
-        fail Error.InvalidPicture
-    }
-    if bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G'
-        && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A {
-        return .Png
-    }
-    if bytes[0] == 0xFF && bytes[1] == 0xD8 {
-        return .Jpeg
-    }
-    if bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F'
-        && bytes[3] == '8' && (bytes[4] == '7' || bytes[4] == '9') && bytes[5] == 'a' {
-        return .Gif
-    }
-    if bytes[0] == 'B' && bytes[1] == 'M' {
-        return .Bmp
-    }
-    if (bytes[0] == 'I' && bytes[1] == 'I' && bytes[2] == '*' && bytes[3] == 0)
-        || (bytes[0] == 'M' && bytes[1] == 'M' && bytes[2] == 0 && bytes[3] == '*') {
-        return .Tiff
-    }
-    fail Error.InvalidPicture
-}
-
-/// Parse a Picture and its PictureInformation from FLAC METADATA_BLOCK_PICTURE bytes.
-/// When `encoded` is true, the input is base64-encoded (as in Vorbis Comments).
-pub fn Picture.from_flac_bytes(bytes: [u8], encoded: bool, parse_mode: ReadMode) -> (Picture, PictureInformation) fails { Error } {
-    if encoded {
-        let decoded = try {
-            std.enc.base64_decode_vec_with(bytes, .Standard, .Lenient)?
-        } catch {
-            std.Malformed { .. } => fail Error.InvalidPicture
-        }
-        return parse_flac_picture_inner(decoded.view_of(), parse_mode)?
-    }
-    parse_flac_picture_inner(bytes, parse_mode)?
-}
-
-priv fn parse_flac_picture_inner(content: [u8], parse_mode: ReadMode) -> (Picture, PictureInformation) fails { Error } {
-    let size = content.len()
-    if size < 32 {
-        fail Error.InvalidPicture
-    }
-    let c = audio_metadata.internal.Cursor.new(content)
-    let pic_ty = c.read_u32_be(content)?
-    size -= 4
-
-    if pic_ty > 255 && parse_mode is .Strict {
-        fail Error.InvalidPicture
-    }
-
-    let mime_len = c.read_u32_be(content)?.to_u64()
-    size -= 4
-    if mime_len > size {
-        fail Error.SizeMismatch
-    }
-    let mime_slice = c.read_slice(content, mime_len)?
-    let mime_type_str = audio_metadata.internal.utf8_decode(mime_slice)?
-    size -= mime_len
-
-    if size < 4 {
-        fail Error.InvalidPicture
-    }
-    let desc_len = c.read_u32_be(content)?.to_u64()
-    size -= 4
-
-    let description: Option<str> = .None
-    if desc_len > 0 {
-        if desc_len > size {
-            fail Error.SizeMismatch
-        }
-        let desc_slice = c.read_slice(content, desc_len)?
-        let parsed_desc = try audio_metadata.internal.utf8_decode(desc_slice)
-        match parsed_desc {
-            .Ok(d) => description = .Some(d)
-            .Err(err) => {
-                if parse_mode is .Strict {
-                    fail err
-                }
-            }
-        }
-        size -= desc_len
-    }
-
-    if size < 20 {
-        fail Error.InvalidPicture
-    }
-    let width = c.read_u32_be(content)?
-    let height = c.read_u32_be(content)?
-    let color_depth = c.read_u32_be(content)?
-    let num_colors = c.read_u32_be(content)?
-    let data_len = c.read_u32_be(content)?.to_u64()
-    size -= 20
-
-    if data_len > size {
-        fail Error.InvalidPicture
-    }
-    let pic_data = c.read_vec(content, data_len)?
-    let mime_type: Option<MimeType> = if mime_type_str.is_empty() {
-        .None
-    } else {
-        .Some(MimeType.from_str(mime_type_str))
-    }
-
-    let pic_type = if pic_ty > 255 {
-        PictureType.Other
-    } else {
-        PictureType.from_u8(pic_ty.to_u8())
-    }
-    let pic = Picture {
-        pic_type,
-        mime_type,
-        description,
-        data: pic_data
-    }
-    let info = PictureInformation { width, height, color_depth, num_colors }
-    (pic, info)
-}
-
-/// Parse a Picture from an APEv2 binary picture item value.
-pub fn Picture.from_ape_bytes(key: str, bytes: [u8]) -> Picture fails { Error } {
-    if bytes.is_empty() {
-        fail Error.InvalidPicture
-    }
-    let pic_type = PictureType.from_ape_key(key)
-    let pos: u64 = 0
-    let desc_bytes = std.bytes.Bytes.new()
-    while pos < bytes.len() {
-        let ch = bytes[pos]
-        pos += 1
-        if ch == 0 {
-            break
-        }
-        desc_bytes.push_byte(ch)
-    }
-    let description: Option<str> = if desc_bytes.is_empty() {
-        .None
-    } else {
-        .Some(audio_metadata.internal.latin1_decode(desc_bytes.view_of()))
-    }
-    if pos + 8 > bytes.len() {
-        fail Error.InvalidPicture
-    }
-    let mime_type = Picture.mimetype_from_bin(bytes[pos..pos + 8])?
-    let data = audio_metadata.internal.slice_to_vec(bytes[pos..])
-    Picture {
-        pic_type,
-        mime_type: .Some(mime_type),
-        description,
-        data
-    }
 }

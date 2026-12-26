@@ -48,10 +48,9 @@ pub enum FrameId {
     Outdated { id: str }
 }
 
-pub fn FrameId.as_str(fid: FrameId) -> str {
+pub fn FrameId.as_str(fid: view FrameId) -> view str from { fid } {
     match fid {
-        .Valid { id } => id.clone()
-        .Outdated { id } => id.clone()
+        .Valid { id } | .Outdated { id } => id
     }
 }
 
@@ -60,7 +59,7 @@ pub fn FrameId.parse(id_str: str) -> FrameId fails { audio_metadata.Error } {
         let b = id_str.byte(i)
         let ok = (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
         if !ok {
-            fail audio_metadata.Error.Id3v2 { kind: .BadFrameId { raw: std.bytes.of_str(id_str) } }
+            fail audio_metadata.Error.Malformed { message: "ID3v2: invalid frame ID" }
         }
     }
     if id_str.len() == 4 {
@@ -69,7 +68,7 @@ pub fn FrameId.parse(id_str: str) -> FrameId fails { audio_metadata.Error } {
     if id_str.len() == 3 {
         return .Outdated { id: id_str.clone() }
     }
-    fail audio_metadata.Error.Id3v2 { kind: .BadFrameId { raw: std.bytes.of_str(id_str) } }
+    fail audio_metadata.Error.Malformed { message: "ID3v2: invalid frame ID" }
 }
 
 /// Upgrade an ID3v2.2 3-character frame ID to an ID3v2.4 4-character frame ID.
@@ -137,6 +136,9 @@ pub fn upgrade_id3v22_id(key: str) -> Option<str> {
     if key == "WPB" { return .Some("WPUB") }
     if key == "WXX" { return .Some("WXXX") }
     // iTunes non-standard ID3v2.2 frames
+    if key == "TDA" { return .Some("TDAT") }
+    if key == "TIM" { return .Some("TIME") }
+    if key == "TSI" { return .Some("TSIZ") }
     if key == "PCS" { return .Some("PCST") }
     if key == "TCT" { return .Some("TCAT") }
     if key == "TDS" { return .Some("TDES") }
@@ -160,22 +162,23 @@ pub fn upgrade_id3v23_id(key: str) -> Option<str> {
 /// A parsed ID3v2 frame.
 @derive(Eq, Show)
 pub enum Frame {
-    Text { id: FrameId, flags: FrameFlags, encoding: audio_metadata.TextEncoding, value: str }
-    UserText { flags: FrameFlags, encoding: audio_metadata.TextEncoding, description: str, content: str }
+    Text { id: FrameId, flags: FrameFlags, encoding: TextEncoding, value: str }
+    UserText { flags: FrameFlags, encoding: TextEncoding, description: str, content: str }
     Url { id: FrameId, flags: FrameFlags, content: str }
-    UserUrl { flags: FrameFlags, encoding: audio_metadata.TextEncoding, description: str, content: str }
-    Comment { flags: FrameFlags, encoding: audio_metadata.TextEncoding, language: [u8; 3], description: str, content: str }
-    UnsynchronizedText { flags: FrameFlags, encoding: audio_metadata.TextEncoding, language: [u8; 3], description: str, content: str }
-    Picture { flags: FrameFlags, encoding: audio_metadata.TextEncoding, picture: audio_metadata.Picture }
+    UserUrl { flags: FrameFlags, encoding: TextEncoding, description: str, content: str }
+    Comment { flags: FrameFlags, encoding: TextEncoding, language: [u8; 3], description: str, content: str }
+    UnsynchronizedText { flags: FrameFlags, encoding: TextEncoding, language: [u8; 3], description: str, content: str }
+    Picture { flags: FrameFlags, encoding: TextEncoding, picture: audio_metadata.Picture }
     Popularimeter { flags: FrameFlags, email: str, rating: u8, counter: u64 }
-    KeyValue { id: FrameId, flags: FrameFlags, encoding: audio_metadata.TextEncoding, pairs: Vec<(str, str)> }
+    KeyValue { id: FrameId, flags: FrameFlags, encoding: TextEncoding, pairs: Vec<(str, str)> }
     UniqueFileIdentifier { flags: FrameFlags, owner: str, identifier: Vec<u8> }
     Private { flags: FrameFlags, owner: str, data: Vec<u8> }
-    Timestamp { id: FrameId, flags: FrameFlags, encoding: audio_metadata.TextEncoding, timestamp: audio_metadata.Timestamp }
+    Timestamp { id: FrameId, flags: FrameFlags, encoding: TextEncoding, timestamp: audio_metadata.Timestamp }
+    /// Any other frame. Frames embedded in `CHAP` and `CTOC` have ID3v2.4 headers.
     Binary { id: FrameId, flags: FrameFlags, data: Vec<u8> }
 }
 
-pub fn Frame.id_str(f: Frame) -> str {
+pub fn Frame.id_str(f: view Frame) -> view str from { f } {
     match f {
         .Text { id, .. } => id.as_str()
         .UserText { .. } => "TXXX"
@@ -223,13 +226,13 @@ priv enum FrameKey {
 }
 
 priv fn frame_key(frame: Frame) -> FrameKey {
-    let id = frame.id_str()
+    let id = frame.id_str().to_owned()
     match frame {
         .UserText { description, .. } | .UserUrl { description, .. } =>
             .Named { id, name: description.clone() }
         .Comment { language, description, .. } | .UnsynchronizedText { language, description, .. } =>
             .Language { id, language, description: description.clone() }
-        .Picture { picture, .. } => .Picture { kind: picture.pic_type, description: picture.description.clone() }
+        .Picture { picture, .. } => .Picture { kind: picture.picture_type, description: picture.description.clone() }
         .Popularimeter { email, .. } => .Named { id, name: email.clone() }
         .UniqueFileIdentifier { owner, .. } => .Named { id, name: owner.clone() }
         .Private { owner, data, .. } => .Private { owner: owner.clone(), data: data.clone() }
@@ -237,11 +240,6 @@ priv fn frame_key(frame: Frame) -> FrameKey {
         .Binary { data, .. } => .Binary { id, data: data.clone() }
         _ => .Single { id }
     }
-}
-
-/// Check if two frames have the same identity key for replacement/deduplication.
-pub fn Frame.same_key(a: Frame, b: Frame) -> bool {
-    a.id_str() == b.id_str() && frame_key(a) == frame_key(b)
 }
 
 /// Temporary index for merging consecutive ID3 tags in file order.
@@ -270,40 +268,12 @@ pub struct Tag {
     pub frames: Vec<Frame> = []
 }
 
-pub fn Tag.new() -> Tag {
-    Tag {}
-}
-
-pub fn Tag.len(t: Tag) -> u64 {
-    t.frames.len()
-}
-
-pub fn Tag.is_empty(t: Tag) -> bool {
-    t.frames.is_empty()
-}
-
 pub fn Tag.get_text(t: Tag, id: str) -> Option<str> {
     for i in 0..t.frames.len() {
         if t.frames[i] is .Text { id: fid, value, .. } && fid.as_str() == id {
             return .Some(value.clone())
         }
     }
-    .None
-}
-
-pub fn Tag.insert(mut t: Tag, move frame: Frame) -> Option<Frame> {
-    let found: Option<u64> = .None
-    for i in 0..t.frames.len() {
-        if Frame.same_key(t.frames[i], frame) {
-            found = .Some(i)
-            break
-        }
-    }
-    if found is .Some(idx) {
-        let old = try std.Vec.replace(mut t.frames, idx, move frame)
-        return old.ok()
-    }
-    t.frames.push(move frame)
     .None
 }
 
@@ -316,11 +286,6 @@ priv fn FrameIndex.append(mut index: FrameIndex, mut tag: Tag, move other: Tag) 
     for frame in move other.frames {
         add_indexed_frame(mut index, mut tag, move frame, false)
     }
-}
-
-pub fn Tag.append_frames(mut t: Tag, move other: Tag) {
-    let index = FrameIndex {}
-    index.append(mut t, move other)
 }
 
 /// Collect consecutive tags without rescanning previously merged frames.
