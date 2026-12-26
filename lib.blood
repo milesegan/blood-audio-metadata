@@ -54,19 +54,19 @@ pub fn read(data: [u8]) -> AudioFile fails { Error } {
 /// Read tags and properties from a byte slice with custom `ReadOptions`.
 pub fn read_with(data: [u8], options: ReadOptions) -> AudioFile fails { Error } {
     let .Some(ft) = detect_with_limit(data, options.max_junk_bytes) else {
-        fail Error.unknown_format()
+        fail Error.UnknownFormat
     }
     read_as(data, ft, options)?
 }
 
 /// Read tags and properties from a file path (infers format from extension, falling back to content sniffing).
-pub fn open(path: str) -> AudioFile needs { std.sys.Fs } fails { Error } {
+pub fn open(path: str) -> AudioFile needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     open_with(path, ReadOptions {})?
 }
 
 /// Read tags and properties from a file path with custom `ReadOptions`.
-pub fn open_with(path: str, options: ReadOptions) -> AudioFile needs { std.sys.Fs } fails { Error } {
-    let data = load_bytes(path)?
+pub fn open_with(path: str, options: ReadOptions) -> AudioFile needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let data = std.sys.Fs.read(path)?
     if FileType.from_path(path) is .Some(ft) {
         if ft != .Vorbis { return read_as(data, ft, options)? }
         // An .ogg extension can also contain Opus or Speex.
@@ -74,10 +74,4 @@ pub fn open_with(path: str, options: ReadOptions) -> AudioFile needs { std.sys.F
         return read_as(data, resolved, options)?
     }
     read_with(data, options)?
-}
-
-priv fn load_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
-    std.sys.Fs.read(path) catch {
-        std.sys.IoError { .. } => fail Error.io("Failed to read file: $path")
-    }
 }

@@ -40,6 +40,8 @@ if file.primary_tag() is .Some(tag) {
 }
 ```
 
+Text accessors such as `title()` and `text(.Composer)` return `Option<view str>`. Use `.to_owned()` on the unwrapped view to keep a string after the tag changes. `texts(key)` collects owned strings. `binary(key)` borrows the first binary value, while `to_bytes(key)` copies the first value, encoding text and locators as UTF-8.
+
 ### Reading from bytes with content-based detection
 
 ```blood
@@ -80,6 +82,22 @@ let without_legacy = audio_metadata.TagType.Id3v1.remove_from_bytes(updated)?
 Use `tag.write_as(data, file_type)` for an explicit container and `TagType.remove_from_path(path)` on a specific tag type for file removal. An empty tag also removes that type. Ogg retains its mandatory vendor packet.
 
 Each write replaces the **entire selected tag** and keeps other tag types. Fields the generic reader cannot represent, and artwork skipped by parse options, will be lost when replacing that tag. Writers emit ID3v2.4, APEv2, or the container's native metadata. ID3v1 uses fixed-width Latin-1 fields and truncates long text. MP4 writing supports unfragmented files with iTunes metadata. Replacing or removing an APE tag with read-only items returns an error. Duplicate values that conflict in a single-value field may also return an error.
+
+### Handling failures
+
+In-memory operations can fail with `audio_metadata.Error`. Path operations also propagate `std.sys.IoError` unchanged. Match the failure directly and propagate other cases with `_ => ?`.
+
+```blood
+let recognized = try {
+    let _ = audio_metadata.open(path)?
+    true
+} catch {
+    audio_metadata.Error.UnknownFormat => false
+    _ => ?
+}
+```
+
+`UnsupportedTag` carries the file and tag types for an unsupported combination. `UnsupportedContent` means the writer cannot represent or replace the supplied content.
 
 ### Custom parse options
 

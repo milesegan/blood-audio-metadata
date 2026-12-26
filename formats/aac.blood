@@ -197,7 +197,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
     let audio_end = trailer.1
     if options.properties {
         let .Some((fh, start)) = find_next_adts_frame(data, c.pos, audio_end) else {
-            fail audio_metadata.Error.file_decoding(.Aac, "File contains an invalid frame")
+            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Aac), description: "File contains an invalid frame" }
         }
         let pos = start
         let samples = fh.samples
@@ -210,8 +210,8 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
             pos = next
         }
         let rate = fh.sample_rate.to_u64()
-        let .Some(nz_rate) = std.NonZeroU64.check(rate) else { fail audio_metadata.Error.size_mismatch() }
-        let .Some(nz_samples) = std.NonZeroU64.check(samples) else { fail audio_metadata.Error.size_mismatch() }
+        let .Some(nz_rate) = std.NonZeroU64.check(rate) else { fail audio_metadata.Error.SizeMismatch }
+        let .Some(nz_samples) = std.NonZeroU64.check(samples) else { fail audio_metadata.Error.SizeMismatch }
         let ms = audio_metadata.internal.mul_div_round_u64(samples, 1000, nz_rate)
         let duration = audio_metadata.internal.duration_from_millis_clamped(ms)
         let layout = channel_layout(fh.channels)

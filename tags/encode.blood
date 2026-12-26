@@ -1,7 +1,7 @@
 namespace audio_metadata
 
 priv fn checked_size(n: u64) -> u32 fails { Error } {
-    if n > std.u32.MAX.to_u64() { fail Error.too_much_data() }
+    if n > std.u32.MAX.to_u64() { fail Error.TooMuchData }
     n.to_u32()
 }
 
@@ -13,7 +13,7 @@ priv fn picture_mime(pic: Picture) -> MimeType fails { Error } {
 priv fn text_value(item: Item) -> str fails { Error } {
     match item.item_value {
         .Text { value } | .Locator { value } => value.clone()
-        .Binary { .. } => fail Error.unsupported_tag()
+        .Binary { .. } => fail Error.UnsupportedContent
     }
 }
 
@@ -21,7 +21,7 @@ priv fn latin_field(mut out: std.bytes.Bytes, s: str, width: u64) fails { Error 
     let end = out.len() + width
     for ch in s.chars() {
         if out.len() == end { break }
-        if ch > 255 || ch == 0 { fail Error.text_decode("Expected Latin-1 text") }
+        if ch > 255 || ch == 0 { fail Error.InvalidText { message: "Expected Latin-1 text" } }
         out.push_byte(ch.to_u8())
     }
     while out.len() < end { out.push_byte(0) }
@@ -35,7 +35,7 @@ priv fn frame_items(t: Tag) -> Vec<Item> fails { Error } {
     for item in t.items {
         let k = item.item_key
         if k is .TrackNumber | .TrackTotal | .DiscNumber | .DiscTotal | .MovementNumber | .MovementTotal {
-            if !(item.item_value is .Text { .. }) || !seen.insert(k) { fail Error.unsupported_tag() }
+            if !(item.item_value is .Text { .. }) || !seen.insert(k) { fail Error.UnsupportedContent }
             continue
         }
         if t.tag_type == .Id3v2 && (k is .Lyrics | .UnsyncLyrics | .Comment | .Popularimeter | .MusicianCredits
@@ -45,19 +45,19 @@ priv fn frame_items(t: Tag) -> Vec<Item> fails { Error } {
             if item.item_value is .Text { .. } {
                 if k == .Year && t.contains(.RecordingDate) { continue }
                 let _ = joined.insert(k)
-                result.push(Item.text(k, std.text.join(t.get_strings(k), "\0")))
+                result.push(Item.text(k, std.text.join(t.texts(k), "\0")))
             } else { result.push(item.clone()) }
         } else if !joined.contains(k) || !(item.item_value is .Text { .. }) {
-            fail Error.unsupported_tag()
+            fail Error.UnsupportedContent
         }
     }
     let pairs: [(Key, Key); 3] = [(.TrackNumber, .TrackTotal), (.DiscNumber, .DiscTotal), (.MovementNumber, .MovementTotal)]
     for pair in pairs {
         if t.contains(pair.0) || t.contains(pair.1) {
-            let s = t.get_string(pair.0).unwrap_or("0")
-            if t.get_string(pair.1) is .Some(total) {
+            let s = (t.text(pair.0) ?? "0").to_owned()
+            if t.text(pair.1) is .Some(total) {
                 if audio_metadata.internal.parse_u32_opt(s).is_none() || audio_metadata.internal.parse_u32_opt(total).is_none() {
-                    fail Error.text_decode("Invalid number/total pair")
+                    fail Error.InvalidText { message: "Invalid number/total pair" }
                 }
                 s.push("/$total")
             }

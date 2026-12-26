@@ -10,7 +10,7 @@ pub fn parse(
     options: audio_metadata.ReadOptions
 ) -> Tag fails { audio_metadata.Error } {
     if header.size < header.extended_size {
-        fail audio_metadata.Error.id3v2(.BadExtendedHeaderSize)
+        fail audio_metadata.Error.Id3v2 { kind: .BadExtendedHeaderSize }
     }
     let payload_len = (header.size - header.extended_size).to_u64()
     let raw_payload = c.read_slice(data, payload_len)?
@@ -20,7 +20,7 @@ pub fn parse(
         if c.remaining() >= 10 {
             c.skip(10)?
         } else if options.mode is .Strict {
-            fail audio_metadata.Error.size_mismatch()
+            fail audio_metadata.Error.SizeMismatch
         } else {
             c.pos = data.len()
         }
@@ -60,7 +60,7 @@ pub fn skip(
     parse_mode: audio_metadata.ReadMode
 ) fails { audio_metadata.Error } {
     if header.size < header.extended_size {
-        fail audio_metadata.Error.id3v2(.BadExtendedHeaderSize)
+        fail audio_metadata.Error.Id3v2 { kind: .BadExtendedHeaderSize }
     }
     let payload_len = (header.size - header.extended_size).to_u64()
     c.skip(payload_len)?
@@ -68,7 +68,7 @@ pub fn skip(
         if c.remaining() >= 10 {
             c.skip(10)?
         } else if parse_mode is .Strict {
-            fail audio_metadata.Error.size_mismatch()
+            fail audio_metadata.Error.SizeMismatch
         } else {
             c.pos = c.len
         }
@@ -152,14 +152,14 @@ priv fn read_one_frame(
 
     if size == 0 {
         if options.mode is .Strict {
-            fail audio_metadata.Error.id3v2(.EmptyFrame { id: frame_id.as_str() })
+            fail audio_metadata.Error.Id3v2 { kind: .EmptyFrame { id: frame_id.as_str() } }
         }
         return .Skip
     }
 
     if size.to_u64() > c.remaining() {
         if options.mode is .Strict {
-            fail audio_metadata.Error.id3v2(.BadFrameLength)
+            fail audio_metadata.Error.Id3v2 { kind: .BadFrameLength }
         }
         return .Eof
     }
@@ -196,7 +196,7 @@ priv fn decode_frame(
     if version is .V3 {
         if flags.compression {
             if rem_size < 4 {
-                if options.mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                if options.mode is .Strict { fail audio_metadata.Error.Id3v2 { kind: .BadFrameLength } }
                 return .Skip
             }
             flags.data_length_indicator = .Some(bc.read_u32_be(frame_bytes)?)
@@ -204,7 +204,7 @@ priv fn decode_frame(
         }
         if flags.encryption.is_some() {
             if rem_size < 1 {
-                if options.mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                if options.mode is .Strict { fail audio_metadata.Error.Id3v2 { kind: .BadFrameLength } }
                 return .Skip
             }
             flags.encryption = .Some(bc.read_u8(frame_bytes)?)
@@ -212,7 +212,7 @@ priv fn decode_frame(
         }
         if flags.grouping_identity.is_some() {
             if rem_size < 1 {
-                if options.mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                if options.mode is .Strict { fail audio_metadata.Error.Id3v2 { kind: .BadFrameLength } }
                 return .Skip
             }
             flags.grouping_identity = .Some(bc.read_u8(frame_bytes)?)
@@ -221,7 +221,7 @@ priv fn decode_frame(
     } else if version is .V4 {
         if flags.grouping_identity.is_some() {
             if rem_size < 1 {
-                if options.mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                if options.mode is .Strict { fail audio_metadata.Error.Id3v2 { kind: .BadFrameLength } }
                 return .Skip
             }
             flags.grouping_identity = .Some(bc.read_u8(frame_bytes)?)
@@ -229,7 +229,7 @@ priv fn decode_frame(
         }
         if flags.encryption.is_some() {
             if rem_size < 1 {
-                if options.mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                if options.mode is .Strict { fail audio_metadata.Error.Id3v2 { kind: .BadFrameLength } }
                 return .Skip
             }
             flags.encryption = .Some(bc.read_u8(frame_bytes)?)
@@ -237,7 +237,7 @@ priv fn decode_frame(
         }
         if flags.data_length_indicator.is_some() {
             if rem_size < 4 {
-                if options.mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+                if options.mode is .Strict { fail audio_metadata.Error.Id3v2 { kind: .BadFrameLength } }
                 return .Skip
             }
             let dli = unsynch_u32(bc.read_u32_be(frame_bytes)?)
@@ -245,13 +245,13 @@ priv fn decode_frame(
             rem_size -= 4
         } else if flags.compression {
             if options.mode is .Strict {
-                fail audio_metadata.Error.id3v2(.MissingDataLengthIndicator)
+                fail audio_metadata.Error.Id3v2 { kind: .MissingDataLengthIndicator }
             }
             return .Skip
         }
     }
     if rem_size == 0 {
-        if options.mode is .Strict { fail audio_metadata.Error.id3v2(.BadFrameLength) }
+        if options.mode is .Strict { fail audio_metadata.Error.Id3v2 { kind: .BadFrameLength } }
         return .Skip
     }
 
@@ -271,7 +271,7 @@ priv fn decode_frame(
         } catch {
             _ => {
                 if options.mode is .Strict {
-                    fail audio_metadata.Error.id3v2(.Decompression { message: "Failed to decompress zlib ID3v2 frame" })
+                    fail audio_metadata.Error.Id3v2 { kind: .Decompression { message: "Failed to decompress zlib ID3v2 frame" } }
                 }
                 return .Skip
             }
@@ -302,7 +302,7 @@ priv fn parse_frame_id_from_header(
         let id_bytes = raw_hdr[0..3]
         let s_res = try audio_metadata.internal.utf8_decode(id_bytes)
         let .Ok(raw_id) = s_res else {
-            return .Err(audio_metadata.Error.id3v2(.BadFrameId { raw: audio_metadata.internal.slice_to_vec(id_bytes) }))
+            return .Err(audio_metadata.Error.Id3v2 { kind: .BadFrameId { raw: audio_metadata.internal.slice_to_vec(id_bytes) } })
         }
         let upgraded = upgrade_id3v22_id(raw_id) ?? raw_id
         return try FrameId.parse(upgraded)
@@ -313,7 +313,7 @@ priv fn parse_frame_id_from_header(
     let id_bytes = raw_hdr[0..id_end]
     let s_res = try audio_metadata.internal.utf8_decode(id_bytes)
     let .Ok(raw_id) = s_res else {
-        return .Err(audio_metadata.Error.id3v2(.BadFrameId { raw: audio_metadata.internal.slice_to_vec(id_bytes) }))
+        return .Err(audio_metadata.Error.Id3v2 { kind: .BadFrameId { raw: audio_metadata.internal.slice_to_vec(id_bytes) } })
     }
 
     let final_id = if invalid_v2_in_v3 {

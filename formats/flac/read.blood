@@ -68,7 +68,7 @@ pub fn parse_streaminfo(
     file_length: u64
 ) -> Properties fails { audio_metadata.Error } {
     if info_bytes.len() < 18 {
-        fail audio_metadata.Error.file_decoding(.Flac, "File has an invalid STREAMINFO block size (< 18)")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Flac), description: "File has an invalid STREAMINFO block size (< 18)" }
     }
     // Bytes 0..4: min/max block size; 4..10: min/max frame size
     // Bytes 10..14: sample_rate (20 bits), channels-1 (3 bits), bps-1 (5 bits), total_samples high 4 bits
@@ -132,7 +132,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
     // Verify "fLaC" stream marker
     let marker = c.read_slice(data, 4)?
     if !std.bytes.eq(marker, b"fLaC") {
-        fail audio_metadata.Error.file_decoding(.Flac, "File missing \"fLaC\" stream marker")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Flac), description: "File missing \"fLaC\" stream marker" }
     }
 
     // First metadata block MUST be STREAMINFO
@@ -141,10 +141,10 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
     let first_type = ((first_hdr >> 24) & 0x7F).to_u8()
     let first_len = (first_hdr & 0xFFFFFF).to_u64()
     if first_type != BLOCK_ID_STREAMINFO {
-        fail audio_metadata.Error.file_decoding(.Flac, "File missing mandatory STREAMINFO block")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Flac), description: "File missing mandatory STREAMINFO block" }
     }
     if first_len < 18 || first_len > c.remaining() {
-        fail audio_metadata.Error.file_decoding(.Flac, "File has an invalid STREAMINFO block size")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Flac), description: "File has an invalid STREAMINFO block size" }
     }
     let streaminfo_slice = c.read_slice(data, first_len)?
     if options.mode is .Strict {
@@ -159,13 +159,13 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
         let block_len = (hdr & 0xFFFFFF).to_u64()
         if block_len > c.remaining() {
             if options.mode is .Strict {
-                fail audio_metadata.Error.size_mismatch()
+                fail audio_metadata.Error.SizeMismatch
             }
             break
         }
         if block_type == BLOCK_ID_VORBIS_COMMENTS && options.tags {
             if file.vorbis_comments_tag.is_some() && options.mode is .Strict {
-                fail audio_metadata.Error.file_decoding(.Flac, "Streams are only allowed one Vorbis Comments block per stream")
+                fail audio_metadata.Error.FileDecoding { file_type: .Some(.Flac), description: "Streams are only allowed one Vorbis Comments block per stream" }
             }
             let block_data = c.read_slice(data, block_len)?
             if !block_data.is_empty() {
@@ -191,7 +191,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
     }
 
     if !last_block && options.mode is .Strict {
-        fail audio_metadata.Error.size_mismatch()
+        fail audio_metadata.Error.SizeMismatch
     }
 
     if options.properties {
@@ -206,7 +206,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
 /// Validate the mandatory fixed-size STREAMINFO fields before decoding properties.
 pub fn validate_streaminfo(info: [u8]) fails { audio_metadata.Error } {
     if info.len() != 34 {
-        fail audio_metadata.Error.file_decoding(.Flac, "STREAMINFO must contain exactly 34 bytes")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Flac), description: "STREAMINFO must contain exactly 34 bytes" }
     }
     let min_block = std.bytes.load_u16_be(info, 0)
     let max_block = std.bytes.load_u16_be(info, 2)
@@ -215,6 +215,6 @@ pub fn validate_streaminfo(info: [u8]) fails { audio_metadata.Error } {
     let packed = std.bytes.load_u32_be(info, 10)
     if min_block < 16 || max_block < min_block || (max_frame != 0 && min_frame > max_frame)
         || (packed >> 12) == 0 || ((packed >> 4) & 31) < 3 {
-        fail audio_metadata.Error.file_decoding(.Flac, "Invalid STREAMINFO field range")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Flac), description: "Invalid STREAMINFO field range" }
     }
 }

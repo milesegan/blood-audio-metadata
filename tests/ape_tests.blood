@@ -44,8 +44,8 @@ test "ape MOVEMENTTOTAL maps to MovementTotal and not MovementNumber" {
     ape.insert(audio_metadata.ape.Item { key: "MOVEMENT", value: .Text { value: "2" } })
     ape.insert(audio_metadata.ape.Item { key: "MOVEMENTTOTAL", value: .Text { value: "4" } })
     let tag = ape.to_tag()
-    assert tag.get_string(.MovementNumber) == .Some("2")
-    assert tag.get_string(.MovementTotal) == .Some("4")
+    assert tag.text(.MovementNumber) == .Some("2")
+    assert tag.text(.MovementTotal) == .Some("4")
 }
 
 test "strict Monkey’s Audio parsing rejects channel count overflow" {

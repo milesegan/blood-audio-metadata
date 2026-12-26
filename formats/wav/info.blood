@@ -60,7 +60,7 @@ pub fn parse_riff_info(
             .Ok(k) if verify_riff_info_key(k) => k
             _ => {
                 if parse_mode is .Strict {
-                    fail audio_metadata.Error.file_decoding(.Wav, "RIFF INFO item key contains invalid characters")
+                    fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "RIFF INFO item key contains invalid characters" }
                 }
                 if chunk_size > clamped_end - pos {
                     break
@@ -74,7 +74,7 @@ pub fn parse_riff_info(
         }
         if chunk_size > clamped_end - pos {
             if parse_mode is .Strict {
-                fail audio_metadata.Error.size_mismatch()
+                fail audio_metadata.Error.SizeMismatch
             }
             break
         }
@@ -92,7 +92,7 @@ pub fn parse_riff_info(
             .Ok(val) => tag.items.push((key_str, val))
             .Err(_) => {
                 if parse_mode is .Strict {
-                    fail audio_metadata.Error.file_decoding(.Wav, "Failed to read RIFF INFO item value")
+                    fail audio_metadata.Error.FileDecoding { file_type: .Some(.Wav), description: "Failed to read RIFF INFO item value" }
                 }
                 // Non-UTF-8 system encoding in RIFF INFO: skip in relaxed/best-attempt
             }

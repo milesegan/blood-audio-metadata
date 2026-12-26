@@ -90,7 +90,7 @@ pub fn utf8_decode(bytes: [u8]) -> str fails { audio_metadata.Error } {
     try {
         std.bytes.to_str(trimmed)?
     } catch {
-        std.Malformed { .. } => fail audio_metadata.Error.text_decode("Expected a UTF-8 string")
+        std.Malformed { .. } => fail audio_metadata.Error.InvalidText { message: "Expected a UTF-8 string" }
     }
 }
 
@@ -111,7 +111,7 @@ priv fn utf16_decode_bytes_ordered(bytes: [u8], order: Utf16Order) -> str fails 
         return ""
     }
     if bytes.len() % 2 != 0 {
-        fail audio_metadata.Error.text_decode("UTF-16 string has an odd length")
+        fail audio_metadata.Error.InvalidText { message: "UTF-16 string has an odd length" }
     }
     let pairs = bytes.len() / 2
     let words: Vec<u16> = Vec.with_capacity(pairs)
@@ -158,23 +158,23 @@ priv fn utf16_decode_words(words: [u16]) -> str fails { audio_metadata.Error } {
         i += 1
         if w >= 0xD800 && w <= 0xDBFF {
             if i >= end {
-                fail audio_metadata.Error.text_decode("Given an invalid UTF-16 string")
+                fail audio_metadata.Error.InvalidText { message: "Given an invalid UTF-16 string" }
             }
             let low = words[i]
             if low < 0xDC00 || low > 0xDFFF {
-                fail audio_metadata.Error.text_decode("Given an invalid UTF-16 string")
+                fail audio_metadata.Error.InvalidText { message: "Given an invalid UTF-16 string" }
             }
             i += 1
             let cp: u32 = 0x10000 + (((w - 0xD800).to_u32() << 10) | (low - 0xDC00).to_u32())
             let .Some(ch) = std.text.Char.check(cp) else {
-                fail audio_metadata.Error.text_decode("Given an invalid UTF-16 string")
+                fail audio_metadata.Error.InvalidText { message: "Given an invalid UTF-16 string" }
             }
             push_codepoint(mut out, ch)
         } else if w >= 0xDC00 && w <= 0xDFFF {
-            fail audio_metadata.Error.text_decode("Given an invalid UTF-16 string")
+            fail audio_metadata.Error.InvalidText { message: "Given an invalid UTF-16 string" }
         } else {
             let .Some(ch) = std.text.Char.check(w.to_u32()) else {
-                fail audio_metadata.Error.text_decode("Given an invalid UTF-16 string")
+                fail audio_metadata.Error.InvalidText { message: "Given an invalid UTF-16 string" }
             }
             push_codepoint(mut out, ch)
         }
@@ -182,7 +182,7 @@ priv fn utf16_decode_words(words: [u16]) -> str fails { audio_metadata.Error } {
     try {
         out.to_str()?
     } catch {
-        std.Malformed { .. } => fail audio_metadata.Error.text_decode("Given an invalid UTF-16 string")
+        std.Malformed { .. } => fail audio_metadata.Error.InvalidText { message: "Given an invalid UTF-16 string" }
     }
 }
 
@@ -250,10 +250,10 @@ pub fn decode_text(mut c: Cursor, data: [u8], options: TextDecodeOptions) -> Dec
         .Latin1 => latin1_decode(raw_bytes.view_of())
         .UTF16 => {
             if raw_bytes.len() < 2 {
-                fail audio_metadata.Error.text_decode("UTF-16 string has an invalid length (< 2)")
+                fail audio_metadata.Error.InvalidText { message: "UTF-16 string has an invalid length (< 2)" }
             }
             if raw_bytes.len() % 2 != 0 {
-                fail audio_metadata.Error.text_decode("UTF-16 string has an odd length")
+                fail audio_metadata.Error.InvalidText { message: "UTF-16 string has an odd length" }
             }
             let raw_view = raw_bytes.view_of()
             let all_zero = for zi in 0..raw_view.len() {
@@ -280,7 +280,7 @@ pub fn decode_text(mut c: Cursor, data: [u8], options: TextDecodeOptions) -> Dec
                 } else if bom[0] == 0xFF && bom[1] == 0xFE {
                     utf16_decode_bytes_ordered(raw_view[start_off..], .LeWithBom)?
                 } else {
-                    fail audio_metadata.Error.text_decode("UTF-16 string has an invalid byte order mark")
+                    fail audio_metadata.Error.InvalidText { message: "UTF-16 string has an invalid byte order mark" }
                 }
             }
         }

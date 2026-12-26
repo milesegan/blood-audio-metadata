@@ -71,7 +71,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
             let hdr = audio_metadata.id3v2.read_header(mut c, data, options.tags)?
             let full_sz = hdr.full_tag_size()
             if full_sz > stream_length {
-                fail audio_metadata.Error.size_mismatch()
+                fail audio_metadata.Error.SizeMismatch
             }
             stream_length -= full_sz
             if options.tags {
@@ -125,7 +125,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
 
     if options.properties {
         if audio_start + 4 > audio_end {
-            fail audio_metadata.Error.file_decoding(.Mpc, "MPC file too short")
+            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mpc), description: "MPC file too short" }
         }
         let audio_slice = data[audio_start..audio_end]
         let magic = audio_slice[0..4]
@@ -152,7 +152,7 @@ priv fn read_sv8_varint(mut c: audio_metadata.internal.Cursor, data: [u8]) -> (u
         let b = c.read_u8(data)?
         count += 1
         if count > 9 {
-            fail audio_metadata.Error.too_much_data()
+            fail audio_metadata.Error.TooMuchData
         }
         val = (val << 7) | (b & 0x7F).to_u64()
         if (b & 0x80) == 0 {
@@ -218,9 +218,9 @@ priv fn parse_sv8_properties(
     }
 
     if parse_mode is .Strict {
-        if !has_sh { fail audio_metadata.Error.file_decoding(.Mpc, "File is missing a Stream Header packet") }
-        if !has_rg { fail audio_metadata.Error.file_decoding(.Mpc, "File is missing a ReplayGain packet") }
-        if !found_se { fail audio_metadata.Error.file_decoding(.Mpc, "File is missing a Stream End packet") }
+        if !has_sh { fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mpc), description: "File is missing a Stream Header packet" } }
+        if !has_rg { fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mpc), description: "File is missing a ReplayGain packet" } }
+        if !found_se { fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mpc), description: "File is missing a Stream End packet" } }
     }
 
     let props = Properties {
@@ -231,7 +231,7 @@ priv fn parse_sv8_properties(
     }
 
     if beginning_silence > sample_count {
-        fail audio_metadata.Error.file_decoding(.Mpc, "Beginning silence is greater than total sample count")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mpc), description: "Beginning silence is greater than total sample count" }
     }
     let total_samples = sample_count - beginning_silence
     let sr_u64 = sample_rate.to_u64()
@@ -256,7 +256,7 @@ priv fn parse_sv7_properties(
 ) -> Properties fails { audio_metadata.Error } {
     let ver = c.read_u8(data)?
     if (ver & 0x0F) != 7 {
-        fail audio_metadata.Error.file_decoding(.Mpc, "Expected stream version 7")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mpc), description: "Expected stream version 7" }
     }
     let frame_count = c.read_u32_le(data)?
     let sec2 = c.read_u32_le(data)?
@@ -270,7 +270,7 @@ priv fn parse_sv7_properties(
     let true_gapless = (sec5 >> 31) == 1
     let last_frame_length: u64 = if true_gapless { ((sec5 >> 20) & 0x7FF).to_u64() } else { 0 }
     if last_frame_length > MPC_FRAME_LENGTH {
-        fail audio_metadata.Error.file_decoding(.Mpc, "Invalid last frame length")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mpc), description: "Invalid last frame length" }
     }
 
     let props = Properties {
@@ -312,7 +312,7 @@ priv fn parse_sv4to6_properties(
     parse_mode: audio_metadata.ReadMode
 ) -> Properties fails { audio_metadata.Error } {
     if c.remaining() < 32 {
-        fail audio_metadata.Error.file_decoding(.Mpc, "MPC SV4-6 header too short")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mpc), description: "MPC SV4-6 header too short" }
     }
     let w0 = c.read_u32_le(data)?
     let w1 = c.read_u32_le(data)?
@@ -321,15 +321,15 @@ priv fn parse_sv4to6_properties(
     let intensity_stereo = ((w0 >> 22) & 1) == 1
     let sv = ((w0 >> 11) & 0x03FF).to_u16()
     if sv < 4 || sv > 6 {
-        fail audio_metadata.Error.file_decoding(.Mpc, "Invalid stream version encountered")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mpc), description: "Invalid stream version encountered" }
     }
     let block_size = w0 & 0x3F
     let frame_count: u32 = if sv >= 5 { w1 } else { w1 >> 16 }
 
     if parse_mode is .Strict {
-        if avg_br_hdr != 0 { fail audio_metadata.Error.file_decoding(.Mpc, "Encountered CBR stream") }
-        if intensity_stereo { fail audio_metadata.Error.file_decoding(.Mpc, "Stream uses intensity stereo coding") }
-        if block_size != 1 { fail audio_metadata.Error.file_decoding(.Mpc, "Invalid block size") }
+        if avg_br_hdr != 0 { fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mpc), description: "Encountered CBR stream" } }
+        if intensity_stereo { fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mpc), description: "Stream uses intensity stereo coding" } }
+        if block_size != 1 { fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mpc), description: "Invalid block size" } }
     }
 
     if sv < 6 && frame_count > 0 {

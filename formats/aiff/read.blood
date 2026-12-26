@@ -48,15 +48,15 @@ pub fn File.to_audio_file(f: File) -> audio_metadata.AudioFile {
 pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { audio_metadata.Error } {
     let tags = audio_metadata.id3v2.TagMerger {}
     if data.len() < 12 {
-        fail audio_metadata.Error.unknown_format()
+        fail audio_metadata.Error.UnknownFormat
     }
     if !std.bytes.eq(data[0..4], b"FORM") {
-        fail audio_metadata.Error.unknown_format()
+        fail audio_metadata.Error.UnknownFormat
     }
     let is_aiff = std.bytes.eq(data[8..12], b"AIFF")
     let is_aifc = std.bytes.eq(data[8..12], b"AIFC")
     if !is_aiff && !is_aifc {
-        fail audio_metadata.Error.unknown_format()
+        fail audio_metadata.Error.UnknownFormat
     }
 
     let comm_start: u64 = 0
@@ -80,7 +80,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
 
         if (std.bytes.eq(fourcc, b"ID3 ") || std.bytes.eq(fourcc, b"id3 ")) && options.tags {
             if chunk_size > rem {
-                fail audio_metadata.Error.size_mismatch()
+                fail audio_metadata.Error.SizeMismatch
             }
             let chunk_slice = data[content_start..content_start + chunk_size]
             let ic = audio_metadata.internal.Cursor.new(chunk_slice)
@@ -89,7 +89,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
             tags.merge(move parsed)
         } else if std.bytes.eq(fourcc, b"COMM") && options.properties && !has_comm {
             if avail < 18 {
-                fail audio_metadata.Error.file_decoding(.Aiff, "File has an invalid \"COMM\" chunk size (< 18)")
+                fail audio_metadata.Error.FileDecoding { file_type: .Some(.Aiff), description: "File has an invalid \"COMM\" chunk size (< 18)" }
             }
             comm_start = content_start
             comm_len = avail
@@ -139,10 +139,10 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
     let id3v2_tag = tags.finish()
     let properties = if options.properties {
         if !has_comm {
-            fail audio_metadata.Error.file_decoding(.Aiff, "File does not contain a \"COMM\" chunk")
+            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Aiff), description: "File does not contain a \"COMM\" chunk" }
         }
         if stream_len == 0 {
-            fail audio_metadata.Error.file_decoding(.Aiff, "File does not contain a \"SSND\" chunk")
+            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Aiff), description: "File does not contain a \"SSND\" chunk" }
         }
         parse_aiff_properties(data[comm_start..comm_start + comm_len], stream_len, data.len())?
     } else {
@@ -159,19 +159,19 @@ priv fn parse_aiff_properties(
     file_length: u64
 ) -> Properties fails { audio_metadata.Error } {
     if comm.len() < 18 {
-        fail audio_metadata.Error.file_decoding(.Aiff, "Invalid COMM chunk")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Aiff), description: "Invalid COMM chunk" }
     }
     let channels = std.bytes.load_u16_be(comm, 0)
     if channels == 0 {
-        fail audio_metadata.Error.file_decoding(.Aiff, "File contains 0 channels")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Aiff), description: "File contains 0 channels" }
     }
     let sample_frames = std.bytes.load_u32_be(comm, 2)
     let sample_size = std.bytes.load_u16_be(comm, 6)
     let .Some(sr_f64) = audio_metadata.internal.f80_be_to_positive_f64(comm[8..18]) else {
-        fail audio_metadata.Error.file_decoding(.Aiff, "Invalid sample rate")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Aiff), description: "Invalid sample rate" }
     }
     if sr_f64 > 4294967295.0 {
-        fail audio_metadata.Error.file_decoding(.Aiff, "Sample rate out of range")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Aiff), description: "Sample rate out of range" }
     }
     let sample_rate = (sr_f64 + 0.5).to_u32()
 

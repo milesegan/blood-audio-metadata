@@ -433,7 +433,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
 
     if options.properties {
         let .Some(pair) = first_frame else {
-            fail audio_metadata.Error.file_decoding(.Mpeg, "File contains an invalid frame")
+            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mpeg), description: "File contains an invalid frame" }
         }
         let fh = pair.0
         let first_off = pair.1

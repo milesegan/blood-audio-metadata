@@ -149,7 +149,7 @@ test "write pictures, multiple artists and number pairs" {
             assert found.track_total() == .Some(10)
             assert found.disc() == .Some(1)
             assert found.disc_total() == .Some(2)
-            assert found.get_strings(.TrackArtist) == tag.get_strings(.TrackArtist)
+            assert found.texts(.TrackArtist) == tag.texts(.TrackArtist)
             assert found.picture_count() == 1
             assert found.pictures[0].data == tag.pictures[0].data
         }
@@ -163,8 +163,14 @@ test "write to path validates before overwriting" {
         std.sys.Fs.write(path, bytes)?
         let tag = Tag.new(.Mp4Ilst)
         tag.push_text(.TrackTitle, "Example")
-        let result = try tag.save(path)
-        assert result.is_err()
+        let rejected = try {
+            tag.save(path)?
+            false
+        } catch {
+            Error.UnsupportedTag { .. } => true
+            _ => ?
+        }
+        assert rejected
         assert std.sys.Fs.read(path)? == bytes
         tag.tag_type = .Id3v2
         tag.save(path)?
@@ -184,7 +190,7 @@ test "ratings survive conversion to numeric formats" {
             tag.push_text(.Popularimeter, "no@email|5|0")
             let file = read(tag.write(source_bytes(pair.0)?)?)?
             let .Some(found) = file.tag(pair.1) else { assert false; return }
-            assert found.get_string(.Popularimeter) == .Some("|5|0")
+            assert found.text(.Popularimeter) == .Some("|5|0")
         }
     }
 }
@@ -201,5 +207,42 @@ test "reject conflicting single-value fields instead of silently losing data" {
         mp4.push_text(.TrackNumber, "3")
         let duplicate = try mp4.write(source_bytes("m4a_codec_aac.m4a")?)
         assert duplicate.is_err()
+    }
+}
+
+test "borrowed lookups distinguish binary data from UTF-8 conversion" {
+    let tag = Tag.new(.Id3v2)
+    tag.set_text(.TrackTitle, "Café")
+    let .Some(title) = tag.title() else { assert false; return }
+    let owned = title.to_owned()
+    assert tag.binary(.TrackTitle).is_none()
+    assert tag.to_bytes(.TrackTitle) == .Some(std.bytes.of_str("Café"))
+    tag.push_item(Item.binary(.TrackTitle, [255, 0, 1]))
+    let .Some(bytes) = tag.binary(.TrackTitle) else { assert false; return }
+    assert std.bytes.eq(bytes, [255, 0, 1])
+    tag.remove(.TrackTitle)
+    assert owned == "Café"
+    assert tag.text(.TrackTitle).is_none()
+}
+
+test "open preserves filesystem errors and distinguishes unrecognized data" {
+    provide { std.sys.MemFs } {
+        let missing = try {
+            let _ = open("missing.mp3")?
+            false
+        } catch {
+            std.sys.IoError { .. } => true
+            _ => ?
+        }
+        assert missing
+        std.sys.Fs.write("empty", b"")?
+        let invalid = try {
+            let _ = open("empty")?
+            false
+        } catch {
+            Error.UnknownFormat => true
+            _ => ?
+        }
+        assert invalid
     }
 }

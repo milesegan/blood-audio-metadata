@@ -108,7 +108,7 @@ test "id3v2 synthetic v2.4 frames, genres, compressed frame, and v2.3 date merge
     assert tag.title() == .Some("Compressed Title")
     assert tag.track() == .Some(3)
     assert tag.track_total() == .Some(10)
-    let genres = tag.get_strings(.Genre)
+    let genres = tag.texts(.Genre)
     assert genres.len() == 2
     assert genres[0] == "Classical"
     assert genres[1] == "Remix"
@@ -253,10 +253,10 @@ test "id3v2.2 frames, unsynchronisation, COMM, USLT, TXXX, POPM, UFID, TIPL" {
     let t24 = audio_metadata.id3v2.parse(mut c24, v24.view_of(), h24, ReadOptions {})?
     let g24 = t24.to_tag()
     assert g24.comment() == .Some("Great song")
-    assert g24.get_string(.Lyrics) == .Some("La la la")
-    assert g24.get_string(.Barcode) == .Some("0123456789")
-    assert g24.get_string(.MusicBrainzRecordingId) == .Some("11111111-2222-3333-4444-555555555555")
-    assert g24.get_string(.Producer) == .Some("Rick Rubin")
+    assert g24.text(.Lyrics) == .Some("La la la")
+    assert g24.text(.Barcode) == .Some("0123456789")
+    assert g24.text(.MusicBrainzRecordingId) == .Some("11111111-2222-3333-4444-555555555555")
+    assert g24.text(.Producer) == .Some("Rick Rubin")
     let ratings = g24.ratings()
     assert ratings.len() == 1
     assert ratings[0].rating == .Four
@@ -306,7 +306,7 @@ test "COMM and USLT keep one description each with embedded NULs" {
     }
     let .Some(comment) = tag.comment() else { assert false; return }
     assert comment.len() == 2047 && comment.byte(1) == 0
-    assert tag.get_string(.Lyrics) == .Some(comment)
+    assert tag.text(.Lyrics) == .Some(comment)
 }
 
 test "ID3v2.4 reverses unsynchronisation across the grouping boundary" {
@@ -315,7 +315,7 @@ test "ID3v2.4 reverses unsynchronisation across the grouping boundary" {
     push_frame(mut frames, "TALB", 0, b"\0Next")
     let tag = parse_frames(frames.view_of())?.to_tag()
     assert tag.title() == .Some("Hello")
-    assert tag.get_strings(.TrackTitle).len() == 1
+    assert tag.texts(.TrackTitle).len() == 1
     assert tag.album() == .Some("Next")
 }
 
@@ -323,7 +323,7 @@ test "TMCL preserves each instrument and performer in order" {
     let frames = std.bytes.Bytes.new()
     push_frame(mut frames, "TMCL", 0, b"\x03guitar\0Jane\0bass\0Alex")
     let tag = parse_frames(frames.view_of())?.to_tag()
-    assert tag.get_strings(.MusicianCredits) == ["Jane", "Alex"]
+    assert tag.texts(.MusicianCredits) == ["Jane", "Alex"]
     assert tag.items[0].description == "guitar"
     assert tag.items[1].description == "bass"
 }

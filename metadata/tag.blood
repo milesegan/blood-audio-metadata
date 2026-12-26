@@ -83,11 +83,11 @@ pub fn Tag.get_view(t: view Tag, key: Key) -> Option<view Item> from { t } {
 }
 
 /// Get the first text value matching `key`.
-pub fn Tag.get_string(t: Tag, key: Key) -> Option<str> {
+pub fn Tag.text(t: view Tag, key: Key) -> Option<view str> from { t } {
     for i in 0..t.items.len() {
         if t.items[i].item_key == key {
             if t.items[i].item_value is .Text { value } {
-                return .Some(value.clone())
+                return .Some(value)
             }
         }
     }
@@ -95,7 +95,7 @@ pub fn Tag.get_string(t: Tag, key: Key) -> Option<str> {
 }
 
 /// Get all text values matching `key`.
-pub fn Tag.get_strings(t: Tag, key: Key) -> Vec<str> {
+pub fn Tag.texts(t: Tag, key: Key) -> Vec<str> {
     let out: Vec<str> = []
     for i in 0..t.items.len() {
         if t.items[i].item_key == key {
@@ -107,79 +107,83 @@ pub fn Tag.get_strings(t: Tag, key: Key) -> Vec<str> {
     out
 }
 
-/// Get the first binary value matching `key`. If `convert` is true, also returns UTF-8 bytes of Text/Locator items.
-pub fn Tag.get_binary(t: Tag, key: Key, convert: bool) -> Option<Vec<u8>> {
-    for i in 0..t.items.len() {
-        if t.items[i].item_key == key {
-            match t.items[i].item_value {
-                .Binary { value } => return .Some(value.clone())
-                .Text { value } if convert => return .Some(std.bytes.of_str(value))
-                .Locator { value } if convert => return .Some(std.bytes.of_str(value))
-                _ => {}
-            }
+/// Borrow the first binary value without converting text.
+pub fn Tag.binary(t: view Tag, key: Key) -> Option<[u8]> from { t } {
+    for item in t.items {
+        if item.item_key == key {
+            if item.item_value is .Binary { value } { return .Some(value.view_of()) }
         }
     }
     .None
 }
 
+/// Copy the first matching value, encoding text and locators as UTF-8.
+pub fn Tag.to_bytes(t: Tag, key: Key) -> Option<Vec<u8>> {
+    let item = t.get_view(key)?
+    match item.item_value {
+        .Binary { value } => .Some(value.clone())
+        .Text { value } | .Locator { value } => .Some(std.bytes.of_str(value))
+    }
+}
+
 /// Accessor: track title.
-pub fn Tag.title(t: Tag) -> Option<str> {
-    t.get_string(.TrackTitle)
+pub fn Tag.title(t: view Tag) -> Option<view str> from { t } {
+    t.text(.TrackTitle)
 }
 
 /// Accessor: track artist.
-pub fn Tag.artist(t: Tag) -> Option<str> {
-    t.get_string(.TrackArtist)
+pub fn Tag.artist(t: view Tag) -> Option<view str> from { t } {
+    t.text(.TrackArtist)
 }
 
 /// Accessor: album title.
-pub fn Tag.album(t: Tag) -> Option<str> {
-    t.get_string(.AlbumTitle)
+pub fn Tag.album(t: view Tag) -> Option<view str> from { t } {
+    t.text(.AlbumTitle)
 }
 
 /// Accessor: genre.
-pub fn Tag.genre(t: Tag) -> Option<str> {
-    t.get_string(.Genre)
+pub fn Tag.genre(t: view Tag) -> Option<view str> from { t } {
+    t.text(.Genre)
 }
 
 /// Accessor: comment.
-pub fn Tag.comment(t: Tag) -> Option<str> {
-    t.get_string(.Comment)
+pub fn Tag.comment(t: view Tag) -> Option<view str> from { t } {
+    t.text(.Comment)
 }
 
 /// Accessor: track number.
 pub fn Tag.track(t: Tag) -> Option<u32> {
-    let s = t.get_string(.TrackNumber)?
+    let s = t.text(.TrackNumber)?
     audio_metadata.internal.parse_u32_opt(s)
 }
 
 /// Accessor: total track count.
 pub fn Tag.track_total(t: Tag) -> Option<u32> {
-    let s = t.get_string(.TrackTotal)?
+    let s = t.text(.TrackTotal)?
     audio_metadata.internal.parse_u32_opt(s)
 }
 
 /// Accessor: disc number.
 pub fn Tag.disc(t: Tag) -> Option<u32> {
-    let s = t.get_string(.DiscNumber)?
+    let s = t.text(.DiscNumber)?
     audio_metadata.internal.parse_u32_opt(s)
 }
 
 /// Accessor: total disc count.
 pub fn Tag.disc_total(t: Tag) -> Option<u32> {
-    let s = t.get_string(.DiscTotal)?
+    let s = t.text(.DiscTotal)?
     audio_metadata.internal.parse_u32_opt(s)
 }
 
 /// Accessor: recording date parsed as a Timestamp (falls back to Year if absent or unparseable).
 pub fn Tag.date(t: Tag) -> Option<Timestamp> {
-    if t.get_string(.RecordingDate) is .Some(raw) {
+    if t.text(.RecordingDate) is .Some(raw) {
         let parsed = try Timestamp.parse(raw, .Relaxed)
         if parsed is .Ok(.Some(ts)) {
             return .Some(ts)
         }
     }
-    let year_raw = t.get_string(.Year)?
+    let year_raw = t.text(.Year)?
     let parsed_year = try Timestamp.parse(year_raw, .Relaxed)
     match parsed_year {
         .Ok(opt) => opt
@@ -196,7 +200,7 @@ pub fn Tag.year(t: Tag) -> Option<u32> {
 /// Accessor: all parsed Popularimeter ratings.
 pub fn Tag.ratings(t: Tag) -> Vec<Popularimeter> {
     let out: Vec<Popularimeter> = []
-    let raw = t.get_strings(.Popularimeter)
+    let raw = t.texts(.Popularimeter)
     for i in 0..raw.len() {
         if Popularimeter.from_str(raw[i]) is .Some(p) {
             out.push(p)

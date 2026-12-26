@@ -60,7 +60,7 @@ test "write rejects legacy Musepack ID3 tags but permits removal" {
             let tag = Tag.new(kind)
             tag.push_text(.TrackTitle, "Title")
             let rejected = try tag.write(bytes)
-            assert rejected == .Err(Error.unsupported_tag())
+            assert rejected == .Err(Error.UnsupportedTag { file_type: .Mpc, tag_type: tag.tag_type })
             let stripped = read(kind.remove_from_bytes(bytes)?)?
             assert !stripped.has_tag(kind)
             assert stripped.has_tag(.Ape)

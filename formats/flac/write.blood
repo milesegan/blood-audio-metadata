@@ -1,7 +1,7 @@
 namespace audio_metadata
 
 priv fn put_block(mut out: std.bytes.Bytes, kind: u8, payload: [u8]) fails { Error } {
-    if payload.len() > 0xFF_FFFF { fail Error.too_much_data() }
+    if payload.len() > 0xFF_FFFF { fail Error.TooMuchData }
     out.push_byte(kind)
     out.push_u24_be(payload.len().to_u32())
     out.push_bytes(payload)
@@ -9,7 +9,7 @@ priv fn put_block(mut out: std.bytes.Bytes, kind: u8, payload: [u8]) fails { Err
 
 priv fn write_flac(data: [u8], t: Tag) -> Vec<u8> fails { Error } {
     let c = audio_metadata.internal.Cursor.at(data, after_id3(data, 0)?)
-    if !std.bytes.eq(c.read_slice(data, 4)?, b"fLaC") { fail Error.unknown_format() }
+    if !std.bytes.eq(c.read_slice(data, 4)?, b"fLaC") { fail Error.UnknownFormat }
     let out = std.bytes.Bytes.new()
     out.push_bytes(data[..c.pos])
     let vendor = "blood-audio-metadata"
@@ -20,7 +20,7 @@ priv fn write_flac(data: [u8], t: Tag) -> Vec<u8> fails { Error } {
         let kind = flags & 127
         let n = std.bytes.load_u24_be(c.read_slice(data, 3)?, 0)
         let payload = c.read_slice(data, n.to_u64())?
-        if first && (kind != 0 || n != 34) { fail Error.size_mismatch() }
+        if first && (kind != 0 || n != 34) { fail Error.SizeMismatch }
         first = false
         if kind == 4 {
             vendor = vendor_string(payload)?

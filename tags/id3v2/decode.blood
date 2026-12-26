@@ -2,10 +2,10 @@ namespace audio_metadata.id3v2
 
 priv fn verify_encoding(enc_byte: u8, version: Version) -> audio_metadata.TextEncoding fails { audio_metadata.Error } {
     if version is .V2 && enc_byte != 0 && enc_byte != 1 {
-        fail audio_metadata.Error.id3v2(.V2InvalidTextEncoding)
+        fail audio_metadata.Error.Id3v2 { kind: .V2InvalidTextEncoding }
     }
     let .Some(enc) = audio_metadata.TextEncoding.from_u8(enc_byte) else {
-        fail audio_metadata.Error.text_decode("Found invalid encoding")
+        fail audio_metadata.Error.InvalidText { message: "Found invalid encoding" }
     }
     enc
 }
@@ -193,7 +193,7 @@ priv fn decode_utf16_remainder(
     if all_zero {
         return ""
     }
-    fail audio_metadata.Error.text_decode("UTF-16 string missing a BOM")
+    fail audio_metadata.Error.InvalidText { message: "UTF-16 string missing a BOM" }
 }
 
 priv fn parse_apic(
@@ -212,7 +212,7 @@ priv fn parse_apic(
             .Some(.Jpeg)
         } else {
             let fmt_str = std.text.from_utf8_lossy(fmt)
-            fail audio_metadata.Error.id3v2(.BadPictureFormat { format: fmt_str })
+            fail audio_metadata.Error.Id3v2 { kind: .BadPictureFormat { format: fmt_str } }
         }
     } else {
         let mime_res = audio_metadata.internal.decode_text(
@@ -304,7 +304,7 @@ priv fn parse_ufid(
             if parse_mode is .BestAttempt {
                 ""
             } else {
-                fail audio_metadata.Error.id3v2(.MissingUfidOwner)
+                fail audio_metadata.Error.Id3v2 { kind: .MissingUfidOwner }
             }
         }
     }
@@ -379,7 +379,7 @@ priv fn parse_timestamp_frame(
     )?.content
     if !std.bytes.is_ascii(value) {
         if parse_mode is .Strict {
-            fail audio_metadata.Error.bad_timestamp("Timestamp contains non-ASCII characters")
+            fail audio_metadata.Error.BadTimestamp { message: "Timestamp contains non-ASCII characters" }
         }
         return .None
     }

@@ -87,9 +87,9 @@ test "mp4 ilst synthetic atoms: trkn, disk, gnre upgrade, cpil, rtng, freeform, 
     assert tag.disc() == .Some(2)
     assert tag.disc_total() == .Some(3)
     assert tag.genre() == .Some("Rock")
-    assert tag.get_string(.FlagCompilation) == .Some("1")
-    assert tag.get_string(.ParentalAdvisory) == .Some("1")
-    assert tag.get_string(.Isrc) == .Some("USRC17607839")
+    assert tag.text(.FlagCompilation) == .Some("1")
+    assert tag.text(.ParentalAdvisory) == .Some("1")
+    assert tag.text(.Isrc) == .Some("USRC17607839")
     assert tag.picture_count() == 1
     assert tag.pictures[0].mime_type == .Some(.Png)
 }
@@ -194,6 +194,6 @@ test "MP4 numeric fields keep their sign and value" {
         tag.push_text(.MovementNumber, "40000")
         let file = read(tag.write(source_bytes("m4a_codec_aac.m4a")?)?)?
         let .Some(found) = file.primary_tag() else { assert false; return }
-        assert found.get_string(.MovementNumber) == .Some("40000")
+        assert found.text(.MovementNumber) == .Some("40000")
     }
 }

@@ -71,7 +71,7 @@ pub fn read_vorbis_comments(
 
     let vendor_len = c.read_u32_le(data)?.to_u64()
     if vendor_len > c.remaining() {
-        fail audio_metadata.Error.size_mismatch()
+        fail audio_metadata.Error.SizeMismatch
     }
     audio_metadata.internal.check_alloc(vendor_len, options.max_allocation_size)?
     let vendor_slice = c.read_slice(data, vendor_len)?
@@ -89,7 +89,7 @@ pub fn read_vorbis_comments(
 
     let num_items = c.read_u32_le(data)?.to_u64()
     if num_items > (c.remaining() >> 2) {
-        fail audio_metadata.Error.size_mismatch()
+        fail audio_metadata.Error.SizeMismatch
     }
 
     let init_cap: u64 = if num_items > 256 { 256 } else { num_items }
@@ -102,13 +102,13 @@ pub fn read_vorbis_comments(
     for _ in 0..num_items {
         if c.remaining() < 4 {
             if parse_mode is .Strict {
-                fail audio_metadata.Error.size_mismatch()
+                fail audio_metadata.Error.SizeMismatch
             }
             break
         }
         let comment_len = c.read_u32_le(data)?.to_u64()
         if comment_len > c.remaining() {
-            fail audio_metadata.Error.size_mismatch()
+            fail audio_metadata.Error.SizeMismatch
         }
         audio_metadata.internal.check_alloc(comment_len, options.max_allocation_size)?
         let comment_bytes = c.read_slice(data, comment_len)?
@@ -116,7 +116,7 @@ pub fn read_vorbis_comments(
         let eq_pos = std.bytes.find_byte(comment_bytes, 0, comment_bytes.len(), '=')
         if eq_pos >= comment_bytes.len() {
             if parse_mode is .Strict {
-                fail audio_metadata.Error.decoding("OGG: Vorbis comment missing '=' separator")
+                fail audio_metadata.Error.FileDecoding { file_type: .None, description: "OGG: Vorbis comment missing '=' separator" }
             }
             continue
         }
@@ -156,7 +156,7 @@ pub fn read_vorbis_comments(
                 }
                 .Err(_) => {
                     if parse_mode is .Strict {
-                        fail audio_metadata.Error.not_a_picture()
+                        fail audio_metadata.Error.InvalidPicture
                     }
                 }
             }
@@ -169,7 +169,7 @@ pub fn read_vorbis_comments(
             let val_res = try audio_metadata.internal.utf8_decode(val_bytes)
             let .Ok(val_str) = val_res else {
                 if parse_mode is .Strict {
-                    fail audio_metadata.Error.text_decode("Expected a UTF-8 string")
+                    fail audio_metadata.Error.InvalidText { message: "Expected a UTF-8 string" }
                 }
                 continue
             }
@@ -232,7 +232,7 @@ pub fn read_vorbis_comments(
                 }
             }
         } else if parse_mode is .Strict {
-            fail audio_metadata.Error.decoding("OGG: Vorbis comments contain an invalid key")
+            fail audio_metadata.Error.FileDecoding { file_type: .None, description: "OGG: Vorbis comments contain an invalid key" }
         }
     }
 

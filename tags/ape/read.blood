@@ -71,7 +71,7 @@ pub fn read_header(
     // Bit 30 (0x4000_0000) in APEv2 flags means the tag has NO footer.
     let has_footer = footer || (flags & 0x4000_0000) == 0
     if has_footer && raw_size < 32 {
-        fail audio_metadata.Error.file_decoding(.Ape, "APE tag has an invalid size (< 32)")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "APE tag has an invalid size (< 32)" }
     }
 
     if footer {
@@ -80,7 +80,7 @@ pub fn read_header(
         // Start of items is `footer_start - (raw_size - 32)` = `c.pos - 24 - (raw_size - 32)` = `c.pos - (raw_size - 8)`.
         let back = (raw_size - 8).to_u64()
         if back > c.pos {
-            fail audio_metadata.Error.file_decoding(.Ape, "APE tag has an invalid size (> position)")
+            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "APE tag has an invalid size (> position)" }
         }
         c.seek(c.pos - back)?
     } else {
@@ -96,7 +96,7 @@ pub fn read_header(
         raw_size
     }
     if total_size.to_u64() > data.len() {
-        fail audio_metadata.Error.file_decoding(.Ape, "APE tag has an invalid size (> file size)")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "APE tag has an invalid size (> file size)" }
     }
 
     let items_size = if has_footer { raw_size - 32 } else { raw_size }
@@ -135,20 +135,20 @@ priv fn read_tag_with_header(
             key_bytes.push_byte(ch)
         }
         if !found_nul {
-            fail audio_metadata.Error.file_decoding(.Ape, "APE tag item key is not NUL-terminated or exceeds 255 bytes")
+            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "APE tag item key is not NUL-terminated or exceeds 255 bytes" }
         }
         if value_size > remaining || value_size > c.remaining() {
-            fail audio_metadata.Error.size_mismatch()
+            fail audio_metadata.Error.SizeMismatch
         }
 
         let key = try {
             audio_metadata.internal.utf8_decode(key_bytes.view_of())?
         } catch {
-            audio_metadata.Error { .. } => fail audio_metadata.Error.file_decoding(.Ape, "APE tag item contains a non UTF-8 key")
+            _ => fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "APE tag item contains a non UTF-8 key" }
         }
 
         if is_illegal_ape_key(key) {
-            fail audio_metadata.Error.file_decoding(.Ape, "APE tag item contains an illegal key")
+            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "APE tag item contains an illegal key" }
         }
 
         if audio_metadata.is_ape_picture_key(key) && !options.cover_art {
@@ -175,7 +175,7 @@ priv fn read_tag_with_header(
                 let txt = try {
                     audio_metadata.internal.utf8_decode(val_slice)?
                 } catch {
-                    audio_metadata.Error { .. } => fail audio_metadata.Error.file_decoding(.Ape, "Failed to convert text item into a UTF-8 string")
+                    _ => fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "Failed to convert text item into a UTF-8 string" }
                 }
                 .Text { value: txt }
             }
@@ -184,11 +184,11 @@ priv fn read_tag_with_header(
                 let loc = try {
                     audio_metadata.internal.utf8_decode(val_slice)?
                 } catch {
-                    audio_metadata.Error { .. } => fail audio_metadata.Error.file_decoding(.Ape, "Failed to convert locator item into a UTF-8 string")
+                    _ => fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "Failed to convert locator item into a UTF-8 string" }
                 }
                 .Locator { value: loc }
             }
-            _ => fail audio_metadata.Error.file_decoding(.Ape, "APE tag item contains an invalid item type")
+            _ => fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "APE tag item contains an invalid item type" }
         }
 
         let normalized = audio_metadata.internal.ascii_to_lower(key)

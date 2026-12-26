@@ -47,7 +47,7 @@ pub fn read_speex(data: [u8], options: audio_metadata.ReadOptions) -> SpeexFile 
 
     let id_pkt = packets[0].view_of()
     if id_pkt.len() < 80 || !std.bytes.eq(id_pkt[0..8], b"Speex   ") {
-        fail audio_metadata.Error.file_decoding(.Speex, "Invalid Speex header packet")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Speex), description: "Invalid Speex header packet" }
     }
 
     let tag: Option<VorbisComments> = .None
@@ -61,13 +61,13 @@ pub fn read_speex(data: [u8], options: audio_metadata.ReadOptions) -> SpeexFile 
     if options.properties {
         let version = std.bytes.load_u32_le(id_pkt, 28)
         if version > 1 {
-            fail audio_metadata.Error.file_decoding(.Speex, "Unknown Speex stream version")
+            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Speex), description: "Unknown Speex stream version" }
         }
         let sample_rate = std.bytes.load_u32_le(id_pkt, 36)
         let mode = std.bytes.load_u32_le(id_pkt, 40)
         let channels = std.bytes.load_u32_le(id_pkt, 48)
         if channels != 1 && channels != 2 {
-            fail audio_metadata.Error.file_decoding(.Speex, "Found invalid channel count, must be mono or stereo")
+            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Speex), description: "Found invalid channel count, must be mono or stereo" }
         }
         let nominal_bitrate = std.bytes.load_i32_le(id_pkt, 52)
         let vbr = std.bytes.load_u32_le(id_pkt, 60) == 1

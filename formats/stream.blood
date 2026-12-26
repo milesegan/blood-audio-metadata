@@ -48,7 +48,7 @@ priv fn write_stream(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error 
     if t.tag_type == .Ape { end -= audio_metadata.internal.find_lyrics3v2_size(data, end) }
     let tail = end
     if t.tag_type == .Ape { end = before_trailing_ape(data, tail)? }
-    if end <= c.pos { fail Error.size_mismatch() }
+    if end <= c.pos { fail Error.SizeMismatch }
     out.push_bytes(data[c.pos..end])
     if t.tag_type == .Ape { put_ape(mut out, t)? }
     out.push_bytes(data[tail..])

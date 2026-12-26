@@ -89,7 +89,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
     // Verify "MAC " header
     let mac = c.read_slice(data, 4)?
     if !std.bytes.eq(mac, b"MAC ") {
-        fail audio_metadata.Error.file_decoding(.Ape, "File missing \"MAC \" header")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "File missing \"MAC \" header" }
     }
     let after_mac = c.pos
 
@@ -177,14 +177,14 @@ priv fn parse_ape_properties(
 
     if channels_u16 == 0 || channels_u16 > 32 {
         if parse_mode is .Strict {
-            fail audio_metadata.Error.file_decoding(.Ape, "File has an invalid channel count (must be 1..=32)")
+            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "File has an invalid channel count (must be 1..=32)" }
         }
         return props
     }
     props.channels = channels_u16.to_u8()
     if total_frames == 0 {
         if parse_mode is .Strict {
-            fail audio_metadata.Error.file_decoding(.Ape, "File contains no frames")
+            fail audio_metadata.Error.FileDecoding { file_type: .Some(.Ape), description: "File contains no frames" }
         }
         return props
     }

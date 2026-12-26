@@ -146,14 +146,14 @@ priv fn parse_data_subatoms(
         }
         if !is_data {
             if parse_mode is .Strict {
-                fail audio_metadata.Error.bad_atom("Expected atom \"data\" to follow name")
+                fail audio_metadata.Error.BadAtom { message: "Expected atom \"data\" to follow name" }
             }
             c.pos = sub_end
             continue
         }
         if sub_end - c.pos < 8 {
             if parse_mode is .Strict {
-                fail audio_metadata.Error.bad_atom("Data atom is too small")
+                fail audio_metadata.Error.BadAtom { message: "Data atom is too small" }
             }
             c.pos = sub_end
             break
@@ -161,7 +161,7 @@ priv fn parse_data_subatoms(
         let type_set = c.read_u8(data)?
         if type_set != WELL_KNOWN_TYPE_SET {
             if parse_mode is .Strict {
-                fail audio_metadata.Error.bad_atom("Unknown type set in data atom")
+                fail audio_metadata.Error.BadAtom { message: "Unknown type set in data atom" }
             }
             c.pos = sub_end
             continue
@@ -201,7 +201,7 @@ priv fn parse_covr(
             .Bmp => .Some(.Bmp)
             _ => {
                 if parse_mode is .Strict {
-                    fail audio_metadata.Error.bad_atom("\"covr\" atom has an unknown type")
+                    fail audio_metadata.Error.BadAtom { message: "\"covr\" atom has an unknown type" }
                 }
                 continue
             }
@@ -226,38 +226,38 @@ priv fn interpret_atom_data(dt: DataType, content: [u8]) -> AtomData fails { aud
         .BeSignedInteger => .SignedInteger { value: parse_be_signed_int(content)? }
         .Signed8BitInteger => {
             if content.len() != 1 {
-                fail audio_metadata.Error.bad_atom("Unexpected atom size for signed 8-bit integer")
+                fail audio_metadata.Error.BadAtom { message: "Unexpected atom size for signed 8-bit integer" }
             }
             .SignedInteger { value: content[0].to_i8().to_i32() }
         }
         .Be16BitSignedInteger => {
             if content.len() != 2 {
-                fail audio_metadata.Error.bad_atom("Unexpected atom size for BE 16-bit signed integer")
+                fail audio_metadata.Error.BadAtom { message: "Unexpected atom size for BE 16-bit signed integer" }
             }
             .SignedInteger { value: std.bytes.load_i16_be(content, 0).to_i32() }
         }
         .Be32BitSignedInteger => {
             if content.len() != 4 {
-                fail audio_metadata.Error.bad_atom("Unexpected atom size for BE 32-bit signed integer")
+                fail audio_metadata.Error.BadAtom { message: "Unexpected atom size for BE 32-bit signed integer" }
             }
             .SignedInteger { value: std.bytes.load_i32_be(content, 0) }
         }
         .BeUnsignedInteger => .UnsignedInteger { value: parse_be_unsigned_int(content)? }
         .Unsigned8BitInteger => {
             if content.len() != 1 {
-                fail audio_metadata.Error.bad_atom("Unexpected atom size for unsigned 8-bit integer")
+                fail audio_metadata.Error.BadAtom { message: "Unexpected atom size for unsigned 8-bit integer" }
             }
             .UnsignedInteger { value: content[0].to_u32() }
         }
         .Be16BitUnsignedInteger => {
             if content.len() != 2 {
-                fail audio_metadata.Error.bad_atom("Unexpected atom size for BE 16-bit unsigned integer")
+                fail audio_metadata.Error.BadAtom { message: "Unexpected atom size for BE 16-bit unsigned integer" }
             }
             .UnsignedInteger { value: std.bytes.load_u16_be(content, 0).to_u32() }
         }
         .Be32BitUnsignedInteger => {
             if content.len() != 4 {
-                fail audio_metadata.Error.bad_atom("Unexpected atom size for BE 32-bit unsigned integer")
+                fail audio_metadata.Error.BadAtom { message: "Unexpected atom size for BE 32-bit unsigned integer" }
             }
             .UnsignedInteger { value: std.bytes.load_u32_be(content, 0) }
         }
@@ -271,7 +271,7 @@ priv fn parse_be_unsigned_int(bytes: [u8]) -> u32 fails { audio_metadata.Error }
         2 => std.bytes.load_u16_be(bytes, 0).to_u32()
         3 => std.bytes.load_u24_be(bytes, 0)
         4 => std.bytes.load_u32_be(bytes, 0)
-        _ => fail audio_metadata.Error.bad_atom("Unexpected atom size for BE unsigned integer")
+        _ => fail audio_metadata.Error.BadAtom { message: "Unexpected atom size for BE unsigned integer" }
     }
 }
 
@@ -281,6 +281,6 @@ priv fn parse_be_signed_int(bytes: [u8]) -> i32 fails { audio_metadata.Error } {
         2 => std.bytes.load_i16_be(bytes, 0).to_i32()
         3 => std.bytes.load_i24_be(bytes, 0)
         4 => std.bytes.load_i32_be(bytes, 0)
-        _ => fail audio_metadata.Error.bad_atom("Unexpected atom size for BE signed integer")
+        _ => fail audio_metadata.Error.BadAtom { message: "Unexpected atom size for BE signed integer" }
     }
 }

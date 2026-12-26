@@ -24,14 +24,14 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
     // Verify first atom is `ftyp`
     let first_opt = read_atom_info(mut c, data, data.len(), parse_mode)?
     let .Some(ftyp_atom) = first_opt else {
-        fail audio_metadata.Error.file_decoding(.Mp4, "File does not start with an ftyp atom")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mp4), description: "File does not start with an ftyp atom" }
     }
     let is_ftyp = match ftyp_atom.ident {
         .Fourcc { bytes } => std.bytes.eq(bytes, b"ftyp")
         _ => false
     }
     if !is_ftyp {
-        fail audio_metadata.Error.file_decoding(.Mp4, "File does not start with an ftyp atom")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mp4), description: "File does not start with an ftyp atom" }
     }
     let ftyp_brand = if ftyp_atom.end() - c.pos >= 4 {
         let brand_slice = c.read_slice(data, 4)?
@@ -62,7 +62,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions) -> File fails { aud
     }
 
     let .Some(moov) = moov_opt else {
-        fail audio_metadata.Error.file_decoding(.Mp4, "No \"moov\" atom found")
+        fail audio_metadata.Error.FileDecoding { file_type: .Some(.Mp4), description: "No \"moov\" atom found" }
     }
 
     // Parse children of `moov`: `trak` (for properties) and `udta` (for `ilst` tags)

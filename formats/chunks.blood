@@ -15,19 +15,19 @@ priv fn write_chunks(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error 
     let pos: u64 = 12
     let size = if wav { std.bytes.load_u32_le(data, 4) } else { std.bytes.load_u32_be(data, 4) }
     let end = size.to_u64() + 8
-    if end < 12 || end > data.len() { fail Error.size_mismatch() }
+    if end < 12 || end > data.len() { fail Error.SizeMismatch }
     while pos < end {
-        if end - pos < 8 { fail Error.size_mismatch() }
+        if end - pos < 8 { fail Error.SizeMismatch }
         let id = data[pos..pos + 4]
         let n = if wav { std.bytes.load_u32_le(data, pos + 4) } else { std.bytes.load_u32_be(data, pos + 4) }
         let next = pos + 8 + n.to_u64() + (n % 2).to_u64()
-        if next > end { fail Error.size_mismatch() }
+        if next > end { fail Error.SizeMismatch }
         let replace = match t.tag_type {
             .Id3v2 => std.bytes.eq(id, b"ID3 ") || std.bytes.eq(id, b"id3 ")
             .RiffInfo => std.bytes.eq(id, b"LIST") && n >= 4 && std.bytes.eq(data[pos + 8..pos + 12], b"INFO")
             .AiffText => std.bytes.eq(id, b"NAME") || std.bytes.eq(id, b"AUTH") || std.bytes.eq(id, b"(c) ")
                 || std.bytes.eq(id, b"ANNO") || std.bytes.eq(id, b"COMT")
-            _ => fail Error.unsupported_tag()
+            _ => fail Error.UnsupportedContent
         }
         if !replace { body.push_bytes(data[pos..next]) }
         pos = next
@@ -42,7 +42,7 @@ priv fn write_chunks(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error 
             }
             .RiffInfo => put_riff_info(mut body, t)?
             .AiffText => put_aiff_text(mut body, t)?
-            _ => fail Error.unsupported_tag()
+            _ => fail Error.UnsupportedContent
         }
     }
     let out = std.bytes.Bytes.new()

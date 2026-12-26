@@ -87,7 +87,7 @@ pub fn Timestamp.from_str(s: str) -> Timestamp fails { Error } {
     let parsed = Timestamp.parse(s, .BestAttempt)?
     match parsed {
         .Some(ts) => ts
-        .None => fail Error.bad_timestamp("Timestamp frame is empty")
+        .None => fail Error.BadTimestamp { message: "Timestamp frame is empty" }
     }
 }
 
@@ -100,14 +100,14 @@ pub fn Timestamp.parse(input: [u8], parse_mode: ReadMode) -> Option<Timestamp> f
     }
     if pos >= input.len() {
         if parse_mode is .Strict {
-            fail Error.bad_timestamp("Timestamp frame is empty")
+            fail Error.BadTimestamp { message: "Timestamp frame is empty" }
         }
         return .None
     }
 
     let rem = input.len() - pos
     if parse_mode is .Strict && rem > TIMESTAMP_MAX_LENGTH {
-        fail Error.bad_timestamp("Timestamp exceeds maximum length (19 bytes)")
+        fail Error.BadTimestamp { message: "Timestamp exceeds maximum length (19 bytes)" }
     }
     let take_len = if rem > TIMESTAMP_MAX_LENGTH { TIMESTAMP_MAX_LENGTH } else { rem }
     let slice = input[pos..pos + take_len]
@@ -124,10 +124,10 @@ pub fn Timestamp.parse(input: [u8], parse_mode: ReadMode) -> Option<Timestamp> f
     let at: u64 = 0
     let yr_res = parse_ts_segment(slice, mut at, 4, .None, parse_mode)?
     if yr_res.1 != 4 {
-        fail Error.bad_timestamp("Encountered an invalid year length (should be 4 digits)")
+        fail Error.BadTimestamp { message: "Encountered an invalid year length (should be 4 digits)" }
     }
     let .Some(year) = Year.check(yr_res.0) else {
-        fail Error.bad_timestamp("Timestamp year exceeds 9999")
+        fail Error.BadTimestamp { message: "Timestamp year exceeds 9999" }
     }
 
     let ts = Timestamp { year }
@@ -159,7 +159,7 @@ pub fn Timestamp.parse(input: [u8], parse_mode: ReadMode) -> Option<Timestamp> f
 
     if parse_mode is .Strict {
         if at != slice.len() {
-            fail Error.bad_timestamp("Unexpected trailing timestamp data")
+            fail Error.BadTimestamp { message: "Unexpected trailing timestamp data" }
         }
         ts.verify()?
     }
@@ -180,7 +180,7 @@ priv fn parse_ts_segment(
         let byte = content[at]
         if byte != expected {
             if parse_mode is .Strict {
-                fail Error.bad_timestamp("Expected a separator")
+                fail Error.BadTimestamp { message: "Expected a separator" }
             }
             return (0, 0)
         }
@@ -188,7 +188,7 @@ priv fn parse_ts_segment(
     }
     if content.len() - at < size {
         if parse_mode is .Strict {
-            fail Error.bad_timestamp("Timestamp segment is too short")
+            fail Error.BadTimestamp { message: "Timestamp segment is too short" }
         }
         // In non-strict mode, allow single-digit segments followed by end-of-input if size == 2
         if size == 2 && content.len() - at == 1 && audio_metadata.internal.is_ascii_digit(content[at]) && sep.is_some() {
@@ -205,7 +205,7 @@ priv fn parse_ts_segment(
         let ch = content[at + i]
         if ch == ' ' {
             if parse_mode is .Strict {
-                fail Error.bad_timestamp("Timestamp contains spaces")
+                fail Error.BadTimestamp { message: "Timestamp contains spaces" }
             }
             count += 1
             continue
@@ -214,7 +214,7 @@ priv fn parse_ts_segment(
             if sep.is_some() && (ch == '-' || ch == 'T' || ch == ':') && !(parse_mode is .Strict) {
                 break
             }
-            fail Error.bad_timestamp("Timestamp segment contains non-digit characters")
+            fail Error.BadTimestamp { message: "Timestamp segment contains non-digit characters" }
         }
         let cur = num ?? 0
         num = .Some(cur * 10 + (ch - '0').to_u16())
@@ -231,26 +231,26 @@ priv fn parse_ts_segment(
 /// Verify value bounds and hierarchical consistency between optional Timestamp fields.
 pub fn Timestamp.verify(ts: Timestamp) fails { Error } {
     if ts.month is .Some(m) && std.time.Month.check(m).is_none() {
-        fail Error.bad_timestamp("Timestamp month out of range (1..=12)")
+        fail Error.BadTimestamp { message: "Timestamp month out of range (1..=12)" }
     }
     if ts.day is .Some(d) {
         if std.time.Day.check(d).is_none() || ts.to_std_date().is_none() {
-            fail Error.bad_timestamp("Timestamp day invalid")
+            fail Error.BadTimestamp { message: "Timestamp day invalid" }
         }
     }
     if ts.hour is .Some(h) {
         if ts.day.is_none() || std.time.Hour.check(h).is_none() {
-            fail Error.bad_timestamp("Timestamp hour invalid")
+            fail Error.BadTimestamp { message: "Timestamp hour invalid" }
         }
     }
     if ts.minute is .Some(min) {
         if ts.hour.is_none() || std.time.Minute.check(min).is_none() {
-            fail Error.bad_timestamp("Timestamp minute invalid")
+            fail Error.BadTimestamp { message: "Timestamp minute invalid" }
         }
     }
     if ts.second is .Some(sec) {
         if ts.minute.is_none() || std.time.Second.check(sec).is_none() {
-            fail Error.bad_timestamp("Timestamp second invalid")
+            fail Error.BadTimestamp { message: "Timestamp second invalid" }
         }
     }
 }

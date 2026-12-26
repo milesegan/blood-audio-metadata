@@ -14,7 +14,7 @@ test "flac full_test tags and exact properties" {
         let .Some(tag) = f.primary_tag() else { assert false; return }
         assert tag.tag_type == .VorbisComments
         assert tag.artist() == .Some("Foo artist")
-        assert tag.get_string(.EncoderSoftware) == .Some("Lavf58.76.100")
+        assert tag.text(.EncoderSoftware) == .Some("Lavf58.76.100")
         assert tag.item_count() == 2
 
         // Also verify content-based detection (no extension)
@@ -100,11 +100,11 @@ test "write comments to flac" {
 
 test "write rejects legacy ID3 on FLAC but permits removal" {
     provide { std.sys.Host } {
-        let data = load_bytes("tests/assets/flac_with_id3v2.flac")?
+        let data = std.sys.Fs.read("tests/assets/flac_with_id3v2.flac")?
         let tag = Tag.new(.Id3v2)
         tag.push_text(.TrackTitle, "Title")
         let rejected = try tag.write(data)
-        assert rejected == .Err(Error.unsupported_tag())
+        assert rejected == .Err(Error.UnsupportedTag { file_type: .Flac, tag_type: tag.tag_type })
         let stripped = TagType.Id3v2.remove_from_bytes(data)?
         assert std.bytes.eq(stripped.view_of()[..4], b"fLaC")
         let file = read(stripped)?

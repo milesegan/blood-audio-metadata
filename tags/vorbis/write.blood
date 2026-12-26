@@ -27,7 +27,7 @@ priv fn vendor_string(data: [u8]) -> str fails { Error } {
 
 priv fn put_comment(mut out: std.bytes.Bytes, key: str, value: str) fails { Error } {
     if !audio_metadata.ogg.valid_vorbis_comments_key(std.bytes.of_str(key)) {
-        fail Error.text_decode("Invalid comment key")
+        fail Error.InvalidText { message: "Invalid comment key" }
     }
     out.push_u32_le(checked_size(key.len() + 1 + value.len())?)
     out.push_str(key)
@@ -41,10 +41,10 @@ priv fn put_comments(mut out: std.bytes.Bytes, t: Tag, vendor: str, ogg: bool) f
     let count = if ogg { t.len() } else { t.item_count() }
     out.push_u32_le(checked_size(count)?)
     for item in t.items {
-        let .Some(key) = item.item_key.map_key(.VorbisComments) else { fail Error.unsupported_tag() }
+        let .Some(key) = item.item_key.map_key(.VorbisComments) else { fail Error.UnsupportedContent }
         let value = text_value(item)?
         if item.item_key == .Popularimeter {
-            let .Some(p) = Popularimeter.from_str(value) else { fail Error.text_decode("Invalid rating") }
+            let .Some(p) = Popularimeter.from_str(value) else { fail Error.InvalidText { message: "Invalid rating" } }
             if p.email is .Some(email) { key.push(":$email") }
             value = std.text.show(rating_byte(p, .VorbisComments))
         }

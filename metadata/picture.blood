@@ -201,14 +201,14 @@ pub struct PictureInformation {
 
 pub fn PictureInformation.from_png(data: [u8]) -> PictureInformation fails { Error } {
     if data.len() < 26 {
-        fail Error.not_a_picture()
+        fail Error.InvalidPicture
     }
     if !(data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G'
         && data[4] == 0x0D && data[5] == 0x0A && data[6] == 0x1A && data[7] == 0x0A) {
-        fail Error.not_a_picture()
+        fail Error.InvalidPicture
     }
     if !(data[12] == 'I' && data[13] == 'H' && data[14] == 'D' && data[15] == 'R') {
-        fail Error.not_a_picture()
+        fail Error.InvalidPicture
     }
     let width = std.bytes.load_u32_be(data, 16)
     let height = std.bytes.load_u32_be(data, 20)
@@ -242,16 +242,16 @@ pub fn PictureInformation.from_png(data: [u8]) -> PictureInformation fails { Err
 
 pub fn PictureInformation.from_jpeg(data: [u8]) -> PictureInformation fails { Error } {
     if data.len() < 4 {
-        fail Error.not_a_picture()
+        fail Error.InvalidPicture
     }
     if !(data[0] == 0xFF && data[1] == 0xD8) {
-        fail Error.not_a_picture()
+        fail Error.InvalidPicture
     }
     let pos: u64 = 2
     while pos < data.len() {
         // Skip fill 0xFF bytes; every marker begins with 0xFF
         if data[pos] != 0xFF {
-            fail Error.not_a_picture()
+            fail Error.InvalidPicture
         }
         while pos < data.len() && data[pos] == 0xFF {
             pos += 1
@@ -277,12 +277,12 @@ pub fn PictureInformation.from_jpeg(data: [u8]) -> PictureInformation fails { Er
         }
         let slen = std.bytes.load_u16_be(data, pos).to_u64()
         if slen < 2 || slen - 2 > data.len() - (pos + 2) {
-            fail Error.not_a_picture()
+            fail Error.InvalidPicture
         }
         let seg_start = pos + 2
         if marker == 0xC0 || marker == 0xC2 {
             if slen < 8 {
-                fail Error.not_a_picture()
+                fail Error.InvalidPicture
             }
             let precision = data[seg_start].to_u32()
             let height = std.bytes.load_u16_be(data, seg_start + 1).to_u32()
@@ -297,13 +297,13 @@ pub fn PictureInformation.from_jpeg(data: [u8]) -> PictureInformation fails { Er
         }
         pos = seg_start + (slen - 2)
     }
-    fail Error.not_a_picture()
+    fail Error.InvalidPicture
 }
 
 pub fn PictureInformation.from_picture(pic: Picture) -> PictureInformation fails { Error } {
     let data = pic.data.view_of()
     if data.len() < 8 {
-        fail Error.not_a_picture()
+        fail Error.InvalidPicture
     }
     if data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G' {
         return PictureInformation.from_png(data) ?? PictureInformation {}
@@ -325,7 +325,7 @@ pub struct Picture {
 
 pub fn Picture.mimetype_from_bin(bytes: [u8]) -> MimeType fails { Error } {
     if bytes.len() < 8 {
-        fail Error.not_a_picture()
+        fail Error.InvalidPicture
     }
     if bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G'
         && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A {
@@ -345,7 +345,7 @@ pub fn Picture.mimetype_from_bin(bytes: [u8]) -> MimeType fails { Error } {
         || (bytes[0] == 'M' && bytes[1] == 'M' && bytes[2] == 0 && bytes[3] == '*') {
         return .Tiff
     }
-    fail Error.not_a_picture()
+    fail Error.InvalidPicture
 }
 
 /// Parse a Picture and its PictureInformation from FLAC METADATA_BLOCK_PICTURE bytes.
@@ -355,7 +355,7 @@ pub fn Picture.from_flac_bytes(bytes: [u8], encoded: bool, parse_mode: ReadMode)
         let decoded = try {
             std.enc.base64_decode_vec_with(bytes, .Standard, .Lenient)?
         } catch {
-            std.Malformed { .. } => fail Error.not_a_picture()
+            std.Malformed { .. } => fail Error.InvalidPicture
         }
         return parse_flac_picture_inner(decoded.view_of(), parse_mode)?
     }
@@ -365,27 +365,27 @@ pub fn Picture.from_flac_bytes(bytes: [u8], encoded: bool, parse_mode: ReadMode)
 priv fn parse_flac_picture_inner(content: [u8], parse_mode: ReadMode) -> (Picture, PictureInformation) fails { Error } {
     let size = content.len()
     if size < 32 {
-        fail Error.not_a_picture()
+        fail Error.InvalidPicture
     }
     let c = audio_metadata.internal.Cursor.new(content)
     let pic_ty = c.read_u32_be(content)?
     size -= 4
 
     if pic_ty > 255 && parse_mode is .Strict {
-        fail Error.not_a_picture()
+        fail Error.InvalidPicture
     }
 
     let mime_len = c.read_u32_be(content)?.to_u64()
     size -= 4
     if mime_len > size {
-        fail Error.size_mismatch()
+        fail Error.SizeMismatch
     }
     let mime_slice = c.read_slice(content, mime_len)?
     let mime_type_str = audio_metadata.internal.utf8_decode(mime_slice)?
     size -= mime_len
 
     if size < 4 {
-        fail Error.not_a_picture()
+        fail Error.InvalidPicture
     }
     let desc_len = c.read_u32_be(content)?.to_u64()
     size -= 4
@@ -393,7 +393,7 @@ priv fn parse_flac_picture_inner(content: [u8], parse_mode: ReadMode) -> (Pictur
     let description: Option<str> = .None
     if desc_len > 0 {
         if desc_len > size {
-            fail Error.size_mismatch()
+            fail Error.SizeMismatch
         }
         let desc_slice = c.read_slice(content, desc_len)?
         let parsed_desc = try audio_metadata.internal.utf8_decode(desc_slice)
@@ -409,7 +409,7 @@ priv fn parse_flac_picture_inner(content: [u8], parse_mode: ReadMode) -> (Pictur
     }
 
     if size < 20 {
-        fail Error.not_a_picture()
+        fail Error.InvalidPicture
     }
     let width = c.read_u32_be(content)?
     let height = c.read_u32_be(content)?
@@ -419,7 +419,7 @@ priv fn parse_flac_picture_inner(content: [u8], parse_mode: ReadMode) -> (Pictur
     size -= 20
 
     if data_len > size {
-        fail Error.not_a_picture()
+        fail Error.InvalidPicture
     }
     let pic_data = c.read_vec(content, data_len)?
     let mime_type: Option<MimeType> = if mime_type_str.is_empty() {
@@ -446,7 +446,7 @@ priv fn parse_flac_picture_inner(content: [u8], parse_mode: ReadMode) -> (Pictur
 /// Parse a Picture from an APEv2 binary picture item value.
 pub fn Picture.from_ape_bytes(key: str, bytes: [u8]) -> Picture fails { Error } {
     if bytes.is_empty() {
-        fail Error.not_a_picture()
+        fail Error.InvalidPicture
     }
     let pic_type = PictureType.from_ape_key(key)
     let pos: u64 = 0
@@ -465,7 +465,7 @@ pub fn Picture.from_ape_bytes(key: str, bytes: [u8]) -> Picture fails { Error } 
         .Some(audio_metadata.internal.latin1_decode(desc_bytes.view_of()))
     }
     if pos + 8 > bytes.len() {
-        fail Error.not_a_picture()
+        fail Error.InvalidPicture
     }
     let mime_type = Picture.mimetype_from_bin(bytes[pos..pos + 8])?
     let data = audio_metadata.internal.slice_to_vec(bytes[pos..])

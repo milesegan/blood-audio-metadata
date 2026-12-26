@@ -1,15 +1,11 @@
 namespace audio_metadata
 
-priv fn read_fixture(rel_path: str) -> AudioFile needs { std.sys.Fs } fails { Error } {
+priv fn read_fixture(rel_path: str) -> AudioFile needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     open("tests/assets/$rel_path")?
 }
 
-priv fn read_fixture_by_content(rel_path: str) -> AudioFile needs { std.sys.Fs } fails { Error } {
-    let bytes = try {
-        std.sys.Fs.read("tests/assets/$rel_path")?
-    } catch {
-        std.sys.IoError { .. } => fail Error.io("read failed")
-    }
+priv fn read_fixture_by_content(rel_path: str) -> AudioFile needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let bytes = std.sys.Fs.read("tests/assets/$rel_path")?
     read(bytes.view_of())?
 }
 
@@ -37,11 +33,11 @@ priv fn parse_frames(frames: [u8]) -> audio_metadata.id3v2.Tag fails { Error } {
     audio_metadata.id3v2.parse(mut c, raw.view_of(), hdr, ReadOptions {})?
 }
 
-priv fn source_bytes(name: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
-    load_bytes("tests/assets/minimal/$name")?
+priv fn source_bytes(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.read("tests/assets/minimal/$name")?
 }
 
-priv fn check_replace(name: str, kind: TagType) needs { std.sys.Fs } fails { Error } {
+priv fn check_replace(name: str, kind: TagType) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let data = source_bytes(name)?
     let before = read(data)?
     let tag = Tag.new(kind)

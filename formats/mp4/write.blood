@@ -31,11 +31,11 @@ priv fn rewrite_children(data: [u8], level: u64, ilst: [u8]) -> Vec<u8> fails { 
         let id = atom.ident.to_key_str()
         if level == 2 && id == "hdlr" {
             if end - c.pos < 12 || !std.bytes.eq(data[c.pos + 8..c.pos + 12], b"mdir") {
-                fail Error.bad_atom("Cannot rewrite a non-iTunes metadata handler")
+                fail Error.BadAtom { message: "Cannot rewrite a non-iTunes metadata handler" }
             }
         }
         if id == path[level] {
-            if found { fail Error.bad_atom("Duplicate metadata container") }
+            if found { fail Error.BadAtom { message: "Duplicate metadata container" } }
             found = true
             if level < 2 {
                 put_atom(mut out, path[level], rewrite_children(data[c.pos..end], level + 1, ilst)?)?
@@ -67,15 +67,15 @@ priv fn adjust_offsets(mut data: [u8], depth: u64, old_end: u64, new_end: u64) f
         if depth < 4 && id == path[depth] {
             adjust_offsets(mut data[c.pos..end], depth + 1, old_end, new_end)?
         } else if depth == 4 && (id == "stco" || id == "co64") {
-            if end - c.pos < 8 { fail Error.size_mismatch() }
+            if end - c.pos < 8 { fail Error.SizeMismatch }
             let count = std.bytes.load_u32_be(data, c.pos + 4).to_u64()
             let width: u64 = if id == "stco" { 4 } else { 8 }
             let pos = c.pos + 8
-            if count * width > end - pos { fail Error.size_mismatch() }
+            if count * width > end - pos { fail Error.SizeMismatch }
             for _ in 0..count {
                 let offset = if width == 4 { std.bytes.load_u32_be(data, pos).to_u64() } else { std.bytes.load_u64_be(data, pos) }
                 if offset >= old_end {
-                    if offset - old_end > std.u64.MAX - new_end { fail Error.too_much_data() }
+                    if offset - old_end > std.u64.MAX - new_end { fail Error.TooMuchData }
                     let shifted = offset - old_end + new_end
                     if width == 4 { std.bytes.store_u32_be_slice(mut data, pos, checked_size(shifted)?) }
                     else { std.bytes.store_u64_be_slice(mut data, pos, shifted) }
@@ -92,14 +92,14 @@ priv fn write_mp4(data: [u8], t: Tag) -> Vec<u8> fails { Error } {
     let movie: Option<audio_metadata.mp4.AtomInfo> = .None
     while audio_metadata.mp4.read_atom_info(mut c, data, data.len(), .Strict)? is .Some(atom) {
         let id = atom.ident.to_key_str()
-        if id == "moof" || id == "sidx" { fail Error.bad_atom("Fragmented MP4 editing is unsupported") }
+        if id == "moof" || id == "sidx" { fail Error.BadAtom { message: "Fragmented MP4 editing is unsupported" } }
         if id == "moov" {
-            if movie.is_some() { fail Error.bad_atom("Duplicate moov") }
+            if movie.is_some() { fail Error.BadAtom { message: "Duplicate moov" } }
             movie = .Some(atom.clone())
         }
         c.seek(atom.end())?
     }
-    let .Some(moov) = movie else { fail Error.bad_atom("Missing moov") }
+    let .Some(moov) = movie else { fail Error.BadAtom { message: "Missing moov" } }
     let payload = data[moov.start + moov.header_size()..moov.end()]
     let body = rewrite_children(payload, 0, encode_ilst(t)?)?
     let new_end = moov.start + 8 + body.len()

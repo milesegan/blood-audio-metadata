@@ -11,16 +11,16 @@ pub enum Value {
     Binary { value: Vec<u8> }
 }
 
-pub fn Value.text(v: Value) -> Option<str> {
+pub fn Value.text(v: view Value) -> Option<view str> from { v } {
     match v {
-        .Text { value } => .Some(value.clone())
+        .Text { value } => .Some(value)
         _ => .None
     }
 }
 
-pub fn Value.locator(v: Value) -> Option<str> {
+pub fn Value.locator(v: view Value) -> Option<view str> from { v } {
     match v {
-        .Locator { value } => .Some(value.clone())
+        .Locator { value } => .Some(value)
         _ => .None
     }
 }
