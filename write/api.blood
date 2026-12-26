@@ -1,0 +1,86 @@
+namespace audio_metadata
+
+/// Replace one entire tag, preserving the other tag types. An empty tag removes it.
+pub fn Tag.write_to_bytes(t: Tag, data: [u8]) -> Vec<u8> fails { Error } {
+    let .Some(ft) = guess_file_type_from_bytes(data, ParseOptions.new().max_junk_bytes) else {
+        fail Error.unknown_format()
+    }
+    t.write_bytes_as(data, ft)?
+}
+
+/// Explicit format for streams without reliable magic (e.g. old Musepack).
+pub fn Tag.write_bytes_as(t: Tag, data: [u8], ft: FileType) -> Vec<u8> fails { Error } {
+    let support = ft.tag_support(t.tag_type)
+    if !support.is_writable() && !(support == .ReadOnly && t.is_empty()) {
+        fail Error.unsupported_tag()
+    }
+    let _ = read_bytes_as(data, ft, ParseOptions.new().with_read_tags(false))?
+    match ft {
+        .Wav | .Aiff => write_chunks(data, ft, t)?
+        .Flac if t.tag_type == .VorbisComments => write_flac(data, t)?
+        .Opus | .Speex | .Vorbis => write_ogg(data, ft, t)?
+        .Mp4 => write_mp4(data, t)?
+        _ => write_stream(data, ft, t)?
+    }
+}
+
+/// Validate and atomically replace a regular file using caller-supplied Fs.
+pub fn Tag.save_to_path(t: Tag, path: str) needs { std.sys.Fs } fails { Error } {
+    try {
+        let stat = std.sys.Fs.lstat(path)?
+        if stat.kind != .File { fail Error.io("Expected regular file: $path") }
+        let probe = Probe.open(path)?
+        let bytes = t.write_to_bytes(probe.data)?
+        if std.bytes.eq(bytes, probe.data) { return }
+        let file = std.sys.AtomicFile.create(path, stat.mode.to_u32() & 0x1FF)?
+        try {
+            file.write_all(bytes)?
+        } catch {
+            std.sys.IoError { .. } => {
+                file.abort()
+                fail Error.io("Failed to write file: $path")
+            }
+        }
+        file.commit()?
+    } catch {
+        std.sys.IoError { .. } => fail Error.io("Failed to write file: $path")
+        _ => ?
+    }
+}
+
+pub fn TagType.remove_from_bytes(kind: TagType, data: [u8]) -> Vec<u8> fails { Error } {
+    Tag.new(kind).write_to_bytes(data)?
+}
+
+pub fn TagType.remove_from_path(kind: TagType, path: str) needs { std.sys.Fs } fails { Error } {
+    Tag.new(kind).save_to_path(path)?
+}
+
+priv fn checked_size(n: u64) -> u32 fails { Error } {
+    if n > std.u32.MAX.to_u64() { fail Error.too_much_data() }
+    n.to_u32()
+}
+
+priv fn picture_mime(pic: Picture) -> MimeType fails { Error } {
+    if pic.mime_type is .Some(mime) { return mime.clone() }
+    Picture.mimetype_from_bin(pic.data)?
+}
+
+priv fn text_value(item: TagItem) -> str fails { Error } {
+    match item.item_value {
+        .Text { value } | .Locator { value } => value.clone()
+        .Binary { .. } => fail Error.unsupported_tag()
+    }
+}
+
+priv fn rating_byte(p: Popularimeter, kind: TagType) -> u8 {
+    let stars = p.rating.as_u8()
+    // RIFF and ilst store only a number, so readers use the default provider.
+    if kind is .RiffInfo | .Mp4Ilst { return stars * 20 }
+    if p.provider == .Picard { return stars * (if kind == .Id3v2 { 51 } else { 5 }) }
+    if kind == .Id3v2 || p.provider == .WindowsMediaPlayer {
+        let raw: [u8; 5] = [1, 64, 128, 196, 255]
+        return raw[stars.to_u64() - 1]
+    }
+    stars * 20
+}

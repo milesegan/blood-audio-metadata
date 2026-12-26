@@ -204,13 +204,15 @@ test "strict timestamps reject impossible dates and leftover characters" {
     assert Timestamp.parse("2024-02", .Strict)?.is_some()
 }
 
-test "all supported tag combinations advertise reading only" {
+test "primary tags are writable and legacy ID3 is read only" {
     let kinds: Vec<TagType> = [.Id3v1, .Id3v2, .Ape, .Mp4Ilst, .AiffText, .RiffInfo, .VorbisComments]
     for ext in EXTENSIONS {
         let .Some(ft) = FileType.from_ext(ext) else { assert false; return }
-        assert ft.tag_support(ft.primary_tag_type()).is_readable()
+        assert ft.tag_support(ft.primary_tag_type()).is_writable()
         for kind in kinds {
-            assert !ft.tag_support(kind).is_writable()
+            let legacy = (kind == .Id3v2 && (ft is .Flac | .Mpc | .Ape))
+                || (kind == .Id3v1 && ft == .Mpc)
+            assert (ft.tag_support(kind) == .ReadOnly) == legacy
         }
     }
     assert FileType.Mpeg.tag_support(.RiffInfo) == .Unsupported

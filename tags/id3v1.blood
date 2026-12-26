@@ -276,6 +276,19 @@ pub fn find_with_options(data: [u8], end: u64, options: audio_metadata.ParseOpti
     }
     let start = end - 128
     if data[start] == 'T' && data[start + 1] == 'A' && data[start + 2] == 'G' {
+        // The three-byte signature may be inside a trailing APEv2 item.
+        // A matching header/footer pair is stronger evidence than "TAG".
+        let footer = end - 32
+        if std.bytes.eq(data[footer..footer + 8], audio_metadata.ape.PREAMBLE)
+            && std.bytes.load_u32_le(data, footer + 8) == 2000 {
+            let size = std.bytes.load_u32_le(data, footer + 12).to_u64()
+            if size >= 96 && size <= footer {
+                let header = footer - size
+                if std.bytes.eq(data[header..header + 20], data[footer..footer + 20]) {
+                    return (.None, end)
+                }
+            }
+        }
         if !options.read_tags { return (.None, start) }
         let tag = parse(data[start..end], options.parsing_mode)?
         return (.Some(tag), start)
@@ -330,6 +343,7 @@ priv fn decode_id3v1_text(data: [u8]) -> Option<str> {
 }
 
 priv fn parse_id3v1_year(input: [u8], parse_mode: audio_metadata.ParsingMode) -> Option<u16> fails { audio_metadata.Error } {
+    if std.bytes.eq(input, b"\0\0\0\0") || std.bytes.eq(input, b"    ") { return .None }
     let digits: u64 = 0
     let year: u16 = 0
     for i in 0..input.len() {

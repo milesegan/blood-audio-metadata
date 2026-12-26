@@ -1,0 +1,210 @@
+namespace audio_metadata
+
+/// ID3v2.4 and APEv2 both store number/total pairs and NUL-separated text.
+priv fn frame_items(t: Tag) -> Vec<TagItem> fails { Error } {
+    let result: Vec<TagItem> = []
+    let seen: Set<ItemKey> = Set.new()
+    let joined: Set<ItemKey> = Set.new()
+    for item in t.items {
+        let k = item.item_key
+        if k is .TrackNumber | .TrackTotal | .DiscNumber | .DiscTotal | .MovementNumber | .MovementTotal {
+            if !(item.item_value is .Text { .. }) || !seen.insert(k) { fail Error.unsupported_tag() }
+            continue
+        }
+        if t.tag_type == .Id3v2 && (k is .Lyrics | .UnsyncLyrics | .Comment | .Popularimeter | .MusicianCredits
+            | .Producer | .Arranger | .Engineer | .MixDj | .MixEngineer | .TrackArtistUrl | .CommercialInformationUrl) {
+            result.push(item.clone())
+        } else if seen.insert(k) {
+            if item.item_value is .Text { .. } {
+                if k == .Year && t.contains(.RecordingDate) { continue }
+                let _ = joined.insert(k)
+                result.push(TagItem.text(k, std.text.join(t.get_strings(k), "\0")))
+            } else { result.push(item.clone()) }
+        } else if !joined.contains(k) || !(item.item_value is .Text { .. }) {
+            fail Error.unsupported_tag()
+        }
+    }
+    let pairs: [(ItemKey, ItemKey); 3] = [(.TrackNumber, .TrackTotal), (.DiscNumber, .DiscTotal), (.MovementNumber, .MovementTotal)]
+    for pair in pairs {
+        if t.contains(pair.0) || t.contains(pair.1) {
+            let s = t.get_string(pair.0).unwrap_or("0")
+            if t.get_string(pair.1) is .Some(total) {
+                if audio_metadata.internal.parse_u32_opt(s).is_none() || audio_metadata.internal.parse_u32_opt(total).is_none() {
+                    fail Error.text_decode("Invalid number/total pair")
+                }
+                s.push("/$total")
+            }
+            result.push(TagItem.text(pair.0, s))
+        }
+    }
+    result
+}
+
+priv fn sync_size(mut out: std.bytes.Bytes, n: u64) fails { Error } {
+    if n > 0x0FFF_FFFF { fail Error.too_much_data() }
+    out.push_byte((n >> 21).to_u8())
+    out.push_byte(((n >> 14) & 127).to_u8())
+    out.push_byte(((n >> 7) & 127).to_u8())
+    out.push_byte((n & 127).to_u8())
+}
+
+priv fn put_frame(mut out: std.bytes.Bytes, id: str, payload: [u8]) fails { Error } {
+    out.push_str(id)
+    sync_size(mut out, payload.len())?
+    out.push_u16_be(0)
+    out.push_bytes(payload)
+}
+
+priv fn put_credit(mut body: std.bytes.Bytes, role: str, name: str) {
+    if body.is_empty() { body.push_byte(3) } else { body.push_byte(0) }
+    body.push_str(role)
+    body.push_byte(0)
+    body.push_str(name)
+}
+
+priv fn put_id3v2(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
+    if t.is_empty() { return }
+    let frames = std.bytes.Bytes.new()
+    let involved = std.bytes.Bytes.new()
+    let credits = std.bytes.Bytes.new()
+    let languages: Set<(str, u32, str)> = Set.new()
+    let owners: Set<str> = Set.new()
+    for item in frame_items(t)? {
+        let role = match item.item_key {
+            .Producer => "producer"
+            .Arranger => "arranger"
+            .Engineer => "engineer"
+            .MixDj => "DJ-mix"
+            .MixEngineer => "mix"
+            _ => ""
+        }
+        if !role.is_empty() {
+            put_credit(mut involved, role, text_value(item)?)
+            continue
+        }
+        if item.item_key == .MusicianCredits {
+            put_credit(mut credits, item.description, text_value(item)?)
+            continue
+        }
+        if item.item_key == .MusicBrainzRecordingId {
+            let identifier = std.bytes.Bytes.new()
+            identifier.push_str(audio_metadata.id3v2.MUSICBRAINZ_UFID_OWNER)
+            identifier.push_byte(0)
+            identifier.push_str(text_value(item)?)
+            put_frame(mut frames, "UFID", identifier)?
+            continue
+        }
+        let .Some(id) = item.item_key.map_key(.Id3v2) else { fail Error.unsupported_tag() }
+        let value = text_value(item)?
+        let body = std.bytes.Bytes.new()
+        if id == "TDRC" || id == "TDRL" || id == "TDOR" || id == "TDEN" || id == "TDTG" {
+            let _ = Timestamp.parse(value, .Strict)?
+        }
+        if id == "POPM" {
+            let .Some(p) = Popularimeter.from_str(value) else { fail Error.text_decode("Invalid rating") }
+            if !owners.insert(p.email.clone().unwrap_or("")) { fail Error.unsupported_tag() }
+            if p.email is .Some(email) {
+                for ch in email.chars() {
+                    if ch == 0 || ch > 255 { fail Error.text_decode("Expected Latin-1 rating owner") }
+                    body.push_byte(ch.to_u8())
+                }
+            }
+            body.push_byte(0)
+            body.push_byte(rating_byte(p, .Id3v2))
+            if p.play_counter > std.u32.MAX.to_u64() { body.push_u64_be(p.play_counter) }
+            else { body.push_u32_be(p.play_counter.to_u32()) }
+        } else if id.starts_with("W") && id.len() == 4 && id != "WORK" {
+            if value.is_empty() || value.contains("\0") { fail Error.text_decode("Invalid URL") }
+            for ch in value.chars() {
+                if ch > 255 { fail Error.text_decode("Expected Latin-1 URL") }
+                body.push_byte(ch.to_u8())
+            }
+        } else {
+            body.push_byte(3)
+            if id == "COMM" || id == "USLT" {
+                if item.description.contains("\0") || !languages.insert((id.clone(), std.bytes.load_u24_be(item.lang, 0), item.description.clone())) {
+                    fail Error.text_decode("Invalid or duplicate language frame descriptor")
+                }
+                body.push_bytes(item.lang)
+                body.push_str(item.description)
+                body.push_byte(0)
+            } else if id.len() != 4 || id == "WORK" || id == "PCST" {
+                body.push_str(id)
+                body.push_byte(0)
+                id = "TXXX"
+            }
+            body.push_str(value)
+        }
+        put_frame(mut frames, id, body)?
+    }
+    if !involved.is_empty() { put_frame(mut frames, "TIPL", involved)? }
+    if !credits.is_empty() { put_frame(mut frames, "TMCL", credits)? }
+    let pictures: Set<(PictureType, str)> = Set.new()
+    for pic in t.pictures {
+        let desc = pic.description.clone().unwrap_or("")
+        let mime = picture_mime(pic)?.as_str()
+        if desc.contains("\0") || mime.contains("\0") || !pictures.insert((pic.pic_type, desc.clone())) {
+            fail Error.not_a_picture()
+        }
+        let body = std.bytes.Bytes.new()
+        body.push_byte(3)
+        body.push_str(mime)
+        body.push_byte(0)
+        body.push_byte(pic.pic_type.as_u8())
+        body.push_str(desc)
+        body.push_byte(0)
+        body.push_bytes(pic.data)
+        put_frame(mut frames, "APIC", body)?
+    }
+    out.push_str("ID3")
+    out.push_byte(4)
+    out.push_u16_be(0)
+    sync_size(mut out, frames.len())?
+    out.push_bytes(frames)
+}
+
+priv fn ape_marker(mut out: std.bytes.Bytes, n: u64, count: u64, flags: u32) fails { Error } {
+    out.push_str("APETAGEX")
+    out.push_u32_le(2000)
+    out.push_u32_le(checked_size(n + 32)?)
+    out.push_u32_le(checked_size(count)?)
+    out.push_u32_le(flags)
+    out.push_u64_le(0)
+}
+
+priv fn ape_item(mut out: std.bytes.Bytes, key: str, flags: u32, payload: [u8]) fails { Error } {
+    out.push_u32_le(checked_size(payload.len())?)
+    out.push_u32_le(flags)
+    out.push_str(key)
+    out.push_byte(0)
+    out.push_bytes(payload)
+}
+
+priv fn put_ape(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
+    if t.is_empty() { return }
+    let body = std.bytes.Bytes.new()
+    let items = frame_items(t)?
+    for item in items {
+        let .Some(key) = item.item_key.map_key(.Ape) else { fail Error.unsupported_tag() }
+        match item.item_value {
+            .Text { value } => ape_item(mut body, key, 0, std.bytes.of_str(value))?
+            .Binary { value } => ape_item(mut body, key, 2, value)?
+            .Locator { value } => ape_item(mut body, key, 4, std.bytes.of_str(value))?
+        }
+    }
+    let pictures: Set<PictureType> = Set.new()
+    for pic in t.pictures {
+        let desc = pic.description.clone().unwrap_or("")
+        if desc.contains("\0") || !pictures.insert(pic.pic_type) { fail Error.not_a_picture() }
+        let .Some(key) = pic.pic_type.as_ape_key() else { fail Error.not_a_picture() }
+        let payload = std.bytes.Bytes.new()
+        payload.push_str(desc)
+        payload.push_byte(0)
+        payload.push_bytes(pic.data)
+        ape_item(mut body, key, 2, payload)?
+    }
+    let count = items.len() + t.picture_count()
+    ape_marker(mut out, body.len(), count, 0xA000_0000)?
+    out.push_bytes(body)
+    ape_marker(mut out, body.len(), count, 0x8000_0000)?
+}

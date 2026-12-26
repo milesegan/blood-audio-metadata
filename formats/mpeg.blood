@@ -250,6 +250,12 @@ pub fn search_for_frame_sync(data: [u8], start: u64, end: u64) -> Option<u64> {
     .None
 }
 
+/// Offset of the first MPEG frame confirmed by a matching subsequent header.
+pub fn first_frame_offset(data: [u8]) -> Option<u64> {
+    let pair = find_first_mpeg_frame(data, 0, data.len())?
+    .Some(pair.1)
+}
+
 priv fn find_first_mpeg_frame(data: [u8], start: u64, end: u64) -> Option<(FrameHeader, u64)> {
     let limit = if end <= data.len() { end } else { data.len() }
     let pos = start

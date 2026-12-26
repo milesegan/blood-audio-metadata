@@ -38,31 +38,33 @@ pub fn FileType.primary_tag_type(ft: FileType) -> TagType {
 pub fn FileType.tag_support(ft: FileType, tag_type: TagType) -> TagSupport {
     match tag_type {
         .Ape => match ft {
-            .Ape | .Mpeg | .Mpc | .WavPack => .ReadOnly
+            .Ape | .Mpeg | .Mpc | .WavPack => .ReadWrite
             _ => .Unsupported
         }
         .Id3v1 => match ft {
-            .Aac | .Ape | .Mpeg | .WavPack | .Mpc => .ReadOnly
+            .Aac | .Ape | .Mpeg | .WavPack => .ReadWrite
+            .Mpc => .ReadOnly
             _ => .Unsupported
         }
         .Id3v2 => match ft {
-            .Aac | .Aiff | .Mpeg | .Wav | .Ape | .Flac | .Mpc => .ReadOnly
+            .Aac | .Aiff | .Mpeg | .Wav => .ReadWrite
+            .Ape | .Flac | .Mpc => .ReadOnly
             _ => .Unsupported
         }
         .Mp4Ilst => match ft {
-            .Mp4 => .ReadOnly
+            .Mp4 => .ReadWrite
             _ => .Unsupported
         }
         .VorbisComments => match ft {
-            .Flac | .Opus | .Vorbis | .Speex => .ReadOnly
+            .Flac | .Opus | .Vorbis | .Speex => .ReadWrite
             _ => .Unsupported
         }
         .RiffInfo => match ft {
-            .Wav => .ReadOnly
+            .Wav => .ReadWrite
             _ => .Unsupported
         }
         .AiffText => match ft {
-            .Aiff => .ReadOnly
+            .Aiff => .ReadWrite
             _ => .Unsupported
         }
     }

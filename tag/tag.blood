@@ -214,3 +214,14 @@ pub fn Tag.contains(t: Tag, key: ItemKey) -> bool {
     }
     false
 }
+
+/// Remove every value of a key, retaining the order of the other items.
+pub fn Tag.remove_key(mut t: Tag, key: ItemKey) {
+    t.items.retain { item => item.item_key != key }
+}
+
+/// Replace all existing values for a key with one text value.
+pub fn Tag.set_text(mut t: Tag, key: ItemKey, value: str) {
+    t.remove_key(key)
+    t.push_text(key, value)
+}

@@ -1,8 +1,8 @@
 # blood-audio-metadata
 
-An audio metadata and audio properties reader library written in [Blood](https://github.com/anomalyco/blood) (package name: `audio-metadata`, namespace: `audio_metadata`).
+A library for reading audio properties and reading, writing, and removing tags in [Blood](https://github.com/anomalyco/blood) (package name: `audio-metadata`, namespace: `audio_metadata`).
 
-> **Attribution:** This library is a Blood port of the reading side of [lofty-rs](https://github.com/Serial-ATA/lofty-rs). Tag writing is deferred for a future release.
+> **Attribution:** This library is a Blood port of [lofty-rs](https://github.com/Serial-ATA/lofty-rs).
 
 ## Supported Formats
 
@@ -20,6 +20,8 @@ An audio metadata and audio properties reader library written in [Blood](https:/
 | Ogg Vorbis | `Vorbis Comments` |
 | WAV (RIFF) | `ID3v2`, `RIFF INFO` |
 | WavPack | `APE`, `ID3v1` |
+
+All listed combinations support writing except legacy ID3v2 on APE, FLAC, and Musepack, and ID3v1 on Musepack. These can be read and removed. Check `file_type.tag_support(tag_type).is_writable()` before adding a tag.
 
 ## Usage
 
@@ -43,6 +45,39 @@ if file.primary_tag() is .Some(tag) {
 ```blood
 let file = audio_metadata.read_from_bytes(raw_bytes)?
 ```
+
+### Editing and saving tags
+
+Start with a copy of the existing tag to keep its other fields and artwork.
+
+```blood
+let file = audio_metadata.read_from_path("song.flac")?
+let tag = if file.primary_tag() is .Some(existing) {
+    existing.clone()
+} else {
+    audio_metadata.Tag.new(file.primary_tag_type())
+}
+tag.set_text(.TrackTitle, "New title")
+tag.remove_key(.Comment)
+tag.save_to_path("song.flac")?
+```
+
+`set_text` replaces every value for a key. Use `push_text` to append a value and `push_picture` to add artwork. Path operations require `std.sys.Fs`. Saving reads the entire file and atomically replaces the regular file at that path using a sibling temporary file. Symlinks are rejected. Other hard links still point to the previous file.
+
+### Writing and removing tags in memory
+
+```blood
+let tag = audio_metadata.Tag.new(.Id3v2)
+tag.push_text(.TrackTitle, "First track")
+tag.push_text(.TrackNumber, "1")
+tag.push_text(.TrackTotal, "12")
+let updated = tag.write_to_bytes(mp3_bytes)?
+let without_legacy = audio_metadata.TagType.Id3v1.remove_from_bytes(updated)?
+```
+
+Use `tag.write_bytes_as(data, file_type)` for an explicit container and `TagType.remove_from_path(path)` on a specific tag type for file removal. An empty tag also removes that type. Ogg retains its mandatory vendor packet.
+
+Each write replaces the **entire selected tag** and keeps other tag types. Fields the generic reader cannot represent, and artwork skipped by parse options, will be lost when replacing that tag. Writers emit ID3v2.4, APEv2, or the container's native metadata. ID3v1 uses fixed-width Latin-1 fields and truncates long text. MP4 writing supports unfragmented files with iTunes metadata. Replacing or removing an APE tag with read-only items returns an error. Duplicate values that conflict in a single-value field may also return an error.
 
 ### Custom parse options
 
@@ -73,6 +108,7 @@ let wav = audio_metadata.wav.read(wav_bytes, audio_metadata.ParseOptions.new())?
 - `tag/` — format-agnostic `Tag`, `ItemKey`, `Timestamp`, and `Popularimeter` model (`namespace audio_metadata`)
 - `formats/` — audio container and properties readers (`aac`, `aiff`, `ape`, `flac`, `mp4`, `mpc`, `mpeg`, `ogg`, `wav`, `wavpack`)
 - `tags/` — tag parsers (`id3v1`, `id3v2/`, `ape`, `mp4_ilst`, `vorbis_comments`)
+- `write/` — tag encoders, container rewriting, and atomic file saves
 - `internal/` — internal byte cursor, safe math, and text-decoding helpers (`namespace audio_metadata.internal`)
 - `tests/` — format, tag, and regression test suites
 
@@ -80,7 +116,7 @@ let wav = audio_metadata.wav.read(wav_bytes, audio_metadata.ParseOptions.new())?
 
 Run `make check` from the package root (requires Blood and Python 3). This is the default verification command. It runs the compiler checks, lint with naming checks enabled, and the test suite with both guard orientations. Any compiler or lint warning fails the command.
 
-Blood 0.0.23 runs lint separately from `blood check`. Use `make check` for the complete warning policy. The library has no ambient host capabilities. Callers supply filesystem access for path reads, and tests have filesystem access for fixtures.
+Blood 0.0.23 runs lint separately from `blood check`. Use `make check` for the complete warning policy. The library has no ambient host capabilities. Callers supply filesystem access for path reads and writes, and tests have filesystem access for fixtures.
 
 ## Credits
 

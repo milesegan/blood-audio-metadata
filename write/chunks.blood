@@ -1,0 +1,68 @@
+namespace audio_metadata
+
+priv fn put_chunk(mut out: std.bytes.Bytes, id: str, payload: [u8], little: bool) fails { Error } {
+    out.push_str(id)
+    let size = checked_size(payload.len())?
+    if little { out.push_u32_le(size) } else { out.push_u32_be(size) }
+    out.push_bytes(payload)
+    if size % 2 == 1 { out.push_byte(0) }
+}
+
+priv fn write_chunks(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error } {
+    let wav = ft == .Wav
+    let body = std.bytes.Bytes.new()
+    let pos: u64 = 12
+    let size = if wav { std.bytes.load_u32_le(data, 4) } else { std.bytes.load_u32_be(data, 4) }
+    let end = size.to_u64() + 8
+    if end < 12 || end > data.len() { fail Error.size_mismatch() }
+    while pos < end {
+        if end - pos < 8 { fail Error.size_mismatch() }
+        let id = data[pos..pos + 4]
+        let n = if wav { std.bytes.load_u32_le(data, pos + 4) } else { std.bytes.load_u32_be(data, pos + 4) }
+        let next = pos + 8 + n.to_u64() + (n % 2).to_u64()
+        if next > end { fail Error.size_mismatch() }
+        let replace = match t.tag_type {
+            .Id3v2 => std.bytes.eq(id, b"ID3 ") || std.bytes.eq(id, b"id3 ")
+            .RiffInfo => std.bytes.eq(id, b"LIST") && n >= 4 && std.bytes.eq(data[pos + 8..pos + 12], b"INFO")
+            _ => std.bytes.eq(id, b"NAME") || std.bytes.eq(id, b"AUTH") || std.bytes.eq(id, b"(c) ")
+                || std.bytes.eq(id, b"ANNO") || std.bytes.eq(id, b"COMT")
+        }
+        if !replace { body.push_bytes(data[pos..next]) }
+        pos = next
+    }
+
+    if !t.is_empty() {
+        let payload = std.bytes.Bytes.new()
+        if t.tag_type == .Id3v2 {
+            put_id3v2(mut payload, t)?
+            put_chunk(mut body, "ID3 ", payload, wav)?
+        } else {
+            if !t.pictures.is_empty() { fail Error.unsupported_tag() }
+            if wav { payload.push_str("INFO") }
+            let seen: Set<ItemKey> = Set.new()
+            for item in t.items {
+                if !wav && item.item_key != .Comment && !seen.insert(item.item_key) { fail Error.unsupported_tag() }
+                let .Some(id) = item.item_key.map_key(t.tag_type) else { fail Error.unsupported_tag() }
+                let text = text_value(item)?
+                if item.item_key == .Popularimeter {
+                    let .Some(p) = Popularimeter.from_str(text) else { fail Error.text_decode("Invalid rating") }
+                    text = std.text.show(rating_byte(p, .RiffInfo))
+                }
+                let value = std.bytes.of_str(text)
+                if wav {
+                    value.push(0)
+                    put_chunk(mut payload, id, value, true)?
+                } else { put_chunk(mut body, id, value, false)? }
+            }
+            if wav { put_chunk(mut body, "LIST", payload, true)? }
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(data[..4])
+    let len = checked_size(body.len() + 4)?
+    if wav { out.push_u32_le(len) } else { out.push_u32_be(len) }
+    out.push_bytes(data[8..12])
+    out.push_bytes(body)
+    out.push_bytes(data[end..])
+    out.into_vec()
+}

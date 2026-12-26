@@ -1,0 +1,126 @@
+namespace audio_metadata
+
+/// Ogg uses the non-reflected CRC-32 polynomial, with no initial or final XOR.
+priv fn ogg_crc(data: [u8]) -> u32 {
+    let crc: u32 = 0
+    for b in data {
+        crc ^= b.to_u32() << 24
+        for _ in 0..8 {
+            let poly: u32 = if (crc & 0x8000_0000) != 0 { 0x04C1_1DB7 } else { 0 }
+            crc = (crc << 1) ^ poly
+        }
+    }
+    crc
+}
+
+priv struct OggWriter {
+    out: std.bytes.Bytes
+    serial: u32
+    sequence: u32
+}
+
+priv fn OggWriter.page(mut w: OggWriter, flags: u8, granule: u64, segments: [u8], payload: [u8]) {
+    let start = w.out.len()
+    w.out.push_str("OggS")
+    w.out.push_byte(0)
+    w.out.push_byte(flags)
+    w.out.push_u64_le(granule)
+    w.out.push_u32_le(w.serial)
+    w.out.push_u32_le(w.sequence)
+    w.out.push_u32_le(0)
+    w.out.push_byte(segments.len().to_u8())
+    w.out.push_bytes(segments)
+    w.out.push_bytes(payload)
+    let checksum = ogg_crc(w.out.view_of()[start..])
+    let field = w.out.slice_mut(start + 22, start + 26)
+    std.bytes.store_u32_le_slice(mut field, 0, checksum)
+    w.sequence = if w.sequence == std.u32.MAX { 0 } else { w.sequence + 1 }
+}
+
+priv fn OggWriter.comments(mut w: OggWriter, packet: [u8], eos: u8) {
+    let pos: u64 = 0
+    while true {
+        let start = pos
+        let segments: Vec<u8> = []
+        while segments.len() < 255 && packet.len() - pos >= 255 {
+            segments.push(255)
+            pos += 255
+        }
+        let flags: u8 = if start == 0 { 0 } else { 1 }
+        if segments.len() < 255 {
+            // A multiple of 255 needs a terminating zero lace.
+            segments.push((packet.len() - pos).to_u8())
+            w.page(flags | eos, 0, segments, packet[start..])
+            break
+        }
+        w.page(flags, std.u64.MAX, segments, packet[start..pos])
+    }
+}
+
+priv fn write_ogg(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error } {
+    let headers = audio_metadata.ogg.read_packets(data, 2, ParseOptions.new().max_allocation_size)?
+    let original = headers.1[1].view_of()
+    let packet = std.bytes.Bytes.new()
+    if ft == .Opus { packet.push_str("OpusTags") }
+    if ft == .Vorbis { packet.push_byte(3); packet.push_str("vorbis") }
+    if original.len() < packet.len() || !std.bytes.eq(original[..packet.len()], packet) {
+        fail Error.ogg_page("Missing comment packet")
+    }
+    let vendor = vendor_string(original[packet.len()..])?
+    put_comments(mut packet, t, vendor, true)?
+    if ft == .Vorbis { packet.push_byte(1) }
+
+    let w = OggWriter {
+        out: std.bytes.Bytes.with_capacity(data.len()),
+        serial: headers.0.stream_serial, sequence: headers.0.sequence_number
+    }
+    let c = audio_metadata.internal.Cursor.new(data)
+    let completed: u64 = 0
+    while !c.is_empty() {
+        let h = audio_metadata.ogg.read_page_header(mut c, data)?
+        let payload = c.read_slice(data, h.content_size())?
+        if h.stream_serial != w.serial {
+            w.out.push_bytes(data[h.start..c.pos])
+            continue
+        }
+        let seg = h.segments.view_of()
+        if completed == 2 {
+            if h.sequence_number == w.sequence {
+                w.out.push_bytes(data[h.start..])
+                break
+            }
+            w.page(h.header_type_flag, h.abgp, seg, payload)
+        } else {
+            let i: u64 = 0
+            let pos: u64 = 0
+            while i < seg.len() && completed < 2 {
+                pos += seg[i].to_u64()
+                i += 1
+                if seg[i - 1] == 255 { continue }
+                completed += 1
+                if completed == 1 {
+                    w.page(h.header_type_flag & 3, 0, seg[..i], payload[..pos])
+                } else {
+                    let eos = h.header_type_flag & 4
+                    w.comments(packet, if i == seg.len() { eos } else { 0 })
+                    if i < seg.len() {
+                        // If only the comment ended on this page, the split
+                        // remainder has no completed packet to timestamp.
+                        let granule = std.u64.MAX
+                        for lace in seg[i..] {
+                            if lace < 255 { granule = h.abgp; break }
+                        }
+                        w.page(eos, granule, seg[i..], payload[pos..])
+                    }
+                }
+            }
+            if completed == 0 { w.page(h.header_type_flag, h.abgp, seg, payload) }
+        }
+        if (h.header_type_flag & 4) != 0 {
+            if completed != 2 { fail Error.ogg_page("Missing comment packet") }
+            w.out.push_bytes(data[c.pos..])
+            break
+        }
+    }
+    w.out.into_vec()
+}

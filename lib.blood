@@ -1,6 +1,6 @@
 namespace audio_metadata
 
-/// audio-metadata — audio metadata and properties reader for Blood.
+/// audio-metadata — audio tag reader and writer and audio properties reader for Blood.
 ///
 /// Supports reading tags and audio properties from:
 /// - AAC (ADTS)
