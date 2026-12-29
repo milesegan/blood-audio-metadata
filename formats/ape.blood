@@ -34,7 +34,7 @@ pub struct File {
 }
 
 /// Read a Monkey's Audio (APE) file from raw bytes.
-pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> File fails { audio_metadata.Error } {
+pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> File needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let tags = audio_metadata.id3v2.TagMerger {}
     let file = File {}
     let c = audio_metadata.internal.Cursor.new(data)
@@ -75,7 +75,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
     // Verify "MAC " header
     let mac = c.read_slice(data, 4)?
     if !std.bytes.eq(mac, b"MAC ") {
-        fail audio_metadata.Error.Malformed { message: "APE: File missing \"MAC \" header" }
+        fail audio_metadata.ReadError.Malformed { message: "APE: File missing \"MAC \" header" }
     }
     let after_mac = c.pos
 
@@ -114,7 +114,7 @@ priv fn parse_ape_properties(
     stream_len: u64,
     file_length: u64,
     parse_mode: audio_metadata.ReadMode
-) -> Properties fails { audio_metadata.Error } {
+) -> Properties needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError } {
     let version = c.read_u16_le(data)?
     let props = Properties { version }
 
@@ -162,16 +162,12 @@ priv fn parse_ape_properties(
     }
 
     if channels_u16 == 0 || channels_u16 > 32 {
-        if parse_mode is .Strict {
-            fail audio_metadata.Error.Malformed { message: "APE: File has an invalid channel count (must be 1..=32)" }
-        }
+        audio_metadata.internal.skip_field(parse_mode, "APE properties", .Malformed { message: "APE: File has an invalid channel count (must be 1..=32)" })?
         return props
     }
     props.channels = channels_u16.to_u8()
     if total_frames == 0 {
-        if parse_mode is .Strict {
-            fail audio_metadata.Error.Malformed { message: "APE: File contains no frames" }
-        }
+        audio_metadata.internal.skip_field(parse_mode, "APE properties", .Malformed { message: "APE: File contains no frames" })?
         return props
     }
 

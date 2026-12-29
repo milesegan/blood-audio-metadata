@@ -1,0 +1,14 @@
+namespace audio_metadata.internal
+
+/// Only decoding errors can be recovered. Allocation failures always propagate.
+pub fn skip_field(mode: audio_metadata.ReadMode, context: str, reason: audio_metadata.ReadError)
+    needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError } {
+    if mode is .Strict { fail reason.clone() }
+    audio_metadata.Diagnostics.report(.Skipped { context: context.clone(), reason: reason.clone() })
+}
+
+pub fn recover_field(mode: audio_metadata.ReadMode, context: str, reason: audio_metadata.ReadError)
+    needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError } {
+    if mode is .Strict { fail reason.clone() }
+    audio_metadata.Diagnostics.report(.Recovered { context: context.clone(), reason: reason.clone() })
+}

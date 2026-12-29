@@ -41,12 +41,12 @@ pub fn picture_type(key: str) -> Option<audio_metadata.PictureType> {
 }
 
 /// Parse the value of a picture item: a description, a zero byte and the image.
-pub fn parse_picture(key: str, bytes: [u8]) -> audio_metadata.Picture fails { audio_metadata.Error } {
-    let .Some(picture_type) = picture_type(key) else { fail audio_metadata.Error.InvalidPicture }
+pub fn parse_picture(key: str, bytes: [u8]) -> audio_metadata.Picture fails { audio_metadata.ReadError } {
+    let .Some(picture_type) = picture_type(key) else { fail audio_metadata.ReadError.InvalidPicture }
     let end = std.bytes.find_byte(bytes, 0, bytes.len(), 0)
-    if end == bytes.len() { fail audio_metadata.Error.InvalidPicture }
+    if end == bytes.len() { fail audio_metadata.ReadError.InvalidPicture }
     let data = bytes[end + 1..]
-    let .Some(mime_type) = audio_metadata.MimeType.detect(data) else { fail audio_metadata.Error.InvalidPicture }
+    let .Some(mime_type) = audio_metadata.MimeType.detect(data) else { fail audio_metadata.ReadError.InvalidPicture }
     audio_metadata.Picture {
         picture_type,
         mime_type: .Some(mime_type),

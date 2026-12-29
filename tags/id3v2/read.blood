@@ -8,9 +8,9 @@ pub fn parse(
     data: [u8],
     header: Header,
     options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}
-) -> Tag fails { audio_metadata.Error } {
+) -> Tag needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     if header.size < header.extended_size {
-        fail audio_metadata.Error.Malformed { message: "ID3v2: invalid extended header size" }
+        fail audio_metadata.ReadError.Malformed { message: "ID3v2: invalid extended header size" }
     }
     let payload_len = (header.size - header.extended_size).to_u64()
     let raw_payload = c.read_slice(data, payload_len)?
@@ -19,9 +19,8 @@ pub fn parse(
     if header.flags.footer {
         if c.remaining() >= 10 {
             c.skip(10)?
-        } else if options.mode is .Strict {
-            fail audio_metadata.Error.Malformed { message: "ID3v2: size does not match the data" }
         } else {
+            audio_metadata.internal.skip_field(options.mode, "ID3v2 footer", .Malformed { message: "Missing footer" })?
             c.pos = data.len()
         }
     }
@@ -55,18 +54,17 @@ pub fn skip(
     mut c: audio_metadata.internal.Cursor,
     header: Header,
     mode: audio_metadata.ReadMode = .BestAttempt
-) fails { audio_metadata.Error } {
+) needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError } {
     if header.size < header.extended_size {
-        fail audio_metadata.Error.Malformed { message: "ID3v2: invalid extended header size" }
+        fail audio_metadata.ReadError.Malformed { message: "ID3v2: invalid extended header size" }
     }
     let payload_len = (header.size - header.extended_size).to_u64()
     c.skip(payload_len)?
     if header.flags.footer {
         if c.remaining() >= 10 {
             c.skip(10)?
-        } else if mode is .Strict {
-            fail audio_metadata.Error.Malformed { message: "ID3v2: size does not match the data" }
         } else {
+            audio_metadata.internal.skip_field(mode, "ID3v2 footer", .Malformed { message: "Missing footer" })?
             c.pos = c.len
         }
     }
@@ -76,7 +74,7 @@ priv fn read_all_frames(
     payload: [u8],
     header: Header,
     options: audio_metadata.ReadOptions
-) -> Tag fails { audio_metadata.Error } {
+) -> Tag needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let tag = Tag {
         original_version: header.version,
         flags: header.flags,
@@ -108,7 +106,7 @@ priv fn read_one_frame(
     version: Version,
     tag_unsynch: bool,
     options: audio_metadata.ReadOptions
-) -> ParsedFrame fails { audio_metadata.Error } {
+) -> ParsedFrame needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let header_len: u64 = if version is .V2 { 6 } else { 10 }
     if c.remaining() < header_len {
         return .Eof
@@ -130,9 +128,7 @@ priv fn read_one_frame(
     let frame_id: FrameId = match id_res {
         .Ok(fid) => fid
         .Err(err) => {
-            if options.mode is .Strict {
-                fail err
-            }
+            audio_metadata.internal.skip_field(options.mode, "ID3v2 frame", err)?
             let skip_len = if size.to_u64() > c.remaining() { c.remaining() } else { size.to_u64() }
             c.skip(skip_len)?
             return .Skip
@@ -148,16 +144,12 @@ priv fn read_one_frame(
     }
 
     if size == 0 {
-        if options.mode is .Strict {
-            fail audio_metadata.Error.Malformed { message: "ID3v2: empty ${frame_id.as_str()} frame" }
-        }
+        audio_metadata.internal.skip_field(options.mode, "ID3v2 frame", .Malformed { message: "ID3v2: empty ${frame_id.as_str()} frame" })?
         return .Skip
     }
 
     if size.to_u64() > c.remaining() {
-        if options.mode is .Strict {
-            fail audio_metadata.Error.Malformed { message: "ID3v2: invalid frame length" }
-        }
+        audio_metadata.internal.skip_field(options.mode, "ID3v2 frame", .Malformed { message: "ID3v2: invalid frame length" })?
         return .Eof
     }
 
@@ -182,7 +174,7 @@ priv fn decode_frame(
     initial_flags: FrameFlags,
     version: Version,
     options: audio_metadata.ReadOptions
-) -> ParsedFrame fails { audio_metadata.Error } {
+) -> ParsedFrame needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let flags = initial_flags
     let bc = audio_metadata.internal.Cursor.new(frame_bytes)
     let rem_size = frame_bytes.len()
@@ -193,7 +185,7 @@ priv fn decode_frame(
     if version is .V3 {
         if flags.compression {
             if rem_size < 4 {
-                if options.mode is .Strict { fail audio_metadata.Error.Malformed { message: "ID3v2: invalid frame length" } }
+                audio_metadata.internal.skip_field(options.mode, frame_id.as_str(), .Malformed { message: "ID3v2: invalid frame length" })?
                 return .Skip
             }
             flags.data_length_indicator = .Some(bc.read_u32_be(frame_bytes)?)
@@ -201,7 +193,7 @@ priv fn decode_frame(
         }
         if flags.encryption.is_some() {
             if rem_size < 1 {
-                if options.mode is .Strict { fail audio_metadata.Error.Malformed { message: "ID3v2: invalid frame length" } }
+                audio_metadata.internal.skip_field(options.mode, frame_id.as_str(), .Malformed { message: "ID3v2: invalid frame length" })?
                 return .Skip
             }
             flags.encryption = .Some(bc.read_u8(frame_bytes)?)
@@ -209,7 +201,7 @@ priv fn decode_frame(
         }
         if flags.grouping_identity.is_some() {
             if rem_size < 1 {
-                if options.mode is .Strict { fail audio_metadata.Error.Malformed { message: "ID3v2: invalid frame length" } }
+                audio_metadata.internal.skip_field(options.mode, frame_id.as_str(), .Malformed { message: "ID3v2: invalid frame length" })?
                 return .Skip
             }
             flags.grouping_identity = .Some(bc.read_u8(frame_bytes)?)
@@ -218,7 +210,7 @@ priv fn decode_frame(
     } else if version is .V4 {
         if flags.grouping_identity.is_some() {
             if rem_size < 1 {
-                if options.mode is .Strict { fail audio_metadata.Error.Malformed { message: "ID3v2: invalid frame length" } }
+                audio_metadata.internal.skip_field(options.mode, frame_id.as_str(), .Malformed { message: "ID3v2: invalid frame length" })?
                 return .Skip
             }
             flags.grouping_identity = .Some(bc.read_u8(frame_bytes)?)
@@ -226,7 +218,7 @@ priv fn decode_frame(
         }
         if flags.encryption.is_some() {
             if rem_size < 1 {
-                if options.mode is .Strict { fail audio_metadata.Error.Malformed { message: "ID3v2: invalid frame length" } }
+                audio_metadata.internal.skip_field(options.mode, frame_id.as_str(), .Malformed { message: "ID3v2: invalid frame length" })?
                 return .Skip
             }
             flags.encryption = .Some(bc.read_u8(frame_bytes)?)
@@ -234,21 +226,19 @@ priv fn decode_frame(
         }
         if flags.data_length_indicator.is_some() {
             if rem_size < 4 {
-                if options.mode is .Strict { fail audio_metadata.Error.Malformed { message: "ID3v2: invalid frame length" } }
+                audio_metadata.internal.skip_field(options.mode, frame_id.as_str(), .Malformed { message: "ID3v2: invalid frame length" })?
                 return .Skip
             }
             let dli = unsynch_u32(bc.read_u32_be(frame_bytes)?)
             flags.data_length_indicator = .Some(dli)
             rem_size -= 4
         } else if flags.compression {
-            if options.mode is .Strict {
-                fail audio_metadata.Error.Malformed { message: "ID3v2: compressed frame has no data length" }
-            }
+            audio_metadata.internal.skip_field(options.mode, frame_id.as_str(), .Malformed { message: "ID3v2: compressed frame has no data length" })?
             return .Skip
         }
     }
     if rem_size == 0 {
-        if options.mode is .Strict { fail audio_metadata.Error.Malformed { message: "ID3v2: invalid frame length" } }
+        audio_metadata.internal.skip_field(options.mode, frame_id.as_str(), .Malformed { message: "ID3v2: invalid frame length" })?
         return .Skip
     }
 
@@ -261,15 +251,16 @@ priv fn decode_frame(
 
     let processed: Vec<u8> = []
     if flags.compression {
-        let max_out = if options.max_allocation_size > 0 { options.max_allocation_size } else { 16_777_216 }
+        let max_out = if options.max_allocation_size > 0 { options.max_allocation_size } else { std.u64.MAX }
         let inflate_opts = std.compress.deflate.Options { max_out, ..std.compress.deflate.Options.default() }
         let inflated = try {
             std.compress.deflate.inflate_zlib(body, inflate_opts)?
         } catch {
+            std.compress.deflate.Error.OutputTooLarge => {
+                fail audio_metadata.LimitExceeded { requested: if max_out == std.u64.MAX { max_out } else { max_out + 1 }, limit: max_out }
+            }
             _ => {
-                if options.mode is .Strict {
-                    fail audio_metadata.Error.Malformed { message: "ID3v2: cannot decompress a frame" }
-                }
+                audio_metadata.internal.skip_field(options.mode, frame_id.as_str(), .Malformed { message: "ID3v2: cannot decompress a frame" })?
                 return .Skip
             }
         }
@@ -280,11 +271,12 @@ priv fn decode_frame(
     let content_res = try parse_frame_content(content, frame_id, flags, version, options.mode)
     match content_res {
         .Ok(.Some(frame)) => .Next { frame }
-        .Ok(.None) => .Skip
+        .Ok(.None) => {
+            audio_metadata.internal.skip_field(options.mode, frame_id.as_str(), .Malformed { message: "ID3v2: incomplete frame" })?
+            .Skip
+        }
         .Err(err) => {
-            if options.mode is .Strict {
-                fail err
-            }
+            audio_metadata.internal.skip_field(options.mode, frame_id.as_str(), err)?
             .Skip
         }
     }
@@ -294,12 +286,12 @@ priv fn parse_frame_id_from_header(
     raw_hdr: [u8],
     version: Version,
     options: audio_metadata.ReadOptions
-) -> Result<FrameId, audio_metadata.Error> {
+) -> Result<FrameId, audio_metadata.ReadError> {
     if version is .V2 {
         let id_bytes = raw_hdr[0..3]
         let s_res = try audio_metadata.internal.utf8_decode(id_bytes)
         let .Ok(raw_id) = s_res else {
-            return .Err(audio_metadata.Error.Malformed { message: "ID3v2: invalid frame ID" })
+            return .Err(audio_metadata.ReadError.Malformed { message: "ID3v2: invalid frame ID" })
         }
         let upgraded = upgrade_id3v22_id(raw_id) ?? raw_id
         return try FrameId.parse(upgraded)
@@ -310,7 +302,7 @@ priv fn parse_frame_id_from_header(
     let id_bytes = raw_hdr[0..id_end]
     let s_res = try audio_metadata.internal.utf8_decode(id_bytes)
     let .Ok(raw_id) = s_res else {
-        return .Err(audio_metadata.Error.Malformed { message: "ID3v2: invalid frame ID" })
+        return .Err(audio_metadata.ReadError.Malformed { message: "ID3v2: invalid frame ID" })
     }
 
     let final_id = if invalid_v2_in_v3 {

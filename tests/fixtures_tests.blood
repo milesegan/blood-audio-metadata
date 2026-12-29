@@ -1,0 +1,38 @@
+namespace audio_metadata
+
+/// Fixture paths are relative to tests/assets. Installation uses the test's working filesystem.
+priv service Fixtures {
+    fn bytes(path: str) -> Vec<u8> fails { std.sys.IoError }
+    fn install(path: str, destination: str) -> Vec<u8> fails { std.sys.IoError }
+}
+
+priv fn load_asset(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.read("tests/assets/$path")?
+}
+
+priv layer FixtureAssets: Fixtures needs { std.sys.Fs } {
+    fn bytes(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        provide { std.sys.SystemFs } { load_asset(path)? }
+    }
+
+    fn install(path: str, destination: str) -> Vec<u8> fails { std.sys.IoError } {
+        let bytes = provide { std.sys.SystemFs } { load_asset(path)? }
+        std.sys.Fs.write(destination, bytes)?
+        bytes
+    }
+}
+
+// Use the host for path-based fixture reads and a fresh, isolated filesystem for edits.
+priv bundle FixtureFiles = { std.sys.SystemFs, FixtureAssets }
+priv bundle FixtureTest = { FixtureFiles, Diagnostics.Ignore }
+priv bundle AudioTest = { std.sys.MemFs, FixtureAssets, Diagnostics.Ignore }
+priv bundle DiskTest = { std.sim.SimDisk, std.sys.SimFs, FixtureAssets, Diagnostics.Ignore }
+
+test "changing an installed file leaves the source fixture intact" {
+    provide { AudioTest } {
+        let bytes = Fixtures.install("minimal/full_test.mp3", "song.mp3")?
+        assert std.sys.Fs.read("song.mp3")? == bytes
+        std.sys.Fs.write("song.mp3", [])?
+        assert Fixtures.bytes("minimal/full_test.mp3")? == bytes
+    }
+}

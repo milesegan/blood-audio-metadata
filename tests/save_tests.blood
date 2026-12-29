@@ -8,7 +8,7 @@ priv const NO_FAULTS: std.sim.SimFsFaults = std.sim.SimFsFaults { eio_at: 0, spa
 priv fn edit_fails_cleanly(
     original: [u8],
     faults: std.sim.SimFsFaults
-) -> bool needs { std.sys.Fs, std.sim.Disk } fails { Error, std.sys.IoError } {
+) -> bool needs { std.test.Asserts, Diagnostics, std.sys.Fs, std.sim.Disk } fails { ReadError, WriteError, LimitExceeded, std.sys.IoError } {
     std.sys.Fs.make_dir_all("/music")?
     std.sys.Fs.write(SAVED, original.to_vec())?
     std.sim.Disk.faults(faults)
@@ -24,14 +24,14 @@ priv fn edit_fails_cleanly(
 }
 
 test "a save that fails partway keeps the old file and leaves nothing behind" {
-    let original = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
+    let original = provide { FixtureTest } { source_bytes("full_test.mp3")? }
     let writes: u64 = 0
     let others: u64 = 0
     for at in 1..=12 {
-        provide { std.sim.SimDisk(), std.sys.SimFs } {
+        provide { DiskTest } {
             if edit_fails_cleanly(original, std.sim.SimFsFaults { eio_at: at, space: 0 })? { writes += 1 }
         }
-        provide { std.sim.SimDisk(), std.sys.SimFs } {
+        provide { DiskTest } {
             if edit_fails_cleanly(original, std.sim.SimFsFaults { eio_at: 0, space: 0, meta_eio_at: at })? { others += 1 }
         }
     }
@@ -41,26 +41,25 @@ test "a save that fails partway keeps the old file and leaves nothing behind" {
 }
 
 test "a full disk keeps the old file" {
-    let original = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
-    provide { std.sim.SimDisk(), std.sys.SimFs } {
+    provide { DiskTest } {
+        let original = source_bytes("full_test.mp3")?
         assert edit_fails_cleanly(original, std.sim.SimFsFaults { eio_at: 0, space: original.len() + 100 })?
     }
 }
 
 test "path writers refuse symlinks and folders" {
-    let original = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
-    provide { std.sim.SimDisk(), std.sys.SimFs } {
+    provide { DiskTest } {
         std.sys.Fs.make_dir_all("/music/folder.mp3")?
-        std.sys.Fs.write(SAVED, original.clone())?
+        let original = Fixtures.install("minimal/full_test.mp3", SAVED)?
         std.sys.Fs.symlink(SAVED, "/music/link.mp3")?
         for path in ["/music/link.mp3", "/music/folder.mp3"] {
             let edited = try { edit_file(path) { tag => tag.set_title("New") }?; false } catch {
-                Error.NotRegularFile { path: named } => named == path
+                WriteError.NotRegularFile { path: named } => named == path
                 _ => ?
             }
             assert edited
             let removed = try { remove_tag_file(path, .Id3v2)?; false } catch {
-                Error.NotRegularFile { path: named } => named == path
+                WriteError.NotRegularFile { path: named } => named == path
                 _ => ?
             }
             assert removed
@@ -76,7 +75,7 @@ priv fn check_power_cut(
     original: [u8],
     seed: u64,
     ordered_volatile: bool
-) needs { std.sys.Fs, std.sim.Disk } fails { Error, std.sys.IoError } {
+) needs { std.test.Asserts, std.sys.Fs, std.sim.Disk } fails { ReadError, WriteError, LimitExceeded, std.sys.IoError } {
     std.sys.Fs.make_dir_all("/music")?
     std.sys.Fs.write(SAVED, original.to_vec())?
     std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, ordered_volatile })
@@ -89,9 +88,9 @@ priv fn check_power_cut(
 }
 
 test "a power cut after a save leaves the whole old file or the whole new one" (seed: u64) {
-    let original = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
+    let original = provide { FixtureTest } { source_bytes("full_test.mp3")? }
     // Some drives only promise the order of writes, so try both kinds.
     for ordered_volatile in [false, true] {
-        provide { std.sim.SimDisk(), std.sys.SimFs } { check_power_cut(original, seed, ordered_volatile)? }
+        provide { DiskTest } { check_power_cut(original, seed, ordered_volatile)? }
     }
 }

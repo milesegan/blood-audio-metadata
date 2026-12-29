@@ -140,19 +140,44 @@ let smaller = audio_metadata.remove_tag(updated, .Id3v1)?
 
 ### Handling failures
 
-Functions on bytes fail with `audio_metadata.Error`. Path functions also pass on `std.sys.IoError`.
+The former `audio_metadata.Error` is split into three types. Catch a variant when you need a specific case, and use `_ => ?` to propagate everything else.
+
+| Failure | What to do |
+|---|---|
+| `ReadError` | Check the input or retry a strict read in a more permissive mode. This includes unknown formats, malformed data, invalid text, dates and pictures. |
+| `WriteError` | Change the edit, tag type or target path. `ValueTooLarge` means the on-disk field cannot hold the value. |
+| `LimitExceeded { requested, limit }` | Skip the file or raise `max_allocation_size` when reading trusted input. Both fields are byte counts. For compressed frames, `requested` can be a lower bound. |
+
+`read`, `read_as` and `read_file` can raise `ReadError` and `LimitExceeded`. Writers and editors can also raise `WriteError` because they validate the source before applying changes. Path operations add `std.sys.IoError`. Edits propagate the callback's own failures unchanged.
+
+The default per-field allocation limit is 16 MiB. Zero disables the configured limit. No read mode recovers from `LimitExceeded`. The old `TooLarge` case is now either `LimitExceeded` or `WriteError.ValueTooLarge` depending on which limit was hit.
 
 ```blood
 let recognized = try {
     let _ = audio_metadata.read_file(path)?
     true
 } catch {
-    audio_metadata.Error.UnknownFormat => false
+    audio_metadata.ReadError.UnknownFormat => false
     _ => ?
 }
 ```
 
 `UnsupportedTag` means that the format cannot store that type of tag. `UnsupportedContent` means that the tag type cannot store one of the values, and says which.
+
+### Recovery diagnostics
+
+Readers use `needs { audio_metadata.Diagnostics }`. Add that service to helpers that call them, alongside `std.sys.Fs` for paths. The default layer in `main` is `Diagnostics.Ignore`. In tests, provide a layer explicitly. Writers and edits handle their internal reads themselves.
+
+```blood
+provide { audio_metadata.Diagnostics.Collect } {
+    let file = audio_metadata.read(data)?
+    let issues = audio_metadata.DiagnosticLog.take()
+}
+```
+
+`take()` drains this scope's log in encounter order. Each `Diagnostic` is either `.Skipped` for discarded data or `.Recovered` for a fallback such as preserving an invalid date as text. Both carry a `context` string and the underlying `ReadError` in `reason`. Choosing to omit pictures or tags does not produce a warning. Strict reads propagate failures directly.
+
+For streaming reports, implement `Diagnostics.report(issue: Diagnostic)` in your own layer. The service cannot suppress failures or change the read mode.
 
 ### Format-specific readers
 
@@ -171,7 +196,7 @@ Start with the `audio_metadata` namespace for reading files, editing tags, and s
 | Location | Responsibility |
 |---|---|
 | `lib.blood`, `write.blood` | Public read, edit and write entry points, format dispatch, and atomic saves |
-| `file.blood`, `probe.blood`, `properties.blood`, `options.blood`, `error.blood` | File types, detection, audio properties, parse options, and errors |
+| `file.blood`, `probe.blood`, `properties.blood`, `options.blood`, `error.blood`, `diagnostics.blood` | File types, detection, audio properties, parse options, failures and recovery reports |
 | `metadata/` | Generic tags, items, field mappings, pictures, timestamps, and ratings |
 | `formats/` | Container readers, audio properties, conversions to the shared types, and file rewriting. WAV and AIFF share chunk handling in `chunks.blood`. Formats with leading or trailing tags share `stream.blood`. |
 | `tags/` | Readers, conversions and encoders for ID3v1, ID3v2, APE, MP4 ilst, and Vorbis comments |

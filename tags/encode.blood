@@ -1,47 +1,47 @@
 namespace audio_metadata
 
-priv fn checked_size(n: u64) -> u32 fails { Error } {
-    if n > std.u32.MAX.to_u64() { fail Error.TooLarge }
+priv fn checked_size(n: u64) -> u32 fails { WriteError } {
+    if n > std.u32.MAX.to_u64() { fail WriteError.ValueTooLarge }
     n.to_u32()
 }
 
-priv fn picture_mime(pic: Picture) -> MimeType fails { Error } {
+priv fn picture_mime(pic: Picture) -> MimeType fails { WriteError } {
     if pic.mime_type is .Some(mime) { return mime.clone() }
-    let .Some(found) = MimeType.detect(pic.data) else { fail Error.InvalidPicture }
+    let .Some(found) = MimeType.detect(pic.data) else { fail WriteError.UnsupportedContent { message: "Invalid picture for this tag" } }
     found
 }
 
-priv fn text_value(item: Item) -> str fails { Error } {
+priv fn text_value(item: Item) -> str fails { WriteError } {
     match item.value {
         .Text { value } | .Locator { value } => value.clone()
-        .Binary { .. } => fail Error.UnsupportedContent { message: "Only APE tags can store binary values" }
+        .Binary { .. } => fail WriteError.UnsupportedContent { message: "Only APE tags can store binary values" }
     }
 }
 
-priv fn unsupported(t: Tag, what: str) -> Error {
+priv fn unsupported(t: Tag, what: str) -> WriteError {
     .UnsupportedContent { message: "${t.tag_type} tags cannot store $what" }
 }
 
-priv fn repeated(t: Tag, key: Key) -> Error {
+priv fn repeated(t: Tag, key: Key) -> WriteError {
     unsupported(t, "these values of $key together")
 }
 
 /// The name of the field that stores a key.
-priv fn field_name(t: Tag, key: Key) -> str fails { Error } {
+priv fn field_name(t: Tag, key: Key) -> str fails { WriteError } {
     let .Some(name) = key.name_in(t.tag_type) else { fail unsupported(t, std.text.show(key)) }
     name
 }
 
-priv fn require_text_only(t: Tag) fails { Error } {
+priv fn require_text_only(t: Tag) fails { WriteError } {
     if !t.pictures.is_empty() { fail unsupported(t, "pictures") }
     if !t.ratings.is_empty() { fail unsupported(t, "ratings") }
 }
 
-priv fn latin_field(mut out: std.bytes.Bytes, s: str, width: u64) fails { Error } {
+priv fn latin_field(mut out: std.bytes.Bytes, s: str, width: u64) fails { WriteError } {
     let end = out.len() + width
     for ch in s.chars() {
         if out.len() == end { break }
-        if ch > 255 || ch == 0 { fail Error.InvalidText { message: "Expected Latin-1 text" } }
+        if ch > 255 || ch == 0 { fail WriteError.UnsupportedContent { message: "Expected Latin-1 text" } }
         out.push_byte(ch.to_u8())
     }
     while out.len() < end { out.push_byte(0) }
@@ -49,7 +49,7 @@ priv fn latin_field(mut out: std.bytes.Bytes, s: str, width: u64) fails { Error 
 
 /// Gather the items that share a field, for tags that store each field once. ID3v2.4 and APEv2 both
 /// write a number with its total, and separate the texts of a list with zero bytes.
-priv fn frame_items(t: Tag) -> Vec<Item> fails { Error } {
+priv fn frame_items(t: Tag) -> Vec<Item> fails { WriteError } {
     let result: Vec<Item> = []
     let seen: Set<Key> = Set.new()
     let joined: Set<Key> = Set.new()
@@ -84,7 +84,7 @@ priv fn frame_items(t: Tag) -> Vec<Item> fails { Error } {
         let text = (t.text(pair.0) ?? "0").to_owned()
         if t.text(pair.1) is .Some(total) {
             if audio_metadata.internal.parse_u32_opt(text).is_none() || audio_metadata.internal.parse_u32_opt(total).is_none() {
-                fail Error.InvalidText { message: "${pair.0} and ${pair.1} must be numbers" }
+                fail WriteError.UnsupportedContent { message: "${pair.0} and ${pair.1} must be numbers" }
             }
             text.push("/$total")
         }

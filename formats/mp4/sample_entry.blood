@@ -6,7 +6,7 @@ priv fn read_stsd(
     end: u64,
     mut props: Properties,
     parse_mode: audio_metadata.ReadMode
-) fails { audio_metadata.Error } {
+) needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let c = audio_metadata.internal.Cursor.at(data, start)
     if end - c.pos < 8 {
         return
@@ -79,7 +79,7 @@ priv fn parse_mp4a_entry(
     end: u64,
     mut props: Properties,
     parse_mode: audio_metadata.ReadMode
-) fails { audio_metadata.Error } {
+) needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     props.codec = .Aac
     let .Some(hdr_len) = sound_sample_entry_header_len(data, start, end) else {
         return
@@ -221,7 +221,7 @@ priv fn parse_alac_entry(
     end: u64,
     mut props: Properties,
     parse_mode: audio_metadata.ReadMode
-) fails { audio_metadata.Error } {
+) needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     props.codec = .Alac
     let .Some(hdr_len) = sound_sample_entry_header_len(data, start, end) else {
         return
@@ -251,7 +251,7 @@ priv fn parse_flac_entry(
     end: u64,
     mut props: Properties,
     parse_mode: audio_metadata.ReadMode
-) fails { audio_metadata.Error } {
+) needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     props.codec = .Flac
     let .Some(hdr_len) = sound_sample_entry_header_len(data, start, end) else {
         return
@@ -271,15 +271,15 @@ priv fn parse_flac_entry(
     }
     let dc = audio_metadata.internal.Cursor.at(data, dfla.start + dfla.header_size())
     if dfla.end() - dc.pos < 26 {
-        if parse_mode is .Strict { fail audio_metadata.Error.Malformed { message: "MP4: size does not match the data" } }
+        audio_metadata.internal.skip_field(parse_mode, "MP4 FLAC properties", .Malformed { message: "MP4: size does not match the data" })?
         return
     }
     // Version (1) + Flags (3) + FLAC metadata block header (4)
     dc.skip(4)?
     let block_hdr = dc.read_u32_be(data)?
     let block_len = (block_hdr & 0xFFFFFF).to_u64()
-    if parse_mode is .Strict && (block_len != 34 || dc.pos + block_len > dfla.end()) {
-        fail audio_metadata.Error.Malformed { message: "MP4: size does not match the data" }
+    if block_len != 34 || dc.pos + block_len > dfla.end() {
+        audio_metadata.internal.recover_field(parse_mode, "MP4 FLAC properties", .Malformed { message: "MP4: invalid STREAMINFO size" })?
     }
     if block_len >= 18 && dc.pos + block_len <= dfla.end() {
         let si_slice = dc.read_slice(data, block_len)?

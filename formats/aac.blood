@@ -162,7 +162,7 @@ priv fn find_next_adts_frame(data: [u8], start: u64, end: u64) -> Option<(AdtsHe
 }
 
 /// Read an AAC (ADTS) file from raw bytes.
-pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> File fails { audio_metadata.Error } {
+pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> File needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let tags = audio_metadata.id3v2.TagMerger {}
     let file = File {}
     let c = audio_metadata.internal.Cursor.new(data)
@@ -186,7 +186,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
     let audio_end = trailer.1
     if options.properties {
         let .Some((fh, start)) = find_next_adts_frame(data, c.pos, audio_end) else {
-            fail audio_metadata.Error.Malformed { message: "AAC: File contains an invalid frame" }
+            fail audio_metadata.ReadError.Malformed { message: "AAC: File contains an invalid frame" }
         }
         let pos = start
         let samples = fh.samples
@@ -199,8 +199,8 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
             pos = next
         }
         let rate = fh.sample_rate.to_u64()
-        let .Some(nz_rate) = std.NonZeroU64.check(rate) else { fail audio_metadata.Error.Malformed { message: "AAC: size does not match the data" } }
-        let .Some(nz_samples) = std.NonZeroU64.check(samples) else { fail audio_metadata.Error.Malformed { message: "AAC: size does not match the data" } }
+        let .Some(nz_rate) = std.NonZeroU64.check(rate) else { fail audio_metadata.ReadError.Malformed { message: "AAC: size does not match the data" } }
+        let .Some(nz_samples) = std.NonZeroU64.check(samples) else { fail audio_metadata.ReadError.Malformed { message: "AAC: size does not match the data" } }
         let ms = audio_metadata.internal.mul_div_round_u64(samples, 1000, nz_rate)
         let duration = audio_metadata.internal.duration_from_millis_clamped(ms)
         let layout = channel_layout(fh.channels)

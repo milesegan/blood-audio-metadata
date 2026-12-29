@@ -1,45 +1,47 @@
 namespace audio_metadata
 
 test "picture flac metadata block and ape cover art parsing" {
-    // Build a raw FLAC METADATA_BLOCK_PICTURE
-    let raw = std.bytes.Bytes.new()
-    raw.push_u32_be(3) // CoverFront
-    raw.push_u32_be(9)
-    raw.push_str("image/png")
-    raw.push_u32_be(5)
-    raw.push_str("Cover")
-    raw.push_u32_be(600)
-    raw.push_u32_be(600)
-    raw.push_u32_be(24)
-    raw.push_u32_be(0)
-    let img_bytes: [u8; 8] = [0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A]
-    raw.push_u32_be(8)
-    raw.push_bytes(img_bytes)
+    provide { Diagnostics.Ignore } {
+        // Build a raw FLAC METADATA_BLOCK_PICTURE
+        let raw = std.bytes.Bytes.new()
+        raw.push_u32_be(3) // CoverFront
+        raw.push_u32_be(9)
+        raw.push_str("image/png")
+        raw.push_u32_be(5)
+        raw.push_str("Cover")
+        raw.push_u32_be(600)
+        raw.push_u32_be(600)
+        raw.push_u32_be(24)
+        raw.push_u32_be(0)
+        let img_bytes: [u8; 8] = [0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A]
+        raw.push_u32_be(8)
+        raw.push_bytes(img_bytes)
 
-    let pair = audio_metadata.flac.parse_picture(raw.view_of(), .Strict)?
-    assert pair.0.picture_type == .CoverFront
-    assert pair.0.mime_type == .Some(.Png)
-    assert pair.0.description == .Some("Cover")
-    assert pair.1.width == 600
-    assert pair.1.height == 600
-    assert pair.1.color_depth == 24
+        let pair = audio_metadata.flac.parse_picture(raw.view_of(), .Strict)?
+        assert pair.0.picture_type == .CoverFront
+        assert pair.0.mime_type == .Some(.Png)
+        assert pair.0.description == .Some("Cover")
+        assert pair.1.width == 600
+        assert pair.1.height == 600
+        assert pair.1.color_depth == 24
 
-    // Vorbis comments store the same block as base64.
-    let comments = std.bytes.Bytes.new()
-    comments.push_u32_le(0)
-    comments.push_u32_le(1)
-    put_comment(mut comments, "METADATA_BLOCK_PICTURE", std.enc.base64_str(raw.view_of(), .Standard))?
-    assert audio_metadata.ogg.read_vorbis_comments(comments.view_of(), mode: .Strict)?.pictures == [pair]
+        // Vorbis comments store the same block as base64.
+        let comments = std.bytes.Bytes.new()
+        comments.push_u32_le(0)
+        comments.push_u32_le(1)
+        put_comment(mut comments, "METADATA_BLOCK_PICTURE", std.enc.base64_str(raw.view_of(), .Standard))?
+        assert audio_metadata.ogg.read_vorbis_comments(comments.view_of(), mode: .Strict)?.pictures == [pair]
 
-    // APE cover art binary item
-    let ape_raw = std.bytes.Bytes.new()
-    ape_raw.push_str("cover.png")
-    ape_raw.push_byte(0)
-    ape_raw.push_bytes(img_bytes)
-    let ape_pic = audio_metadata.ape.parse_picture("Cover Art (Front)", ape_raw.view_of())?
-    assert ape_pic.picture_type == .CoverFront
-    assert ape_pic.mime_type == .Some(.Png)
-    assert ape_pic.description == .Some("cover.png")
+        // APE cover art binary item
+        let ape_raw = std.bytes.Bytes.new()
+        ape_raw.push_str("cover.png")
+        ape_raw.push_byte(0)
+        ape_raw.push_bytes(img_bytes)
+        let ape_pic = audio_metadata.ape.parse_picture("Cover Art (Front)", ape_raw.view_of())?
+        assert ape_pic.picture_type == .CoverFront
+        assert ape_pic.mime_type == .Some(.Png)
+        assert ape_pic.description == .Some("cover.png")
+    }
 }
 
 test "picture info PNG grayscale+alpha and minimal SOF0 jpeg" {
@@ -73,17 +75,19 @@ test "picture info PNG grayscale+alpha and minimal SOF0 jpeg" {
 }
 
 test "flac picture type > 255 maps to Other instead of truncating" {
-    let blk = std.bytes.Bytes.new()
-    blk.push_u32_be(0x103) // 259 -> low byte is 3 (CoverFront), must map to .Other!
-    blk.push_u32_be(9)
-    blk.push_str("image/png")
-    blk.push_u32_be(0) // desc
-    blk.push_u32_be(0)
-    blk.push_u32_be(0)
-    blk.push_u32_be(0)
-    blk.push_u32_be(0)
-    blk.push_u32_be(4)
-    blk.push_bytes([1, 2, 3, 4])
-    let pair = audio_metadata.flac.parse_picture(blk.view_of())?
-    assert pair.0.picture_type == .Other
+    provide { Diagnostics.Ignore } {
+        let blk = std.bytes.Bytes.new()
+        blk.push_u32_be(0x103) // 259 -> low byte is 3 (CoverFront), must map to .Other!
+        blk.push_u32_be(9)
+        blk.push_str("image/png")
+        blk.push_u32_be(0) // desc
+        blk.push_u32_be(0)
+        blk.push_u32_be(0)
+        blk.push_u32_be(0)
+        blk.push_u32_be(0)
+        blk.push_u32_be(4)
+        blk.push_bytes([1, 2, 3, 4])
+        let pair = audio_metadata.flac.parse_picture(blk.view_of())?
+        assert pair.0.picture_type == .Other
+    }
 }

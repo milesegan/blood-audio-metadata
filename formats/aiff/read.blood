@@ -34,18 +34,18 @@ pub struct File {
 }
 
 /// Read an AIFF / AIFC file from raw bytes.
-pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> File fails { audio_metadata.Error } {
+pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> File needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let tags = audio_metadata.id3v2.TagMerger {}
     if data.len() < 12 {
-        fail audio_metadata.Error.UnknownFormat
+        fail audio_metadata.ReadError.UnknownFormat
     }
     if !std.bytes.eq(data[0..4], b"FORM") {
-        fail audio_metadata.Error.UnknownFormat
+        fail audio_metadata.ReadError.UnknownFormat
     }
     let is_aiff = std.bytes.eq(data[8..12], b"AIFF")
     let is_aifc = std.bytes.eq(data[8..12], b"AIFC")
     if !is_aiff && !is_aifc {
-        fail audio_metadata.Error.UnknownFormat
+        fail audio_metadata.ReadError.UnknownFormat
     }
 
     let comm_start: u64 = 0
@@ -69,7 +69,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
 
         if (std.bytes.eq(fourcc, b"ID3 ") || std.bytes.eq(fourcc, b"id3 ")) && options.tags {
             if chunk_size > rem {
-                fail audio_metadata.Error.Malformed { message: "AIFF: size does not match the data" }
+                fail audio_metadata.ReadError.Malformed { message: "AIFF: size does not match the data" }
             }
             let chunk_slice = data[content_start..content_start + chunk_size]
             let ic = audio_metadata.internal.Cursor.new(chunk_slice)
@@ -78,7 +78,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
             tags.merge(move parsed)
         } else if std.bytes.eq(fourcc, b"COMM") && options.properties && !has_comm {
             if avail < 18 {
-                fail audio_metadata.Error.Malformed { message: "AIFF: File has an invalid \"COMM\" chunk size (< 18)" }
+                fail audio_metadata.ReadError.Malformed { message: "AIFF: File has an invalid \"COMM\" chunk size (< 18)" }
             }
             comm_start = content_start
             comm_len = avail
@@ -104,18 +104,14 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
                 let num_comments = cc.read_u16_be(data)?
                 for _ in 0..num_comments.to_u64() {
                     if comt_end - cc.pos < 8 {
-                        if options.mode is .Strict {
-                            fail audio_metadata.Error.Malformed { message: "AIFF: The \"COMT\" chunk is cut short" }
-                        }
+                        audio_metadata.internal.skip_field(options.mode, "AIFF comment", .Malformed { message: "AIFF: The \"COMT\" chunk is cut short" })?
                         break
                     }
                     let ts = cc.read_u32_be(data)?
                     let marker_id = cc.read_u16_be(data)?
                     let text_len = cc.read_u16_be(data)?.to_u64()
                     if text_len > comt_end - cc.pos {
-                        if options.mode is .Strict {
-                            fail audio_metadata.Error.Malformed { message: "AIFF: The \"COMT\" chunk is cut short" }
-                        }
+                        audio_metadata.internal.skip_field(options.mode, "AIFF comment", .Malformed { message: "AIFF: The \"COMT\" chunk is cut short" })?
                         break
                     }
                     audio_metadata.internal.check_alloc(text_len, options.max_allocation_size)?
@@ -126,9 +122,9 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
                     text_chunks.comments.push(Comment { timestamp: ts, marker_id, text: txt })
                 }
             }
-        } else if options.tags && options.mode is .Strict && (std.bytes.eq(fourcc, b"NAME") || std.bytes.eq(fourcc, b"AUTH")
+        } else if options.tags && (std.bytes.eq(fourcc, b"NAME") || std.bytes.eq(fourcc, b"AUTH")
             || std.bytes.eq(fourcc, b"(c) ") || std.bytes.eq(fourcc, b"COMT")) {
-            fail audio_metadata.Error.Malformed { message: "AIFF: A text chunk is repeated" }
+            audio_metadata.internal.skip_field(options.mode, "AIFF text", .Malformed { message: "AIFF: A text chunk is repeated" })?
         }
 
         pos = next_pos
@@ -137,10 +133,10 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
     let id3v2_tag = tags.finish()
     let properties = if options.properties {
         if !has_comm {
-            fail audio_metadata.Error.Malformed { message: "AIFF: File does not contain a \"COMM\" chunk" }
+            fail audio_metadata.ReadError.Malformed { message: "AIFF: File does not contain a \"COMM\" chunk" }
         }
         if stream_len == 0 {
-            fail audio_metadata.Error.Malformed { message: "AIFF: File does not contain a \"SSND\" chunk" }
+            fail audio_metadata.ReadError.Malformed { message: "AIFF: File does not contain a \"SSND\" chunk" }
         }
         parse_aiff_properties(data[comm_start..comm_start + comm_len], stream_len, data.len())?
     } else {
@@ -155,21 +151,21 @@ priv fn parse_aiff_properties(
     comm: [u8],
     stream_len: u32,
     file_length: u64
-) -> Properties fails { audio_metadata.Error } {
+) -> Properties fails { audio_metadata.ReadError } {
     if comm.len() < 18 {
-        fail audio_metadata.Error.Malformed { message: "AIFF: Invalid COMM chunk" }
+        fail audio_metadata.ReadError.Malformed { message: "AIFF: Invalid COMM chunk" }
     }
     let channels = std.bytes.load_u16_be(comm, 0)
     if channels == 0 {
-        fail audio_metadata.Error.Malformed { message: "AIFF: File contains 0 channels" }
+        fail audio_metadata.ReadError.Malformed { message: "AIFF: File contains 0 channels" }
     }
     let sample_frames = std.bytes.load_u32_be(comm, 2)
     let sample_size = std.bytes.load_u16_be(comm, 6)
     let .Some(sr_f64) = audio_metadata.internal.f80_be_to_positive_f64(comm[8..18]) else {
-        fail audio_metadata.Error.Malformed { message: "AIFF: Invalid sample rate" }
+        fail audio_metadata.ReadError.Malformed { message: "AIFF: Invalid sample rate" }
     }
     if sr_f64 > 4294967295.0 {
-        fail audio_metadata.Error.Malformed { message: "AIFF: Sample rate out of range" }
+        fail audio_metadata.ReadError.Malformed { message: "AIFF: Sample rate out of range" }
     }
     let sample_rate = (sr_f64 + 0.5).to_u32()
 

@@ -1,23 +1,28 @@
 namespace audio_metadata
 
 test "file type detection from extensions and empty buffer errors" {
-    assert FileType.from_ext("MP3") == .Some(.Mpeg)
-    assert FileType.from_ext("m4a") == .Some(.Mp4)
-    assert FileType.from_ext("flac") == .Some(.Flac)
-    assert FileType.from_ext("opus") == .Some(.Opus)
-    assert FileType.from_ext("ogg") == .Some(.Vorbis)
-    assert FileType.from_ext("spx") == .Some(.Speex)
-    assert FileType.from_ext("wv") == .Some(.WavPack)
-    assert FileType.from_ext("mpc") == .Some(.Mpc)
-    assert FileType.from_ext("aiff") == .Some(.Aiff)
-    assert FileType.from_ext("wav") == .Some(.Wav)
-    assert FileType.from_ext("ape") == .Some(.Ape)
-    assert FileType.from_ext("aac") == .Some(.Aac)
-    assert FileType.from_path("/music/track.01.FLAC") == .Some(.Flac)
+    provide { Diagnostics.Ignore } {
+        assert FileType.from_ext("MP3") == .Some(.Mpeg)
+        assert FileType.from_ext("m4a") == .Some(.Mp4)
+        assert FileType.from_ext("flac") == .Some(.Flac)
+        assert FileType.from_ext("opus") == .Some(.Opus)
+        assert FileType.from_ext("ogg") == .Some(.Vorbis)
+        assert FileType.from_ext("spx") == .Some(.Speex)
+        assert FileType.from_ext("wv") == .Some(.WavPack)
+        assert FileType.from_ext("mpc") == .Some(.Mpc)
+        assert FileType.from_ext("aiff") == .Some(.Aiff)
+        assert FileType.from_ext("wav") == .Some(.Wav)
+        assert FileType.from_ext("ape") == .Some(.Ape)
+        assert FileType.from_ext("aac") == .Some(.Aac)
+        assert FileType.from_path("/music/track.01.FLAC") == .Some(.Flac)
 
-    let empty: Vec<u8> = []
-    let res = try read(empty.view_of())
-    assert res.is_err()
+        let empty: Vec<u8> = []
+        let res = try { let _ = read(empty.view_of())?; false } catch {
+            ReadError.UnknownFormat => true
+            _ => ?
+        }
+        assert res
+    }
 }
 
 test "probe skips multiple ID3 tags and leading APE tags" {
@@ -42,7 +47,7 @@ test "probe skips multiple ID3 tags and leading APE tags" {
 }
 
 test "read_file reports files that cannot be read" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         for path in ["tests/assets/missing.mp3", "tests/assets/minimal"] {
             let refused = try { let _ = read_file(path)?; false } catch {
                 std.sys.IoError { path: named, .. } => named == path
@@ -51,10 +56,10 @@ test "read_file reports files that cannot be read" {
             assert refused
         }
     }
-    provide { std.sys.MemFs } {
+    provide { AudioTest } {
         std.sys.Fs.write("empty.mp3", [])?
         let unknown = try { let _ = read_file("empty.mp3")?; false } catch {
-            Error.UnknownFormat => true
+            ReadError.UnknownFormat => true
             _ => ?
         }
         assert unknown

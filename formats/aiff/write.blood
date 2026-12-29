@@ -1,6 +1,6 @@
 namespace audio_metadata
 
-priv fn put_aiff_text(mut body: std.bytes.Bytes, t: Tag) fails { Error } {
+priv fn put_aiff_text(mut body: std.bytes.Bytes, t: Tag) fails { WriteError } {
     require_text_only(t)?
     let seen: Set<Key> = Set.new()
     let stamped = std.bytes.Bytes.new()
@@ -12,7 +12,7 @@ priv fn put_aiff_text(mut body: std.bytes.Bytes, t: Tag) fails { Error } {
             if !seen.insert(item.key.clone()) { fail repeated(t, item.key) }
         } else if original_comment(t, text, used) is .Some(at) {
             if t.native[at] is .Comment { timestamp, marker_id, .. } {
-                if text.len() > std.u16.MAX.to_u64() { fail Error.TooLarge }
+                if text.len() > std.u16.MAX.to_u64() { fail WriteError.ValueTooLarge }
                 used.push(at)
                 stamped.push_u32_be(timestamp)
                 stamped.push_u16_be(marker_id)

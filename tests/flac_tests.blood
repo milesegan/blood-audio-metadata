@@ -1,7 +1,7 @@
 namespace audio_metadata
 
 test "flac full_test tags and exact properties" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let f = read_fixture("minimal/full_test.flac")?
         assert f.file_type == .Flac
         assert f.properties.duration_ms() == 1428
@@ -25,7 +25,7 @@ test "flac full_test tags and exact properties" {
 }
 
 test "flac with leading id3v2 tag" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let f = read_fixture_by_content("flac_with_id3v2.flac")?
         assert f.file_type == .Flac
         assert f.has_tag(.Id3v2)
@@ -39,72 +39,77 @@ test "FLAC sample rate fits in 20 bits" {
 }
 
 test "strict FLAC requires a complete STREAMINFO with valid fields" {
-    let strict = ReadOptions { mode: .Strict }
-    let sizes: [u64; 4] = [18, 33, 34, 35]
-    for size in sizes {
-        let data = std.bytes.Bytes.new()
-        data.push_str("fLaC")
-        data.push_u32_be(0x80000000 | size.to_u32())
-        data.push_u16_be(4096)
-        data.push_u16_be(4096)
-        for _ in 0..6 { data.push_byte(0) }
-        data.push_u32_be((48000 << 12) | (15 << 4))
-        for _ in 14..size { data.push_byte(0) }
-        let result = try read(data.view_of(), strict)
-        if size == 34 { assert result.is_ok() } else { assert result.is_err() }
-    }
-    let zeros: Vec<u8> = Vec.filled(34, 0)
-    let invalid_fields = try audio_metadata.flac.validate_streaminfo(zeros.view_of())
-    assert invalid_fields.is_err()
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
+        let strict = ReadOptions { mode: .Strict }
+        let sizes: [u64; 4] = [18, 33, 34, 35]
+        for size in sizes {
+            let data = std.bytes.Bytes.new()
+            data.push_str("fLaC")
+            data.push_u32_be(0x80000000 | size.to_u32())
+            data.push_u16_be(4096)
+            data.push_u16_be(4096)
+            for _ in 0..6 { data.push_byte(0) }
+            data.push_u32_be((48000 << 12) | (15 << 4))
+            for _ in 14..size { data.push_byte(0) }
+            let result: Option<AudioFile> = try read(data.view_of(), strict)
+            assert result.is_some() == (size == 34)
+        }
+        let zeros: Vec<u8> = Vec.filled(34, 0)
+        let invalid_fields = try audio_metadata.flac.validate_streaminfo(zeros.view_of())
+        assert invalid_fields.is_err()
         let file = read_file("tests/assets/minimal/full_test.flac", strict)?
         assert file.properties.sample_rate == .Some(48000)
     }
 }
 
 test "FLAC merges consecutive ID3 tags" {
-    // FLAC preceded by two consecutive ID3v2 tags parses cleanly via read
-    let multi_flac = std.bytes.Bytes.new()
-    // ID3v2 #1: TIT2="One"
-    multi_flac.push_str("ID3")
-    multi_flac.push_bytes([3, 0, 0, 0, 0, 0, 14])
-    multi_flac.push_str("TIT2")
-    multi_flac.push_u32_be(4)
-    multi_flac.push_u16_be(0)
-    multi_flac.push_bytes([0, 'O', 'n', 'e'])
-    // ID3v2 #2: TALB="Two"
-    multi_flac.push_str("ID3")
-    multi_flac.push_bytes([3, 0, 0, 0, 0, 0, 14])
-    multi_flac.push_str("TALB")
-    multi_flac.push_u32_be(4)
-    multi_flac.push_u16_be(0)
-    multi_flac.push_bytes([0, 'T', 'w', 'o'])
-    // Minimal fLaC + STREAMINFO (last_block=1, type=0, len=34)
-    multi_flac.push_str("fLaC")
-    multi_flac.push_u32_be(0x8000_0022)
-    for _ in 0..10 { multi_flac.push_byte(0) }
-    // sr=44100 (0xAC44), ch=2 (1), bps=16 (15), total_hi=0 -> (0xAC44 << 12) | (1 << 9) | (15 << 4)
-    multi_flac.push_u32_be((44100 << 12) | (1 << 9) | (15 << 4))
-    multi_flac.push_u32_be(44100) // 1s
-    for _ in 0..16 { multi_flac.push_byte(0) }
-    let tf = read(multi_flac.view_of())?
-    assert tf.file_type == .Flac
-    let .Some(id3_t) = tf.tag(.Id3v2) else { assert false; return }
-    assert id3_t.title() == .Some("One")
-    assert id3_t.album() == .Some("Two")
+    provide { Diagnostics.Ignore } {
+        // FLAC preceded by two consecutive ID3v2 tags parses cleanly via read
+        let multi_flac = std.bytes.Bytes.new()
+        // ID3v2 #1: TIT2="One"
+        multi_flac.push_str("ID3")
+        multi_flac.push_bytes([3, 0, 0, 0, 0, 0, 14])
+        multi_flac.push_str("TIT2")
+        multi_flac.push_u32_be(4)
+        multi_flac.push_u16_be(0)
+        multi_flac.push_bytes([0, 'O', 'n', 'e'])
+        // ID3v2 #2: TALB="Two"
+        multi_flac.push_str("ID3")
+        multi_flac.push_bytes([3, 0, 0, 0, 0, 0, 14])
+        multi_flac.push_str("TALB")
+        multi_flac.push_u32_be(4)
+        multi_flac.push_u16_be(0)
+        multi_flac.push_bytes([0, 'T', 'w', 'o'])
+        // Minimal fLaC + STREAMINFO (last_block=1, type=0, len=34)
+        multi_flac.push_str("fLaC")
+        multi_flac.push_u32_be(0x8000_0022)
+        for _ in 0..10 { multi_flac.push_byte(0) }
+        // sr=44100 (0xAC44), ch=2 (1), bps=16 (15), total_hi=0 -> (0xAC44 << 12) | (1 << 9) | (15 << 4)
+        multi_flac.push_u32_be((44100 << 12) | (1 << 9) | (15 << 4))
+        multi_flac.push_u32_be(44100) // 1s
+        for _ in 0..16 { multi_flac.push_byte(0) }
+        let tf = read(multi_flac.view_of())?
+        assert tf.file_type == .Flac
+        let .Some(id3_t) = tf.tag(.Id3v2) else { assert false; return }
+        assert id3_t.title() == .Some("One")
+        assert id3_t.album() == .Some("Two")
+    }
 }
 
 test "write comments to flac" {
-    provide { std.sys.Host } { check_replace("full_test.flac", .VorbisComments)? }
+    provide { FixtureTest } { check_replace("full_test.flac", .VorbisComments)? }
 }
 
 test "write rejects legacy ID3 on FLAC but permits removal" {
-    provide { std.sys.Host } {
-        let data = std.sys.Fs.read("tests/assets/flac_with_id3v2.flac")?
+    provide { FixtureTest } {
+        let data = Fixtures.bytes("flac_with_id3v2.flac")?
         let tag = Tag.new(.Id3v2)
         tag.push_text(.TrackTitle, "Title")
-        let rejected = try tag.write(data)
-        assert rejected == .Err(Error.UnsupportedTag { file_type: .Flac, tag_type: tag.tag_type })
+        let rejected = try { let _ = tag.write(data)?; false } catch {
+            WriteError.UnsupportedTag { file_type, tag_type } => file_type == .Flac && tag_type == tag.tag_type
+            _ => ?
+        }
+        assert rejected
         let stripped = remove_tag(data, .Id3v2)?
         assert std.bytes.eq(stripped.view_of()[..4], b"fLaC")
         let file = read(stripped)?
@@ -117,7 +122,7 @@ test "write rejects legacy ID3 on FLAC but permits removal" {
 }
 
 test "write FLAC preserves vendor and unrelated metadata, including a last STREAMINFO block" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let data = source_bytes("full_test.flac")?
         let tag = Tag.new(.VorbisComments)
         tag.push_text(.TrackTitle, "New")
@@ -134,7 +139,10 @@ test "write FLAC preserves vendor and unrelated metadata, including a last STREA
         assert added[42] == 132
         assert remove_tag(added, .VorbisComments)? == minimal
         let broken = added.slice(0, 46)
-        let result = try tag.write(broken)
-        assert result.is_err()
+        let result = try { let _ = tag.write(broken)?; false } catch {
+            ReadError.Malformed { .. } => true
+            _ => ?
+        }
+        assert result
     }
 }

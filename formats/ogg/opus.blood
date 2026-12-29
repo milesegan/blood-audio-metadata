@@ -30,21 +30,21 @@ pub struct OpusFile {
 }
 
 /// Read an Ogg Opus file from raw bytes.
-pub fn read_opus(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> OpusFile fails { audio_metadata.Error } {
+pub fn read_opus(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> OpusFile needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let res = collect_packets(data, 2, options.max_allocation_size, options.tags)?
     let first_hdr = res.0
     let packets = res.1
 
     let id_pkt = packets[0].view_of()
     if id_pkt.len() < 19 || !std.bytes.eq(id_pkt[0..8], b"OpusHead") {
-        fail audio_metadata.Error.Malformed { message: "Ogg: Invalid OpusHead identification packet" }
+        fail audio_metadata.ReadError.Malformed { message: "Ogg: Invalid OpusHead identification packet" }
     }
 
     let tag: Option<VorbisComments> = .None
     if options.tags {
         let meta_pkt = packets[1].view_of()
         if meta_pkt.len() < 8 || !std.bytes.eq(meta_pkt[0..8], b"OpusTags") {
-            fail audio_metadata.Error.Malformed { message: "Ogg: Invalid OpusTags metadata packet" }
+            fail audio_metadata.ReadError.Malformed { message: "Ogg: Invalid OpusTags metadata packet" }
         }
         let vc = read_vorbis_comments(meta_pkt[8..], options)?
         tag = .Some(vc)
@@ -58,7 +58,7 @@ pub fn read_opus(data: [u8], options: audio_metadata.ReadOptions = audio_metadat
         let input_sample_rate = std.bytes.load_u32_le(id_pkt, 12)
         let mapping_family = id_pkt[18]
         if channels == 0 || (mapping_family == 0 && channels > 2) || (mapping_family == 1 && channels > 8) {
-            fail audio_metadata.Error.Malformed { message: "Ogg: Invalid channel count for mapping family" }
+            fail audio_metadata.ReadError.Malformed { message: "Ogg: Invalid channel count for mapping family" }
         }
         let channel_mask: Option<audio_metadata.ChannelMask> = if mapping_family == 0 || mapping_family == 1 {
             if audio_metadata.OpusChannels.check(channels) is .Some(ch) {

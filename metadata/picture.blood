@@ -158,16 +158,16 @@ pub struct PictureInfo {
     pub num_colors: u32 = 0
 }
 
-priv fn png_info(data: [u8]) -> PictureInfo fails { Error } {
+priv fn png_info(data: [u8]) -> PictureInfo fails { ReadError } {
     if data.len() < 26 {
-        fail Error.InvalidPicture
+        fail ReadError.InvalidPicture
     }
     if !(data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G'
         && data[4] == 0x0D && data[5] == 0x0A && data[6] == 0x1A && data[7] == 0x0A) {
-        fail Error.InvalidPicture
+        fail ReadError.InvalidPicture
     }
     if !(data[12] == 'I' && data[13] == 'H' && data[14] == 'D' && data[15] == 'R') {
-        fail Error.InvalidPicture
+        fail ReadError.InvalidPicture
     }
     let width = std.bytes.load_u32_be(data, 16)
     let height = std.bytes.load_u32_be(data, 20)
@@ -199,18 +199,18 @@ priv fn png_info(data: [u8]) -> PictureInfo fails { Error } {
     PictureInfo { width, height, color_depth, num_colors }
 }
 
-priv fn jpeg_info(data: [u8]) -> PictureInfo fails { Error } {
+priv fn jpeg_info(data: [u8]) -> PictureInfo fails { ReadError } {
     if data.len() < 4 {
-        fail Error.InvalidPicture
+        fail ReadError.InvalidPicture
     }
     if !(data[0] == 0xFF && data[1] == 0xD8) {
-        fail Error.InvalidPicture
+        fail ReadError.InvalidPicture
     }
     let pos: u64 = 2
     while pos < data.len() {
         // Skip fill 0xFF bytes; every marker begins with 0xFF
         if data[pos] != 0xFF {
-            fail Error.InvalidPicture
+            fail ReadError.InvalidPicture
         }
         while pos < data.len() && data[pos] == 0xFF {
             pos += 1
@@ -236,12 +236,12 @@ priv fn jpeg_info(data: [u8]) -> PictureInfo fails { Error } {
         }
         let slen = std.bytes.load_u16_be(data, pos).to_u64()
         if slen < 2 || slen - 2 > data.len() - (pos + 2) {
-            fail Error.InvalidPicture
+            fail ReadError.InvalidPicture
         }
         let seg_start = pos + 2
         if marker == 0xC0 || marker == 0xC2 {
             if slen < 8 {
-                fail Error.InvalidPicture
+                fail ReadError.InvalidPicture
             }
             let precision = data[seg_start].to_u32()
             let height = std.bytes.load_u16_be(data, seg_start + 1).to_u32()
@@ -256,15 +256,15 @@ priv fn jpeg_info(data: [u8]) -> PictureInfo fails { Error } {
         }
         pos = seg_start + (slen - 2)
     }
-    fail Error.InvalidPicture
+    fail ReadError.InvalidPicture
 }
 
 /// Read the header of a PNG or JPEG image.
-pub fn PictureInfo.from_bytes(data: [u8]) -> PictureInfo fails { Error } {
+pub fn PictureInfo.from_bytes(data: [u8]) -> PictureInfo fails { ReadError } {
     match MimeType.detect(data) {
         .Some(.Png) => png_info(data)?
         .Some(.Jpeg) => jpeg_info(data)?
-        _ => fail Error.InvalidPicture
+        _ => fail ReadError.InvalidPicture
     }
 }
 

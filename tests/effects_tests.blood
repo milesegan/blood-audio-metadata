@@ -1,0 +1,48 @@
+namespace audio_metadata
+
+test "compressed ID3 output limits propagate in every mode" {
+    provide { FixtureFiles, Diagnostics.Collect } {
+        let title = std.bytes.Bytes.new()
+        title.push_byte(3)
+        for _ in 0..256 { title.push_byte('a') }
+        let body = std.bytes.Bytes.new()
+        push_synchsafe(mut body, title.len())
+        body.push_bytes(std.compress.deflate.deflate_zlib(title.view_of()))
+        let frames = std.bytes.Bytes.new()
+        push_frame(mut frames, "TIT2", 9, body)
+        let data = with_id3_frames(source_bytes("untagged.aac")?, 4, frames)
+        for mode in [ReadMode.Strict, .BestAttempt, .Relaxed] {
+            let limited = try {
+                let _ = read(data, mode: mode, max_allocation_size: 64)?
+                false
+            } catch {
+                LimitExceeded { requested, limit } => requested > limit && limit == 64
+                _ => ?
+            }
+            assert limited
+        }
+        assert read(data, max_allocation_size: 0)?.has_tag(.Id3v2)
+        assert DiagnosticLog.take().is_empty()
+    }
+}
+
+test "MPEG prefix recovery cannot swallow an allocation limit" {
+    provide { FixtureFiles, Diagnostics.Collect } {
+        let frames = std.bytes.Bytes.new()
+        push_frame(mut frames, "TIT2", 0, b"\x03long title")
+        let data = std.bytes.Bytes.new()
+        data.push_str("junk")
+        data.push_bytes(with_id3_frames(source_bytes("full_test.mp3")?, 4, frames))
+        for mode in [ReadMode.BestAttempt, .Relaxed] {
+            let limited = try {
+                let _ = read_as(data, .Mpeg, mode: mode, max_allocation_size: 8)?
+                false
+            } catch {
+                LimitExceeded { requested, limit } => requested == 11 && limit == 8
+                _ => ?
+            }
+            assert limited
+        }
+        assert DiagnosticLog.take().is_empty()
+    }
+}

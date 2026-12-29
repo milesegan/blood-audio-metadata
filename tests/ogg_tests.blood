@@ -1,7 +1,7 @@
 namespace audio_metadata
 
 test "ogg vorbis, opus, and speex tags and exact properties" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let ogg = read_fixture_by_content("minimal/full_test.ogg")?
         assert ogg.file_type == .Vorbis
         assert ogg.properties.duration_ms() == 1451
@@ -39,118 +39,122 @@ test "ogg vorbis, opus, and speex tags and exact properties" {
 }
 
 test "Opus mapping family 255 and interleaved Ogg streams" {
-    // Build an Opus stream with an interleaved foreign Ogg page (serial=99) between OpusHead (serial=1) and OpusTags (serial=1)
-    let ogg = std.bytes.Bytes.new()
-    // Page 0 (serial=1): OpusHead with mapping_family=255, channels=2
-    ogg.push_str("OggS")
-    ogg.push_byte(0) // version
-    ogg.push_byte(0x02) // BOS
-    ogg.push_u64_le(0) // abgp
-    ogg.push_u32_le(1) // serial 1
-    ogg.push_u32_le(0) // seq 0
-    ogg.push_u32_le(0) // crc
-    ogg.push_byte(1) // 1 segment
-    ogg.push_byte(19) // 19 bytes
-    ogg.push_str("OpusHead")
-    ogg.push_byte(1) // version
-    ogg.push_byte(2) // channels
-    ogg.push_u16_le(0) // pre_skip
-    ogg.push_u32_le(48000) // input sr
-    ogg.push_u16_le(0) // gain
-    ogg.push_byte(255) // mapping_family = 255 (channel_mask must be .None)
+    provide { Diagnostics.Ignore } {
+        // Build an Opus stream with an interleaved foreign Ogg page (serial=99) between OpusHead (serial=1) and OpusTags (serial=1)
+        let ogg = std.bytes.Bytes.new()
+        // Page 0 (serial=1): OpusHead with mapping_family=255, channels=2
+        ogg.push_str("OggS")
+        ogg.push_byte(0) // version
+        ogg.push_byte(0x02) // BOS
+        ogg.push_u64_le(0) // abgp
+        ogg.push_u32_le(1) // serial 1
+        ogg.push_u32_le(0) // seq 0
+        ogg.push_u32_le(0) // crc
+        ogg.push_byte(1) // 1 segment
+        ogg.push_byte(19) // 19 bytes
+        ogg.push_str("OpusHead")
+        ogg.push_byte(1) // version
+        ogg.push_byte(2) // channels
+        ogg.push_u16_le(0) // pre_skip
+        ogg.push_u32_le(48000) // input sr
+        ogg.push_u16_le(0) // gain
+        ogg.push_byte(255) // mapping_family = 255 (channel_mask must be .None)
 
-    // Interleaved foreign page (serial=99)
-    ogg.push_str("OggS")
-    ogg.push_byte(0)
-    ogg.push_byte(0x02)
-    ogg.push_u64_le(0)
-    ogg.push_u32_le(99) // foreign serial!
-    ogg.push_u32_le(0)
-    ogg.push_u32_le(0)
-    ogg.push_byte(1)
-    ogg.push_byte(4)
-    ogg.push_str("JUNK")
+        // Interleaved foreign page (serial=99)
+        ogg.push_str("OggS")
+        ogg.push_byte(0)
+        ogg.push_byte(0x02)
+        ogg.push_u64_le(0)
+        ogg.push_u32_le(99) // foreign serial!
+        ogg.push_u32_le(0)
+        ogg.push_u32_le(0)
+        ogg.push_byte(1)
+        ogg.push_byte(4)
+        ogg.push_str("JUNK")
 
-    // Page 1 (serial=1): OpusTags with TITLE=MuxOK
-    let vc_pkt = std.bytes.Bytes.new()
-    vc_pkt.push_str("OpusTags")
-    vc_pkt.push_u32_le(1)
-    vc_pkt.push_str("v")
-    vc_pkt.push_u32_le(1)
-    vc_pkt.push_u32_le(11)
-    vc_pkt.push_str("TITLE=MuxOK")
-    ogg.push_str("OggS")
-    ogg.push_byte(0)
-    ogg.push_byte(0x04) // EOS
-    ogg.push_u64_le(48000) // 1s
-    ogg.push_u32_le(1) // serial 1
-    ogg.push_u32_le(1)
-    ogg.push_u32_le(0)
-    ogg.push_byte(1)
-    ogg.push_byte(vc_pkt.len().to_u8())
-    ogg.push_bytes(vc_pkt.view_of())
+        // Page 1 (serial=1): OpusTags with TITLE=MuxOK
+        let vc_pkt = std.bytes.Bytes.new()
+        vc_pkt.push_str("OpusTags")
+        vc_pkt.push_u32_le(1)
+        vc_pkt.push_str("v")
+        vc_pkt.push_u32_le(1)
+        vc_pkt.push_u32_le(11)
+        vc_pkt.push_str("TITLE=MuxOK")
+        ogg.push_str("OggS")
+        ogg.push_byte(0)
+        ogg.push_byte(0x04) // EOS
+        ogg.push_u64_le(48000) // 1s
+        ogg.push_u32_le(1) // serial 1
+        ogg.push_u32_le(1)
+        ogg.push_u32_le(0)
+        ogg.push_byte(1)
+        ogg.push_byte(vc_pkt.len().to_u8())
+        ogg.push_bytes(vc_pkt.view_of())
 
-    let opus = audio_metadata.ogg.read_opus(ogg.view_of(), ReadOptions {})?
-    assert opus.properties.channel_mask.is_none()
-    let .Some(vc) = opus.vorbis_comments_tag else { assert false; return }
-    assert Tag.from_vorbis_comments(move vc).title() == .Some("MuxOK")
+        let opus = audio_metadata.ogg.read_opus(ogg.view_of(), ReadOptions {})?
+        assert opus.properties.channel_mask.is_none()
+        let .Some(vc) = opus.vorbis_comments_tag else { assert false; return }
+        assert Tag.from_vorbis_comments(move vc).title() == .Some("MuxOK")
+    }
 }
 
 test "empty Ogg end page supplies the final granule position" {
-    // Ogg 0-segment EOS page carries final granule position
-    let ogg0 = std.bytes.Bytes.new()
-    ogg0.push_str("OggS")
-    ogg0.push_bytes([0, 0x02])
-    ogg0.push_u64_le(0)
-    ogg0.push_u32_le(7)
-    ogg0.push_u32_le(0)
-    ogg0.push_u32_le(0)
-    ogg0.push_bytes([1, 19])
-    ogg0.push_str("OpusHead")
-    ogg0.push_bytes([1, 2])
-    ogg0.push_u16_le(0)
-    ogg0.push_u32_le(48000)
-    ogg0.push_u16_le(0)
-    ogg0.push_byte(0)
-    // Page 1: OpusTags
-    let otags = std.bytes.Bytes.new()
-    otags.push_str("OpusTags")
-    otags.push_u32_le(0)
-    otags.push_u32_le(0)
-    ogg0.push_str("OggS")
-    ogg0.push_bytes([0, 0])
-    ogg0.push_u64_le(0)
-    ogg0.push_u32_le(7)
-    ogg0.push_u32_le(1)
-    ogg0.push_u32_le(0)
-    ogg0.push_bytes([1, otags.len().to_u8()])
-    ogg0.push_bytes(otags.view_of())
-    // Page 2: 0-segment EOS page with abgp = 96000 (2s at 48kHz)
-    ogg0.push_str("OggS")
-    ogg0.push_bytes([0, 0x04])
-    ogg0.push_u64_le(96000)
-    ogg0.push_u32_le(7)
-    ogg0.push_u32_le(2)
-    ogg0.push_u32_le(0)
-    ogg0.push_byte(0) // 0 segments!
-    let opus0 = audio_metadata.ogg.read_opus(ogg0.view_of(), ReadOptions {})?
-    assert opus0.properties.duration.ns / 1_000_000 == 2000
+    provide { Diagnostics.Ignore } {
+        // Ogg 0-segment EOS page carries final granule position
+        let ogg0 = std.bytes.Bytes.new()
+        ogg0.push_str("OggS")
+        ogg0.push_bytes([0, 0x02])
+        ogg0.push_u64_le(0)
+        ogg0.push_u32_le(7)
+        ogg0.push_u32_le(0)
+        ogg0.push_u32_le(0)
+        ogg0.push_bytes([1, 19])
+        ogg0.push_str("OpusHead")
+        ogg0.push_bytes([1, 2])
+        ogg0.push_u16_le(0)
+        ogg0.push_u32_le(48000)
+        ogg0.push_u16_le(0)
+        ogg0.push_byte(0)
+        // Page 1: OpusTags
+        let otags = std.bytes.Bytes.new()
+        otags.push_str("OpusTags")
+        otags.push_u32_le(0)
+        otags.push_u32_le(0)
+        ogg0.push_str("OggS")
+        ogg0.push_bytes([0, 0])
+        ogg0.push_u64_le(0)
+        ogg0.push_u32_le(7)
+        ogg0.push_u32_le(1)
+        ogg0.push_u32_le(0)
+        ogg0.push_bytes([1, otags.len().to_u8()])
+        ogg0.push_bytes(otags.view_of())
+        // Page 2: 0-segment EOS page with abgp = 96000 (2s at 48kHz)
+        ogg0.push_str("OggS")
+        ogg0.push_bytes([0, 0x04])
+        ogg0.push_u64_le(96000)
+        ogg0.push_u32_le(7)
+        ogg0.push_u32_le(2)
+        ogg0.push_u32_le(0)
+        ogg0.push_byte(0) // 0 segments!
+        let opus0 = audio_metadata.ogg.read_opus(ogg0.view_of(), ReadOptions {})?
+        assert opus0.properties.duration.ns / 1_000_000 == 2000
+    }
 }
 
 test "write comments to opus" {
-    provide { std.sys.Host } { check_replace("full_test.opus", .VorbisComments)? }
+    provide { FixtureTest } { check_replace("full_test.opus", .VorbisComments)? }
 }
 
 test "write comments to ogg" {
-    provide { std.sys.Host } { check_replace("full_test.ogg", .VorbisComments)? }
+    provide { FixtureTest } { check_replace("full_test.ogg", .VorbisComments)? }
 }
 
 test "write comments to spx" {
-    provide { std.sys.Host } { check_replace("full_test.spx", .VorbisComments)? }
+    provide { FixtureTest } { check_replace("full_test.spx", .VorbisComments)? }
 }
 
 test "write Ogg comments spanning pages retains setup and audio packets" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let bytes = source_bytes("full_test.ogg")?
         let tag = Tag.new(.VorbisComments)
         let large = ""
@@ -180,7 +184,7 @@ test "write Ogg comments spanning pages retains setup and audio packets" {
 }
 
 test "Vorbis setup split from a comment has no granule before packet completion" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let original = source_bytes("full_test.ogg")?
         // Split the second page after the comment and one full setup lace.
         let cursor = audio_metadata.internal.Cursor.new(original)

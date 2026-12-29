@@ -1,6 +1,6 @@
 namespace audio_metadata
 
-priv fn put_riff_info(mut body: std.bytes.Bytes, t: Tag) fails { Error } {
+priv fn put_riff_info(mut body: std.bytes.Bytes, t: Tag) fails { WriteError } {
     if !t.pictures.is_empty() { fail unsupported(t, "pictures") }
     let payload = std.bytes.Bytes.new()
     payload.push_str("INFO")
@@ -13,8 +13,8 @@ priv fn put_riff_info(mut body: std.bytes.Bytes, t: Tag) fails { Error } {
     put_chunk(mut body, "LIST", payload, true)?
 }
 
-priv fn put_info(mut out: std.bytes.Bytes, id: str, text: str) fails { Error } {
-    if text.contains("\0") { fail Error.InvalidText { message: "RIFF INFO text cannot contain zero bytes" } }
+priv fn put_info(mut out: std.bytes.Bytes, id: str, text: str) fails { WriteError } {
+    if text.contains("\0") { fail WriteError.UnsupportedContent { message: "RIFF INFO text cannot contain zero bytes" } }
     let value = std.bytes.of_str(text)
     value.push(0)
     put_chunk(mut out, id, value, true)?

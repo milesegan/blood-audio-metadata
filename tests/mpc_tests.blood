@@ -1,7 +1,7 @@
 namespace audio_metadata
 
 test "musepack sv5, sv7, and sv8 properties and tags" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let sv5 = read_fixture("minimal/mpc_sv5.mpc")?
         assert sv5.file_type == .Mpc
         assert sv5.properties.duration_ms() == 26347
@@ -28,8 +28,8 @@ test "musepack sv5, sv7, and sv8 properties and tags" {
 }
 
 test "legacy Musepack detection works after ID3 and rejects unrelated data" {
-    provide { std.sys.Host } {
-        let bytes = std.sys.Fs.read("tests/assets/minimal/mpc_sv5.mpc")?
+    provide { FixtureTest } {
+        let bytes = Fixtures.bytes("minimal/mpc_sv5.mpc")?
         let file = read(bytes.view_of())?
         assert file.file_type == .Mpc
         assert file.properties.duration_ms() == 26347
@@ -49,18 +49,21 @@ test "legacy Musepack detection works after ID3 and rejects unrelated data" {
 }
 
 test "write Ape to mpc_sv8.mpc" {
-    provide { std.sys.Host } { check_replace("mpc_sv8.mpc", .Ape)? }
+    provide { FixtureTest } { check_replace("mpc_sv8.mpc", .Ape)? }
 }
 
 test "write rejects legacy Musepack ID3 tags but permits removal" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let bytes = source_bytes("mpc_sv8.mpc")?
         let kinds: Vec<TagType> = [.Id3v1, .Id3v2]
         for kind in kinds {
             let tag = Tag.new(kind)
             tag.push_text(.TrackTitle, "Title")
-            let rejected = try tag.write(bytes)
-            assert rejected == .Err(Error.UnsupportedTag { file_type: .Mpc, tag_type: tag.tag_type })
+            let rejected = try { let _ = tag.write(bytes)?; false } catch {
+                WriteError.UnsupportedTag { file_type, tag_type } => file_type == .Mpc && tag_type == tag.tag_type
+                _ => ?
+            }
+            assert rejected
             let stripped = read(remove_tag(bytes, kind)?)?
             assert !stripped.has_tag(kind)
             assert stripped.has_tag(.Ape)

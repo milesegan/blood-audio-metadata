@@ -85,12 +85,12 @@ pub fn latin1_decode(bytes: [u8]) -> str {
 }
 
 /// Decode UTF-8 bytes into a string, trimming trailing NULs.
-pub fn utf8_decode(bytes: [u8]) -> str fails { audio_metadata.Error } {
+pub fn utf8_decode(bytes: [u8]) -> str fails { audio_metadata.ReadError } {
     let trimmed = trim_end_null_bytes(bytes)
     try {
         std.bytes.to_str(trimmed)?
     } catch {
-        std.Malformed { .. } => fail audio_metadata.Error.InvalidText { message: "Expected a UTF-8 string" }
+        std.Malformed { .. } => fail audio_metadata.ReadError.InvalidText { message: "Expected a UTF-8 string" }
     }
 }
 
@@ -112,12 +112,12 @@ pub enum Utf16Order {
 }
 
 /// Decode UTF-16 code units into a UTF-8 string using the given byte-order mode.
-priv fn utf16_decode_bytes_ordered(bytes: [u8], order: Utf16Order) -> str fails { audio_metadata.Error } {
+priv fn utf16_decode_bytes_ordered(bytes: [u8], order: Utf16Order) -> str fails { audio_metadata.ReadError } {
     if bytes.is_empty() {
         return ""
     }
     if bytes.len() % 2 != 0 {
-        fail audio_metadata.Error.InvalidText { message: "UTF-16 string has an odd length" }
+        fail audio_metadata.ReadError.InvalidText { message: "UTF-16 string has an odd length" }
     }
     let pairs = bytes.len() / 2
     let words: Vec<u16> = Vec.with_capacity(pairs)
@@ -148,11 +148,11 @@ priv fn utf16_decode_bytes_ordered(bytes: [u8], order: Utf16Order) -> str fails 
 }
 
 /// Decode UTF-16 code units (big-endian or little-endian) into a UTF-8 string (filtering embedded BOMs).
-pub fn utf16_decode_bytes(bytes: [u8], big_endian: bool) -> str fails { audio_metadata.Error } {
+pub fn utf16_decode_bytes(bytes: [u8], big_endian: bool) -> str fails { audio_metadata.ReadError } {
     utf16_decode_bytes_ordered(bytes, if big_endian { .BeWithBom } else { .LeWithBom })?
 }
 
-priv fn utf16_decode_words(words: [u16]) -> str fails { audio_metadata.Error } {
+priv fn utf16_decode_words(words: [u16]) -> str fails { audio_metadata.ReadError } {
     let end = words.len()
     while end > 0 && words[end - 1] == 0 {
         end -= 1
@@ -164,23 +164,23 @@ priv fn utf16_decode_words(words: [u16]) -> str fails { audio_metadata.Error } {
         i += 1
         if w >= 0xD800 && w <= 0xDBFF {
             if i >= end {
-                fail audio_metadata.Error.InvalidText { message: "Invalid UTF-16 string" }
+                fail audio_metadata.ReadError.InvalidText { message: "Invalid UTF-16 string" }
             }
             let low = words[i]
             if low < 0xDC00 || low > 0xDFFF {
-                fail audio_metadata.Error.InvalidText { message: "Invalid UTF-16 string" }
+                fail audio_metadata.ReadError.InvalidText { message: "Invalid UTF-16 string" }
             }
             i += 1
             let cp: u32 = 0x10000 + (((w - 0xD800).to_u32() << 10) | (low - 0xDC00).to_u32())
             let .Some(ch) = std.text.Char.check(cp) else {
-                fail audio_metadata.Error.InvalidText { message: "Invalid UTF-16 string" }
+                fail audio_metadata.ReadError.InvalidText { message: "Invalid UTF-16 string" }
             }
             push_codepoint(mut out, ch)
         } else if w >= 0xDC00 && w <= 0xDFFF {
-            fail audio_metadata.Error.InvalidText { message: "Invalid UTF-16 string" }
+            fail audio_metadata.ReadError.InvalidText { message: "Invalid UTF-16 string" }
         } else {
             let .Some(ch) = std.text.Char.check(w.to_u32()) else {
-                fail audio_metadata.Error.InvalidText { message: "Invalid UTF-16 string" }
+                fail audio_metadata.ReadError.InvalidText { message: "Invalid UTF-16 string" }
             }
             push_codepoint(mut out, ch)
         }
@@ -188,7 +188,7 @@ priv fn utf16_decode_words(words: [u16]) -> str fails { audio_metadata.Error } {
     try {
         out.to_str()?
     } catch {
-        std.Malformed { .. } => fail audio_metadata.Error.InvalidText { message: "Invalid UTF-16 string" }
+        std.Malformed { .. } => fail audio_metadata.ReadError.InvalidText { message: "Invalid UTF-16 string" }
     }
 }
 
@@ -230,7 +230,7 @@ priv fn read_to_terminator(mut c: Cursor, data: [u8], encoding: audio_metadata.i
 }
 
 /// Decode text from a cursor according to `TextDecodeOptions`.
-pub fn decode_text(mut c: Cursor, data: [u8], options: TextDecodeOptions) -> DecodeTextResult fails { audio_metadata.Error } {
+pub fn decode_text(mut c: Cursor, data: [u8], options: TextDecodeOptions) -> DecodeTextResult fails { audio_metadata.ReadError } {
     let raw_bytes: Vec<u8> = []
     let bytes_read: u64 = 0
     if options.terminated {
@@ -256,10 +256,10 @@ pub fn decode_text(mut c: Cursor, data: [u8], options: TextDecodeOptions) -> Dec
         .Latin1 => latin1_decode(raw_bytes.view_of())
         .UTF16 => {
             if raw_bytes.len() < 2 {
-                fail audio_metadata.Error.InvalidText { message: "UTF-16 string has an invalid length (< 2)" }
+                fail audio_metadata.ReadError.InvalidText { message: "UTF-16 string has an invalid length (< 2)" }
             }
             if raw_bytes.len() % 2 != 0 {
-                fail audio_metadata.Error.InvalidText { message: "UTF-16 string has an odd length" }
+                fail audio_metadata.ReadError.InvalidText { message: "UTF-16 string has an odd length" }
             }
             let raw_view = raw_bytes.view_of()
             let all_zero = for zi in 0..raw_view.len() {
@@ -286,7 +286,7 @@ pub fn decode_text(mut c: Cursor, data: [u8], options: TextDecodeOptions) -> Dec
                 } else if bom[0] == 0xFF && bom[1] == 0xFE {
                     utf16_decode_bytes_ordered(raw_view[start_off..], .LeWithBom)?
                 } else {
-                    fail audio_metadata.Error.InvalidText { message: "UTF-16 string has an invalid byte order mark" }
+                    fail audio_metadata.ReadError.InvalidText { message: "UTF-16 string has an invalid byte order mark" }
                 }
             }
         }

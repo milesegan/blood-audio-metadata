@@ -3,22 +3,22 @@ namespace audio_metadata
 /// Return the file with its tag of this type replaced, or removed when this tag is empty.
 ///
 /// Tags of other types stay as they are.
-pub fn Tag.write(t: Tag, data: [u8]) -> Vec<u8> fails { Error } {
+pub fn Tag.write(t: Tag, data: [u8]) -> Vec<u8> fails { ReadError, WriteError, LimitExceeded } {
     t.write_as(data, resolve_type(data, .None, DEFAULT_MAX_JUNK_BYTES)?)?
 }
 
 /// Like `Tag.write`, for a file whose format is already known.
-pub fn Tag.write_as(t: Tag, data: [u8], file_type: FileType) -> Vec<u8> fails { Error } {
+pub fn Tag.write_as(t: Tag, data: [u8], file_type: FileType) -> Vec<u8> fails { ReadError, WriteError, LimitExceeded } {
     let support = file_type.tag_support(t.tag_type)
     if !support.is_writable() && !(support == .ReadOnly && t.is_empty()) {
-        fail Error.UnsupportedTag { file_type, tag_type: t.tag_type }
+        fail WriteError.UnsupportedTag { file_type, tag_type: t.tag_type }
     }
-    let _ = read_as(data, file_type, tags: false)?
+    let _ = provide { Diagnostics.Ignore } { read_as(data, file_type, tags: false)? }
     encode_tag(data, file_type, t)?
 }
 
 /// Like `Tag.write`, atomically replacing the file at a path.
-pub fn Tag.write_file(t: Tag, path: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+pub fn Tag.write_file(t: Tag, path: str) needs { std.sys.Fs } fails { ReadError, WriteError, LimitExceeded, std.sys.IoError } {
     let mode = regular_file_mode(path)?
     let data = std.sys.Fs.read(path)?
     let file_type = resolve_type(data, FileType.from_path(path), DEFAULT_MAX_JUNK_BYTES)?
@@ -26,12 +26,12 @@ pub fn Tag.write_file(t: Tag, path: str) needs { std.sys.Fs } fails { Error, std
 }
 
 /// Return the file without its tag of this type.
-pub fn remove_tag(data: [u8], tag_type: TagType) -> Vec<u8> fails { Error } {
+pub fn remove_tag(data: [u8], tag_type: TagType) -> Vec<u8> fails { ReadError, WriteError, LimitExceeded } {
     Tag.new(tag_type).write(data)?
 }
 
 /// Remove the tag of this type from the file at a path, replacing the file atomically.
-pub fn remove_tag_file(path: str, tag_type: TagType) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+pub fn remove_tag_file(path: str, tag_type: TagType) needs { std.sys.Fs } fails { ReadError, WriteError, LimitExceeded, std.sys.IoError } {
     Tag.new(tag_type).write_file(path)?
 }
 
@@ -39,13 +39,13 @@ pub fn remove_tag_file(path: str, tag_type: TagType) needs { std.sys.Fs } fails 
 ///
 /// The existing tag is read in `.Strict` mode, so a field that cannot be read fails the edit instead of
 /// being lost.
-pub fn edit(data: [u8], change: (mut Tag) -> () fails E) -> Vec<u8> fails { Error, E } {
+pub fn edit(data: [u8], change: (mut Tag) -> () fails E) -> Vec<u8> fails { ReadError, WriteError, LimitExceeded, E } {
     let file_type = resolve_type(data, .None, DEFAULT_MAX_JUNK_BYTES)?
     edit_tag(data, file_type, file_type.primary_tag_type(), change)? ?? data.to_vec()
 }
 
 /// Like `edit`, for the tag of a given type.
-pub fn edit_as(data: [u8], tag_type: TagType, change: (mut Tag) -> () fails E) -> Vec<u8> fails { Error, E } {
+pub fn edit_as(data: [u8], tag_type: TagType, change: (mut Tag) -> () fails E) -> Vec<u8> fails { ReadError, WriteError, LimitExceeded, E } {
     let file_type = resolve_type(data, .None, DEFAULT_MAX_JUNK_BYTES)?
     edit_tag(data, file_type, tag_type, change)? ?? data.to_vec()
 }
@@ -53,7 +53,7 @@ pub fn edit_as(data: [u8], tag_type: TagType, change: (mut Tag) -> () fails E) -
 /// Like `edit`, atomically replacing the file at a path if the callback changed the tag.
 ///
 /// A failure in the callback or anywhere else leaves the file untouched.
-pub fn edit_file(path: str, change: (mut Tag) -> () fails E) needs { std.sys.Fs } fails { Error, std.sys.IoError, E } {
+pub fn edit_file(path: str, change: (mut Tag) -> () fails E) needs { std.sys.Fs } fails { ReadError, WriteError, LimitExceeded, std.sys.IoError, E } {
     edit_path(path, .None, change)?
 }
 
@@ -62,7 +62,7 @@ pub fn edit_file_as(
     path: str,
     tag_type: TagType,
     change: (mut Tag) -> () fails E
-) needs { std.sys.Fs } fails { Error, std.sys.IoError, E } {
+) needs { std.sys.Fs } fails { ReadError, WriteError, LimitExceeded, std.sys.IoError, E } {
     edit_path(path, .Some(tag_type), change)?
 }
 
@@ -70,7 +70,7 @@ priv fn edit_path(
     path: str,
     requested: Option<TagType>,
     change: (mut Tag) -> () fails E
-) needs { std.sys.Fs } fails { Error, std.sys.IoError, E } {
+) needs { std.sys.Fs } fails { ReadError, WriteError, LimitExceeded, std.sys.IoError, E } {
     let mode = regular_file_mode(path)?
     let data = std.sys.Fs.read(path)?
     let file_type = resolve_type(data, FileType.from_path(path), DEFAULT_MAX_JUNK_BYTES)?
@@ -84,32 +84,32 @@ priv fn edit_tag(
     file_type: FileType,
     tag_type: TagType,
     change: (mut Tag) -> () fails E
-) -> Option<Vec<u8>> fails { Error, E } {
-    if !file_type.tag_support(tag_type).is_writable() { fail Error.UnsupportedTag { file_type, tag_type } }
+) -> Option<Vec<u8>> fails { ReadError, WriteError, LimitExceeded, E } {
+    if !file_type.tag_support(tag_type).is_writable() { fail WriteError.UnsupportedTag { file_type, tag_type } }
     let start = if file_type == .Mpeg && tag_type == .Id3v2 { mpeg_edit_start(data)? } else { 0 }
-    let file = read_as(data[start..], file_type, mode: .Strict)?
+    let file = provide { Diagnostics.Ignore } { read_as(data[start..], file_type, mode: .Strict)? }
     let original = if file.tag(tag_type) is .Some(found) { found.to_owned() } else { Tag.new(tag_type) }
     let tag = original.clone()
     change(mut tag)?
     // The callback could have replaced the whole tag with one of another type.
-    if tag.tag_type != tag_type { fail Error.UnsupportedTag { file_type, tag_type: tag.tag_type } }
+    if tag.tag_type != tag_type { fail WriteError.UnsupportedTag { file_type, tag_type: tag.tag_type } }
     if tag == original { return .None }
     .Some(encode_tag(data, file_type, tag)?)
 }
 
-priv fn encode_tag(data: [u8], file_type: FileType, t: Tag) -> Vec<u8> fails { Error } {
+priv fn encode_tag(data: [u8], file_type: FileType, t: Tag) -> Vec<u8> fails { ReadError, WriteError, LimitExceeded } {
     match file_type {
         .Wav | .Aiff => write_chunks(data, file_type, t)?
         .Flac if t.tag_type == .VorbisComments => write_flac(data, t)?
         .Opus | .Speex | .Vorbis => write_ogg(data, file_type, t)?
-        .Mp4 => write_mp4(data, t)?
-        .Aac | .Ape | .Flac | .Mpc | .Mpeg | .WavPack => write_stream(data, file_type, t)?
+        .Mp4 => provide { Diagnostics.Ignore } { write_mp4(data, t)? }
+        .Aac | .Ape | .Flac | .Mpc | .Mpeg | .WavPack => provide { Diagnostics.Ignore } { write_stream(data, file_type, t)? }
     }
 }
 
-priv fn regular_file_mode(path: str) -> u32 needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+priv fn regular_file_mode(path: str) -> u32 needs { std.sys.Fs } fails { WriteError, std.sys.IoError } {
     let stat = std.sys.Fs.lstat(path)?
-    if stat.kind != .File { fail Error.NotRegularFile { path: path.clone() } }
+    if stat.kind != .File { fail WriteError.NotRegularFile { path: path.clone() } }
     stat.mode.to_u32() & 0x1FF
 }
 

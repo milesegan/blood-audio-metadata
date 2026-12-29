@@ -1,12 +1,12 @@
 namespace audio_metadata
 
 /// Read an audio file's properties and tags, recognizing the format from its contents.
-pub fn read(data: [u8], options: ReadOptions = ReadOptions {}) -> AudioFile fails { Error } {
+pub fn read(data: [u8], options: ReadOptions = ReadOptions {}) -> AudioFile needs { Diagnostics } fails { ReadError, LimitExceeded } {
     read_as(data, resolve_type(data, .None, options.max_junk_bytes)?, options)?
 }
 
 /// Read an audio file whose format is already known.
-pub fn read_as(data: [u8], file_type: FileType, options: ReadOptions = ReadOptions {}) -> AudioFile fails { Error } {
+pub fn read_as(data: [u8], file_type: FileType, options: ReadOptions = ReadOptions {}) -> AudioFile needs { Diagnostics } fails { ReadError, LimitExceeded } {
     match file_type {
         .Aac => AudioFile.from_aac(audio_metadata.aac.read(data, options)?)
         .Aiff => AudioFile.from_aiff(audio_metadata.aiff.read(data, options)?)
@@ -28,14 +28,17 @@ pub fn read_as(data: [u8], file_type: FileType, options: ReadOptions = ReadOptio
 /// This maps the file, so only the parts that it needs are loaded. Nothing may write to the file
 /// meanwhile. On Linux, shortening it can crash the process with `SIGBUS`, which Blood cannot catch. If
 /// that could happen, pass `std.sys.Fs.read(path)?` to `read` instead.
-pub fn read_file(path: str, options: ReadOptions = ReadOptions {}) -> AudioFile needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+pub fn read_file(path: str, options: ReadOptions = ReadOptions {}) -> AudioFile needs { Diagnostics, std.sys.Fs } fails { ReadError, LimitExceeded, std.sys.IoError } {
     let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path))?
-    let result = try read_named(map.view_of(), path, options)
-    // The result is complete, so a failure to unmap does not matter.
-    let _ = try map.close()
-    result?
+    defer close_map(move map)
+    read_named(map.view_of(), path, options)?
 }
 
-priv fn read_named(data: [u8], path: str, options: ReadOptions) -> AudioFile fails { Error } {
+priv fn read_named(data: [u8], path: str, options: ReadOptions) -> AudioFile needs { Diagnostics } fails { ReadError, LimitExceeded } {
     read_as(data, resolve_type(data, FileType.from_path(path), options.max_junk_bytes)?, options)?
+}
+
+// The decoded result owns its data, so an unmap failure cannot invalidate it.
+priv fn close_map(move map: std.ReadMap) {
+    let _ = try map.close()
 }

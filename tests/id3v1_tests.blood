@@ -1,36 +1,38 @@
 namespace audio_metadata
 
 test "id3v1 and id3v1.1 parsing" {
-    let raw = std.bytes.Bytes.with_capacity(128)
-    raw.push_str("TAG")
-    // Title (30 bytes)
-    raw.push_str("Hello World")
-    for _ in 0..19 { raw.push_byte(0) }
-    // Artist (30 bytes)
-    raw.push_str("Some Artist")
-    for _ in 0..19 { raw.push_byte(0) }
-    // Album (30 bytes)
-    raw.push_str("Some Album")
-    for _ in 0..20 { raw.push_byte(0) }
-    // Year (4 bytes)
-    raw.push_str("1999")
-    // Comment (28 bytes) + 0 + track (7)
-    raw.push_str("Nice track")
-    for _ in 0..18 { raw.push_byte(0) }
-    raw.push_byte(0)
-    raw.push_byte(7)
-    // Genre (32 = Classical)
-    raw.push_byte(32)
+    provide { Diagnostics.Ignore } {
+        let raw = std.bytes.Bytes.with_capacity(128)
+        raw.push_str("TAG")
+        // Title (30 bytes)
+        raw.push_str("Hello World")
+        for _ in 0..19 { raw.push_byte(0) }
+        // Artist (30 bytes)
+        raw.push_str("Some Artist")
+        for _ in 0..19 { raw.push_byte(0) }
+        // Album (30 bytes)
+        raw.push_str("Some Album")
+        for _ in 0..20 { raw.push_byte(0) }
+        // Year (4 bytes)
+        raw.push_str("1999")
+        // Comment (28 bytes) + 0 + track (7)
+        raw.push_str("Nice track")
+        for _ in 0..18 { raw.push_byte(0) }
+        raw.push_byte(0)
+        raw.push_byte(7)
+        // Genre (32 = Classical)
+        raw.push_byte(32)
 
-    let v1 = audio_metadata.id3v1.parse(raw.view_of(), .Strict)?
-    let tag = Tag.from_id3v1(move v1)
-    assert tag.title() == .Some("Hello World")
-    assert tag.artist() == .Some("Some Artist")
-    assert tag.album() == .Some("Some Album")
-    assert tag.year() == .Some(1999)
-    assert tag.comment() == .Some("Nice track")
-    assert tag.track() == .Some(7)
-    assert tag.genre() == .Some("Classical")
+        let v1 = audio_metadata.id3v1.parse(raw.view_of(), .Strict)?
+        let tag = Tag.from_id3v1(move v1)
+        assert tag.title() == .Some("Hello World")
+        assert tag.artist() == .Some("Some Artist")
+        assert tag.album() == .Some("Some Album")
+        assert tag.year() == .Some(1999)
+        assert tag.comment() == .Some("Nice track")
+        assert tag.track() == .Some(7)
+        assert tag.genre() == .Some("Classical")
+    }
 }
 
 test "GenreIndex bounds and names" {
@@ -42,7 +44,7 @@ test "GenreIndex bounds and names" {
 }
 
 test "write ID3v1.1 truncates by Latin-1 byte and keeps the trailer fixed" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let bytes = source_bytes("untagged.aac")?
         let tag = Tag.new(.Id3v1)
         tag.push_text(.TrackTitle, "12345678901234567890123456789é!")
@@ -63,9 +65,11 @@ test "write ID3v1.1 truncates by Latin-1 byte and keeps the trailer fixed" {
 }
 
 test "ID3v1 absent year remains absent under strict parsing" {
-    let tag = Tag.new(.Id3v1)
-    tag.push_text(.TrackTitle, "Example")
-    let bytes = std.bytes.Bytes.new()
-    put_id3v1(mut bytes, tag)?
-    assert audio_metadata.id3v1.parse(bytes, .Strict)?.year.is_none()
+    provide { Diagnostics.Ignore } {
+        let tag = Tag.new(.Id3v1)
+        tag.push_text(.TrackTitle, "Example")
+        let bytes = std.bytes.Bytes.new()
+        put_id3v1(mut bytes, tag)?
+        assert audio_metadata.id3v1.parse(bytes, .Strict)?.year.is_none()
+    }
 }

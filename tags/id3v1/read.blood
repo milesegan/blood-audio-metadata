@@ -34,12 +34,12 @@ pub fn Tag.genre_name(t: Tag) -> Option<str> {
 }
 
 /// Parse a 128-byte ID3v1 tag slice.
-pub fn parse(bytes: [u8], mode: audio_metadata.ReadMode = .BestAttempt) -> Tag fails { audio_metadata.Error } {
+pub fn parse(bytes: [u8], mode: audio_metadata.ReadMode = .BestAttempt) -> Tag needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError } {
     if bytes.len() < 128 {
-        fail audio_metadata.Error.Malformed { message: "ID3v1: invalid tag header" }
+        fail audio_metadata.ReadError.Malformed { message: "ID3v1: invalid tag header" }
     }
     if !(bytes[0] == 'T' && bytes[1] == 'A' && bytes[2] == 'G') {
-        fail audio_metadata.Error.Malformed { message: "ID3v1: invalid tag header" }
+        fail audio_metadata.ReadError.Malformed { message: "ID3v1: invalid tag header" }
     }
     let body = bytes[3..128]
     let title = decode_id3v1_text(body[0..30])
@@ -65,7 +65,7 @@ pub fn find(
     data: [u8],
     end: u64,
     options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}
-) -> (Option<Tag>, u64) fails { audio_metadata.Error } {
+) -> (Option<Tag>, u64) needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError } {
     if end < 128 || end > data.len() {
         return (.None, end)
     }
@@ -110,7 +110,7 @@ priv fn decode_id3v1_text(data: [u8]) -> Option<str> {
     .Some(decoded)
 }
 
-priv fn parse_id3v1_year(input: [u8], mode: audio_metadata.ReadMode) -> Option<audio_metadata.Year> fails { audio_metadata.Error } {
+priv fn parse_id3v1_year(input: [u8], mode: audio_metadata.ReadMode) -> Option<audio_metadata.Year> needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError } {
     if std.bytes.eq(input, b"\0\0\0\0") || std.bytes.eq(input, b"    ") { return .None }
     let digits: u64 = 0
     let year: u16 = 0
@@ -123,9 +123,7 @@ priv fn parse_id3v1_year(input: [u8], mode: audio_metadata.ReadMode) -> Option<a
         digits += 1
     }
     if digits != 4 {
-        if mode is .Strict {
-            fail audio_metadata.Error.InvalidText { message: "ID3v1 year field contains non-ASCII digit characters" }
-        }
+        audio_metadata.internal.skip_field(mode, "ID3v1 year", .InvalidText { message: "ID3v1 year field contains non-ASCII digit characters" })?
         return .None
     }
     audio_metadata.Year.check(year)

@@ -1,31 +1,31 @@
 namespace audio_metadata
 
-priv fn after_id3(data: [u8], start: u64) -> u64 fails { Error } {
+priv fn after_id3(data: [u8], start: u64) -> u64 fails { ReadError } {
     let c = audio_metadata.internal.Cursor.at(data, start)
     while c.remaining() >= 3 && std.bytes.eq(data[c.pos..c.pos + 3], b"ID3") {
         let start_pos = c.pos
         let h = audio_metadata.id3v2.read_header(mut c, data, false)?
-        if (std.bytes.load_u32_be(data, start_pos + 6) & 0x8080_8080) != 0 { fail Error.Malformed { message: "ID3v2: invalid tag header" } }
+        if (std.bytes.load_u32_be(data, start_pos + 6) & 0x8080_8080) != 0 { fail ReadError.Malformed { message: "ID3v2: invalid tag header" } }
         c.skip(h.size.to_u64())?
         if h.flags.footer {
             let footer = c.read_slice(data, 10)?
             if !std.bytes.eq(footer[..3], b"3DI") || !std.bytes.eq(footer[3..], data[start_pos + 3..start_pos + 10]) {
-                fail Error.Malformed { message: "ID3v2: invalid tag header" }
+                fail ReadError.Malformed { message: "ID3v2: invalid tag header" }
             }
         }
     }
     c.pos
 }
 
-priv fn sync_size(mut out: std.bytes.Bytes, n: u64) fails { Error } {
-    if n > 0x0FFF_FFFF { fail Error.TooLarge }
+priv fn sync_size(mut out: std.bytes.Bytes, n: u64) fails { WriteError } {
+    if n > 0x0FFF_FFFF { fail WriteError.ValueTooLarge }
     out.push_byte((n >> 21).to_u8())
     out.push_byte(((n >> 14) & 127).to_u8())
     out.push_byte(((n >> 7) & 127).to_u8())
     out.push_byte((n & 127).to_u8())
 }
 
-priv fn put_frame(mut out: std.bytes.Bytes, id: str, payload: [u8], flags: u16 = 0) fails { Error } {
+priv fn put_frame(mut out: std.bytes.Bytes, id: str, payload: [u8], flags: u16 = 0) fails { WriteError } {
     out.push_str(id)
     sync_size(mut out, payload.len())?
     out.push_u16_be(flags)
@@ -44,19 +44,19 @@ priv fn is_user_defined(key: Key, name: str) -> bool {
     key is .Custom { .. } || name.len() != 4 || name == "WORK" || name == "PCST"
 }
 
-priv fn put_url(mut out: std.bytes.Bytes, url: str) fails { Error } {
-    if url.is_empty() { fail Error.InvalidText { message: "The URL is empty" } }
+priv fn put_url(mut out: std.bytes.Bytes, url: str) fails { WriteError } {
+    if url.is_empty() { fail WriteError.UnsupportedContent { message: "The URL is empty" } }
     put_latin1(mut out, url)?
 }
 
-priv fn put_latin1(mut out: std.bytes.Bytes, s: str) fails { Error } {
+priv fn put_latin1(mut out: std.bytes.Bytes, s: str) fails { WriteError } {
     for ch in s.chars() {
-        if ch == 0 || ch > 255 { fail Error.InvalidText { message: "Expected Latin-1 text" } }
+        if ch == 0 || ch > 255 { fail WriteError.UnsupportedContent { message: "Expected Latin-1 text" } }
         out.push_byte(ch.to_u8())
     }
 }
 
-priv fn put_id3v2(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
+priv fn put_id3v2(mut out: std.bytes.Bytes, t: Tag) fails { WriteError } {
     if t.is_empty() { return }
     let frames = std.bytes.Bytes.new()
     let involved = std.bytes.Bytes.new()
@@ -103,12 +103,15 @@ priv fn put_id3v2(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
             continue
         }
         if id == "TDRC" || id == "TDRL" || id == "TDOR" || id == "TDEN" || id == "TDTG" {
-            let _ = Timestamp.parse(value, .Strict)?
+            let _ = Timestamp.parse(value, .Strict) catch {
+                ReadError.InvalidTimestamp { message } => fail WriteError.UnsupportedContent { message: message.clone() }
+                _ => fail WriteError.UnsupportedContent { message: "Invalid ID3v2 timestamp" }
+            }
         }
         body.push_byte(UTF8_ENCODING)
         if id == "COMM" || id == "USLT" {
             if item.description.contains("\0") {
-                fail Error.InvalidText { message: "A description cannot contain zero bytes" }
+                fail WriteError.UnsupportedContent { message: "A description cannot contain zero bytes" }
             }
             if !languages.insert((id.clone(), std.bytes.load_u24_be(item.language, 0), item.description.clone())) { fail repeated(t, item.key) }
             body.push_bytes(item.language)
@@ -151,7 +154,7 @@ priv fn put_id3v2(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
         let desc = pic.description.clone().unwrap_or("")
         let mime = picture_mime(pic)?
         if desc.contains("\0") || mime.as_str().contains("\0") || !pictures.insert((pic.picture_type, desc.clone())) {
-            fail Error.InvalidPicture
+            fail WriteError.UnsupportedContent { message: "Invalid picture for this tag" }
         }
         let body = std.bytes.Bytes.new()
         body.push_byte(UTF8_ENCODING)

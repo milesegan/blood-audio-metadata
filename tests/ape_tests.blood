@@ -1,7 +1,7 @@
 namespace audio_metadata
 
 test "ape tags and exact properties" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let f = read_fixture_by_content("minimal/full_test.ape")?
         assert f.file_type == .Ape
         assert f.properties.duration_ms() == 1428
@@ -23,8 +23,8 @@ test "ape tags and exact properties" {
 }
 
 test "ape tag fixture test.apev2" {
-    provide { std.sys.Host } {
-        let bytes = std.sys.Fs.read("tests/assets/tags/test.apev2")?
+    provide { FixtureTest } {
+        let bytes = Fixtures.bytes("tags/test.apev2")?
         let c = audio_metadata.internal.Cursor.new(bytes.view_of())
         let res = audio_metadata.ape.read_tag(mut c, bytes.view_of(), false, ReadOptions {})?
         let .Some(ape) = res.0 else { assert false; return }
@@ -49,32 +49,37 @@ test "ape MOVEMENTTOTAL maps to MovementTotal and not MovementNumber" {
 }
 
 test "strict Monkey’s Audio parsing rejects channel count overflow" {
-    // APE header with channels = 257 (0x0101) is rejected in Strict mode instead of wrapping to 1
-    let bad_ape = std.bytes.Bytes.new()
-    bad_ape.push_str("MAC ")
-    bad_ape.push_u16_le(3990) // version >= 3980
-    for _ in 0..46 { bad_ape.push_byte(0) } // descriptor
-    bad_ape.push_u32_le(0) // compression/format
-    bad_ape.push_u32_le(73728) // blocks_per_frame
-    bad_ape.push_u32_le(100) // final_frame_blocks
-    bad_ape.push_u32_le(1) // total_frames
-    bad_ape.push_u16_le(16) // bit_depth
-    bad_ape.push_u16_le(257) // channels = 257 (low byte is 1!)
-    bad_ape.push_u32_le(44100) // sample_rate
-    let ape_err = try audio_metadata.ape.read(bad_ape.view_of(), ReadOptions { mode: .Strict })
-    assert ape_err.is_err()
+    provide { Diagnostics.Ignore } {
+        // APE header with channels = 257 (0x0101) is rejected in Strict mode instead of wrapping to 1
+        let bad_ape = std.bytes.Bytes.new()
+        bad_ape.push_str("MAC ")
+        bad_ape.push_u16_le(3990) // version >= 3980
+        for _ in 0..46 { bad_ape.push_byte(0) } // descriptor
+        bad_ape.push_u32_le(0) // compression/format
+        bad_ape.push_u32_le(73728) // blocks_per_frame
+        bad_ape.push_u32_le(100) // final_frame_blocks
+        bad_ape.push_u32_le(1) // total_frames
+        bad_ape.push_u16_le(16) // bit_depth
+        bad_ape.push_u16_le(257) // channels = 257 (low byte is 1!)
+        bad_ape.push_u32_le(44100) // sample_rate
+        let ape_err = try { let _ = audio_metadata.ape.read(bad_ape.view_of(), ReadOptions { mode: .Strict })?; false } catch {
+            ReadError.Malformed { .. } => true
+            _ => ?
+        }
+        assert ape_err
+    }
 }
 
 test "write Ape to ape" {
-    provide { std.sys.Host } { check_replace("full_test.ape", .Ape)? }
+    provide { FixtureTest } { check_replace("full_test.ape", .Ape)? }
 }
 
 test "write Id3v1 to ape" {
-    provide { std.sys.Host } { check_replace("full_test.ape", .Id3v1)? }
+    provide { FixtureTest } { check_replace("full_test.ape", .Id3v1)? }
 }
 
 test "write APE preserves trailing Lyrics3 and ID3v1 and removes a leading APE tag" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let original = source_bytes("full_test.mp3")?
         let no_ape = remove_tag(original, .Ape)?
         let clean = remove_tag(no_ape, .Id3v1)?
@@ -101,32 +106,38 @@ test "write APE preserves trailing Lyrics3 and ID3v1 and removes a leading APE t
 }
 
 test "APE footer cannot claim audio as empty item area" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let bytes = source_bytes("full_test.mp3")?
         let raw = remove_tag(remove_tag(bytes, .Id3v1)?, .Ape)?
         let input = std.bytes.Bytes.new()
         input.push_bytes(raw)
         ape_marker(mut input, 500, 0, 0)?
-        let result = try remove_tag(input, .Ape)
-        assert result.is_err()
+        let result = try { let _ = remove_tag(input, .Ape)?; false } catch {
+            ReadError.Malformed { .. } => true
+            _ => ?
+        }
+        assert result
     }
 }
 
 test "APE read-only items cannot be silently deleted" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let bytes = source_bytes("full_test.mp3")?
         let raw = remove_tag(remove_tag(bytes, .Id3v1)?, .Ape)?
         let input = std.bytes.Bytes.new()
         input.push_bytes(raw)
         ape_item(mut input, "TITLE", 1, b"Protected")?
         ape_marker(mut input, input.len() - raw.len(), 1, 0)?
-        let changed = try remove_tag(input, .Ape)
-        assert changed.is_err()
+        let changed = try { let _ = remove_tag(input, .Ape)?; false } catch {
+            WriteError.UnsupportedContent { .. } => true
+            _ => ?
+        }
+        assert changed
     }
 }
 
 test "APE text at the ID3v1 signature offset survives ID3 removal" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let source = remove_tag(source_bytes("full_test.wv")?, .Id3v1)?
         let tag = Tag.new(.Ape)
         let title = "TAG"
@@ -142,26 +153,28 @@ test "APE text at the ID3v1 signature offset survives ID3 removal" {
 }
 
 test "a leading APE tag is read, and replaced by an edit" {
-    for name in ["full_test.ape", "mpc_sv7.mpc", "mpc_sv8.mpc"] {
-        let original = provide { std.sys.Host } { source_bytes(name)? }
-        let audio = remove_tag(remove_tag(original, .Ape)?, .Id3v2)?
-        let old = Tag.new(.Ape)
-        old.set_artist("Old")
-        old.set_text(.Custom { name: "KEPT" }, "value")
-        let input = std.bytes.Bytes.new()
-        put_ape(mut input, old)?
-        input.push_bytes(audio)
+    provide { FixtureTest } {
+        for name in ["full_test.ape", "mpc_sv7.mpc", "mpc_sv8.mpc"] {
+            let original = source_bytes(name)?
+            let audio = remove_tag(remove_tag(original, .Ape)?, .Id3v2)?
+            let old = Tag.new(.Ape)
+            old.set_artist("Old")
+            old.set_text(.Custom { name: "KEPT" }, "value")
+            let input = std.bytes.Bytes.new()
+            put_ape(mut input, old)?
+            input.push_bytes(audio)
 
-        let before = read(input)?
-        assert before.file_type == read(original)?.file_type
-        assert before.properties.duration == read(original)?.properties.duration
-        assert primary(input)?.artist() == .Some("Old")
-        let edited = edit(input) { tag => tag.set_artist("New") }?
-        let after = read(edited)?
-        assert after.properties.duration == before.properties.duration
-        let tag = primary(edited)?
-        assert tag.artist() == .Some("New")
-        assert tag.text(.Custom { name: "KEPT" }) == .Some("value")
-        assert std.bytes.eq(edited[..64], audio[..64])
+            let before = read(input)?
+            assert before.file_type == read(original)?.file_type
+            assert before.properties.duration == read(original)?.properties.duration
+            assert primary(input)?.artist() == .Some("Old")
+            let edited = edit(input) { tag => tag.set_artist("New") }?
+            let after = read(edited)?
+            assert after.properties.duration == before.properties.duration
+            let tag = primary(edited)?
+            assert tag.artist() == .Some("New")
+            assert tag.text(.Custom { name: "KEPT" }) == .Some("value")
+            assert std.bytes.eq(edited[..64], audio[..64])
+        }
     }
 }

@@ -43,7 +43,7 @@ priv fn read_mp4_properties(
     mdat_len: u64,
     file_length: u64,
     parse_mode: audio_metadata.ReadMode
-) -> Properties fails { audio_metadata.Error } {
+) -> Properties needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     // Find first audio track (`hdlr` with handler_type == "soun")
     let mdhd_opt: Option<AtomInfo> = .None
     let minf_opt: Option<AtomInfo> = .None
@@ -81,10 +81,10 @@ priv fn read_mp4_properties(
     }
 
     if !found_audio {
-        fail audio_metadata.Error.Malformed { message: "MP4: File contains no audio tracks" }
+        fail audio_metadata.ReadError.Malformed { message: "MP4: File contains no audio tracks" }
     }
     let .Some(mdhd) = mdhd_opt else {
-        fail audio_metadata.Error.Malformed { message: "MP4: Expected atom \"trak.mdia.mdhd\"" }
+        fail audio_metadata.ReadError.Malformed { message: "MP4: Expected atom \"trak.mdia.mdhd\"" }
     }
 
     // Parse mdhd (timescale and duration), bounded to the mdhd atom slice
@@ -132,8 +132,8 @@ priv fn read_mp4_properties(
         )
     }
     if std.NonZeroU64.check(mdhd_duration) is .Some(nz_dur) {
-        if mdat_len == 0 && parse_mode is .Strict {
-            fail audio_metadata.Error.Malformed { message: "MP4: Missing media data" }
+        if mdat_len == 0 {
+            audio_metadata.internal.skip_field(parse_mode, "MP4 bitrate", .Malformed { message: "MP4: Missing media data" })?
         }
         // Only the selected track's size table can separate interleaved tracks.
         let sizes = find_child_fourcc(data, stbl_pay, stbl.end(), b"stsz", parse_mode)?
@@ -146,8 +146,8 @@ priv fn read_mp4_properties(
             let payload = data[table.start + table.header_size()..table.end()]
             if sample_bytes(payload, compact) is .Some(total) && total <= mdat_len {
                 audio_bytes = total
-            } else if parse_mode is .Strict {
-                fail audio_metadata.Error.Malformed { message: "MP4: Invalid sample size table" }
+            } else {
+                audio_metadata.internal.skip_field(parse_mode, "MP4 sample sizes", .Malformed { message: "MP4: Invalid sample size table" })?
             }
         }
         if audio_bytes == 0 && props.audio_bitrate == 0 && mdias.len() == 1 {

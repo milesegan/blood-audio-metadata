@@ -1,7 +1,7 @@
 namespace audio_metadata
 
 test "parse options tags false and properties false" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let no_props = read_file("tests/assets/minimal/full_test.flac", properties: false)?
         assert no_props.properties == Properties {}
         assert no_props.has_tag(.VorbisComments)
@@ -13,7 +13,7 @@ test "parse options tags false and properties false" {
 }
 
 test "disabled properties are empty across all file types" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let options = ReadOptions { properties: false }
         for name in ["full_test.mp3", "full_test.aac", "full_test.aiff", "full_test.ape",
                     "full_test.flac", "m4a_codec_aac.m4a", "mpc_sv5.mpc", "full_test.ogg",
@@ -21,15 +21,15 @@ test "disabled properties are empty across all file types" {
             let file = read_file("tests/assets/minimal/$name", options)?
             assert file.properties == Properties {}
         }
-        let mp3 = std.sys.Fs.read("tests/assets/minimal/full_test.mp3")?
+        let mp3 = Fixtures.bytes("minimal/full_test.mp3")?
         assert AudioFile.from_mpeg(audio_metadata.mpeg.read(mp3.view_of(), options)?).properties == Properties {}
     }
 }
 
 test "disabled tags skip invalid ID3 fields and large Ogg comments" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let options = ReadOptions { tags: false, mode: .Strict }
-        let mp3 = std.sys.Fs.read("tests/assets/minimal/full_test.mp3")?
+        let mp3 = Fixtures.bytes("minimal/full_test.mp3")?
         let raw = std.bytes.Bytes.new()
         raw.push_bytes(b"ID3\x04\0\x40\0\0\0\0")
         raw.push_bytes(mp3.view_of()[..mp3.len() - 128])
@@ -38,7 +38,7 @@ test "disabled tags skip invalid ID3 fields and large Ogg comments" {
         let file = read(raw.view_of(), options)?
         assert file.tags.is_empty()
         assert file.properties.duration_ms() == 1464
-        let opus = std.sys.Fs.read("tests/assets/minimal/full_test.opus")?
+        let opus = Fixtures.bytes("minimal/full_test.opus")?
         let head = read(opus.view_of()[..47], options)?
         assert head.properties.channels == .Some(2)
         for name in ["full_test.opus", "full_test.ogg", "full_test.spx"] {
@@ -75,12 +75,14 @@ priv fn push_ape_item(mut buf: std.bytes.Bytes, key: str, value: str) {
 }
 
 test "indexed ID3 and APE parsing preserves order and duplicate rules on large tags" {
-    check_large_tags()?
+    provide { Diagnostics.Ignore } {
+        check_large_tags()?
+    }
 }
 
 // Leave headroom for decoding while catching a return to scanning 8M key pairs per format.
 @budget(max_steps: 150_000_000)
-priv fn check_large_tags() fails { Error } {
+priv fn check_large_tags() needs { std.test.Asserts, Diagnostics } fails { ReadError, LimitExceeded } {
     let frames = std.bytes.Bytes.new()
     let items = std.bytes.Bytes.new()
     for i in 0..4096 {
@@ -121,7 +123,7 @@ priv fn check_large_tags() fails { Error } {
 }
 
 test "write pictures, multiple artists and number pairs" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let names: Vec<str> = ["full_test.mp3", "full_test.wv", "full_test.flac", "full_test.ogg", "m4a_codec_aac.m4a"]
         for name in names {
             let bytes = source_bytes(name)?
@@ -151,17 +153,16 @@ test "write pictures, multiple artists and number pairs" {
 }
 
 test "write to path validates before overwriting" {
-    let bytes = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
-    provide { std.sys.MemFs } {
+    provide { AudioTest } {
         let path = "test.mp3"
-        std.sys.Fs.write(path, bytes)?
+        let bytes = Fixtures.install("minimal/full_test.mp3", path)?
         let tag = Tag.new(.Mp4Ilst)
         tag.push_text(.TrackTitle, "Example")
         let rejected = try {
             tag.write_file(path)?
             false
         } catch {
-            Error.UnsupportedTag { .. } => true
+            WriteError.UnsupportedTag { .. } => true
             _ => ?
         }
         assert rejected
@@ -176,7 +177,7 @@ test "write to path validates before overwriting" {
 }
 
 test "ratings survive conversion to numeric formats" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let cases: Vec<(str, TagType)> = [("wav_format_pcm.wav", .RiffInfo), ("m4a_codec_aac.m4a", .Mp4Ilst)]
         for pair in cases {
             let tag = Tag.new(pair.1)
@@ -189,17 +190,23 @@ test "ratings survive conversion to numeric formats" {
 }
 
 test "reject conflicting single-value fields instead of silently losing data" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let t = Tag.new(.Ape)
         t.push_text(.TrackTitle, "Text")
         t.push_item(Item.binary(.TrackTitle, [1, 2]))
-        let mixed = try t.write(source_bytes("full_test.wv")?)
-        assert mixed.is_err()
+        let mixed = try { let _ = t.write(source_bytes("full_test.wv")?)?; false } catch {
+            WriteError.UnsupportedContent { .. } => true
+            _ => ?
+        }
+        assert mixed
         let mp4 = Tag.new(.Mp4Ilst)
         mp4.push_text(.TrackNumber, "2")
         mp4.push_text(.TrackNumber, "3")
-        let duplicate = try mp4.write(source_bytes("m4a_codec_aac.m4a")?)
-        assert duplicate.is_err()
+        let duplicate = try { let _ = mp4.write(source_bytes("m4a_codec_aac.m4a")?)?; false } catch {
+            WriteError.UnsupportedContent { .. } => true
+            _ => ?
+        }
+        assert duplicate
     }
 }
 
@@ -218,7 +225,7 @@ test "typed values distinguish binary data from UTF-8 text" {
 }
 
 test "read_file preserves filesystem errors and distinguishes unrecognized data" {
-    provide { std.sys.MemFs } {
+    provide { AudioTest } {
         let missing = try {
             let _ = read_file("missing.mp3")?
             false
@@ -232,7 +239,7 @@ test "read_file preserves filesystem errors and distinguishes unrecognized data"
             let _ = read_file("empty")?
             false
         } catch {
-            Error.UnknownFormat => true
+            ReadError.UnknownFormat => true
             _ => ?
         }
         assert invalid

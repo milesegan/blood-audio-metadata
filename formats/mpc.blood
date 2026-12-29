@@ -45,7 +45,7 @@ pub struct File {
 }
 
 /// Read a Musepack (MPC SV4–SV8) file from raw bytes.
-pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> File fails { audio_metadata.Error } {
+pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> File needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let tags = audio_metadata.id3v2.TagMerger {}
     let file = File {}
     let c = audio_metadata.internal.Cursor.new(data)
@@ -57,7 +57,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
             let hdr = audio_metadata.id3v2.read_header(mut c, data, options.tags)?
             let full_sz = hdr.full_tag_size()
             if full_sz > stream_length {
-                fail audio_metadata.Error.Malformed { message: "Musepack: size does not match the data" }
+                fail audio_metadata.ReadError.Malformed { message: "Musepack: size does not match the data" }
             }
             stream_length -= full_sz
             if options.tags {
@@ -111,7 +111,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
 
     if options.properties {
         if audio_start + 4 > audio_end {
-            fail audio_metadata.Error.Malformed { message: "Musepack: MPC file too short" }
+            fail audio_metadata.ReadError.Malformed { message: "Musepack: MPC file too short" }
         }
         let audio_slice = data[audio_start..audio_end]
         let magic = audio_slice[0..4]
@@ -131,14 +131,14 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
     file
 }
 
-priv fn read_sv8_varint(mut c: audio_metadata.internal.Cursor, data: [u8]) -> (u64, u64) fails { audio_metadata.Error } {
+priv fn read_sv8_varint(mut c: audio_metadata.internal.Cursor, data: [u8]) -> (u64, u64) fails { audio_metadata.ReadError } {
     let val: u64 = 0
     let count: u64 = 0
     while true {
         let b = c.read_u8(data)?
         count += 1
         if count > 9 {
-            fail audio_metadata.Error.TooLarge
+            fail audio_metadata.ReadError.Malformed { message: "MPC: oversized variable-length integer" }
         }
         val = (val << 7) | (b & 0x7F).to_u64()
         if (b & 0x80) == 0 {
@@ -152,7 +152,7 @@ priv fn parse_sv8_properties(
     mut c: audio_metadata.internal.Cursor,
     data: [u8],
     parse_mode: audio_metadata.ReadMode
-) -> Properties fails { audio_metadata.Error } {
+) -> Properties fails { audio_metadata.ReadError } {
     let has_sh = false
     let has_rg = false
     let found_se = false
@@ -204,9 +204,9 @@ priv fn parse_sv8_properties(
     }
 
     if parse_mode is .Strict {
-        if !has_sh { fail audio_metadata.Error.Malformed { message: "Musepack: File is missing a Stream Header packet" } }
-        if !has_rg { fail audio_metadata.Error.Malformed { message: "Musepack: File is missing a ReplayGain packet" } }
-        if !found_se { fail audio_metadata.Error.Malformed { message: "Musepack: File is missing a Stream End packet" } }
+        if !has_sh { fail audio_metadata.ReadError.Malformed { message: "Musepack: File is missing a Stream Header packet" } }
+        if !has_rg { fail audio_metadata.ReadError.Malformed { message: "Musepack: File is missing a ReplayGain packet" } }
+        if !found_se { fail audio_metadata.ReadError.Malformed { message: "Musepack: File is missing a Stream End packet" } }
     }
 
     let props = Properties {
@@ -217,7 +217,7 @@ priv fn parse_sv8_properties(
     }
 
     if beginning_silence > sample_count {
-        fail audio_metadata.Error.Malformed { message: "Musepack: Beginning silence is greater than total sample count" }
+        fail audio_metadata.ReadError.Malformed { message: "Musepack: Beginning silence is greater than total sample count" }
     }
     let total_samples = sample_count - beginning_silence
     let sr_u64 = sample_rate.to_u64()
@@ -239,10 +239,10 @@ priv fn parse_sv7_properties(
     mut c: audio_metadata.internal.Cursor,
     data: [u8],
     stream_length: u64
-) -> Properties fails { audio_metadata.Error } {
+) -> Properties fails { audio_metadata.ReadError } {
     let ver = c.read_u8(data)?
     if (ver & 0x0F) != 7 {
-        fail audio_metadata.Error.Malformed { message: "Musepack: Expected stream version 7" }
+        fail audio_metadata.ReadError.Malformed { message: "Musepack: Expected stream version 7" }
     }
     let frame_count = c.read_u32_le(data)?
     let sec2 = c.read_u32_le(data)?
@@ -256,7 +256,7 @@ priv fn parse_sv7_properties(
     let true_gapless = (sec5 >> 31) == 1
     let last_frame_length: u64 = if true_gapless { ((sec5 >> 20) & 0x7FF).to_u64() } else { 0 }
     if last_frame_length > MPC_FRAME_LENGTH {
-        fail audio_metadata.Error.Malformed { message: "Musepack: Invalid last frame length" }
+        fail audio_metadata.ReadError.Malformed { message: "Musepack: Invalid last frame length" }
     }
 
     let props = Properties {
@@ -296,9 +296,9 @@ priv fn parse_sv4to6_properties(
     data: [u8],
     stream_length: u64,
     parse_mode: audio_metadata.ReadMode
-) -> Properties fails { audio_metadata.Error } {
+) -> Properties fails { audio_metadata.ReadError } {
     if c.remaining() < 32 {
-        fail audio_metadata.Error.Malformed { message: "Musepack: MPC SV4-6 header too short" }
+        fail audio_metadata.ReadError.Malformed { message: "Musepack: MPC SV4-6 header too short" }
     }
     let w0 = c.read_u32_le(data)?
     let w1 = c.read_u32_le(data)?
@@ -307,15 +307,15 @@ priv fn parse_sv4to6_properties(
     let intensity_stereo = ((w0 >> 22) & 1) == 1
     let sv = ((w0 >> 11) & 0x03FF).to_u16()
     if sv < 4 || sv > 6 {
-        fail audio_metadata.Error.Malformed { message: "Musepack: Invalid stream version encountered" }
+        fail audio_metadata.ReadError.Malformed { message: "Musepack: Invalid stream version encountered" }
     }
     let block_size = w0 & 0x3F
     let frame_count: u32 = if sv >= 5 { w1 } else { w1 >> 16 }
 
     if parse_mode is .Strict {
-        if avg_br_hdr != 0 { fail audio_metadata.Error.Malformed { message: "Musepack: Encountered CBR stream" } }
-        if intensity_stereo { fail audio_metadata.Error.Malformed { message: "Musepack: Stream uses intensity stereo coding" } }
-        if block_size != 1 { fail audio_metadata.Error.Malformed { message: "Musepack: Invalid block size" } }
+        if avg_br_hdr != 0 { fail audio_metadata.ReadError.Malformed { message: "Musepack: Encountered CBR stream" } }
+        if intensity_stereo { fail audio_metadata.ReadError.Malformed { message: "Musepack: Stream uses intensity stereo coding" } }
+        if block_size != 1 { fail audio_metadata.ReadError.Malformed { message: "Musepack: Invalid block size" } }
     }
 
     if sv < 6 && frame_count > 0 {

@@ -1,52 +1,56 @@
 namespace audio_metadata
 
 test "vorbis comments track pair and rating parsing" {
-    let raw = std.bytes.Bytes.new()
-    // vendor = "test-vendor"
-    raw.push_u32_le(11)
-    raw.push_str("test-vendor")
-    // 4 items
-    raw.push_u32_le(4)
-    // TITLE=Song
-    raw.push_u32_le(10)
-    raw.push_str("TITLE=Song")
-    // TRACKNUMBER=3/12
-    raw.push_u32_le(16)
-    raw.push_str("TRACKNUMBER=3/12")
-    // RATING:MusicBee=80
-    raw.push_u32_le(18)
-    raw.push_str("RATING:MusicBee=80")
-    // ARTIST=Band
-    raw.push_u32_le(11)
-    raw.push_str("ARTIST=Band")
+    provide { Diagnostics.Ignore } {
+        let raw = std.bytes.Bytes.new()
+        // vendor = "test-vendor"
+        raw.push_u32_le(11)
+        raw.push_str("test-vendor")
+        // 4 items
+        raw.push_u32_le(4)
+        // TITLE=Song
+        raw.push_u32_le(10)
+        raw.push_str("TITLE=Song")
+        // TRACKNUMBER=3/12
+        raw.push_u32_le(16)
+        raw.push_str("TRACKNUMBER=3/12")
+        // RATING:MusicBee=80
+        raw.push_u32_le(18)
+        raw.push_str("RATING:MusicBee=80")
+        // ARTIST=Band
+        raw.push_u32_le(11)
+        raw.push_str("ARTIST=Band")
 
-    let vc = audio_metadata.ogg.read_vorbis_comments(raw.view_of(), ReadOptions {})?
-    assert vc.vendor == "test-vendor"
-    let tag = Tag.from_vorbis_comments(move vc)
-    assert tag.title() == .Some("Song")
-    assert tag.artist() == .Some("Band")
-    assert tag.track() == .Some(3)
-    assert tag.track_total() == .Some(12)
-    assert tag.text(.EncoderSoftware) == .Some("test-vendor")
-    let ratings = tag.ratings
-    assert ratings.len() == 1
-    assert ratings[0].email == .Some("MusicBee")
-    assert ratings[0].stars == .Some(4)
+        let vc = audio_metadata.ogg.read_vorbis_comments(raw.view_of(), ReadOptions {})?
+        assert vc.vendor == "test-vendor"
+        let tag = Tag.from_vorbis_comments(move vc)
+        assert tag.title() == .Some("Song")
+        assert tag.artist() == .Some("Band")
+        assert tag.track() == .Some(3)
+        assert tag.track_total() == .Some(12)
+        assert tag.text(.EncoderSoftware) == .Some("test-vendor")
+        let ratings = tag.ratings
+        assert ratings.len() == 1
+        assert ratings[0].email == .Some("MusicBee")
+        assert ratings[0].stars == .Some(4)
+    }
 }
 
 test "explicit track total and track pair produce one total" {
-    // Vorbis TRACKNUMBER=3/12 followed by TRACKTOTAL=12 does not duplicate TrackTotal
-    let raw = std.bytes.Bytes.new()
-    raw.push_u32_le(1)
-    raw.push_str("v")
-    raw.push_u32_le(2)
-    raw.push_u32_le(16)
-    raw.push_str("TRACKNUMBER=3/12")
-    raw.push_u32_le(13)
-    raw.push_str("TRACKTOTAL=12")
-    let vc = audio_metadata.ogg.read_vorbis_comments(raw.view_of(), ReadOptions {})?
-    let tag = Tag.from_vorbis_comments(move vc)
-    assert tag.texts(.TrackTotal).len() == 1
-    assert tag.track() == .Some(3)
-    assert tag.track_total() == .Some(12)
+    provide { Diagnostics.Ignore } {
+        // Vorbis TRACKNUMBER=3/12 followed by TRACKTOTAL=12 does not duplicate TrackTotal
+        let raw = std.bytes.Bytes.new()
+        raw.push_u32_le(1)
+        raw.push_str("v")
+        raw.push_u32_le(2)
+        raw.push_u32_le(16)
+        raw.push_str("TRACKNUMBER=3/12")
+        raw.push_u32_le(13)
+        raw.push_str("TRACKTOTAL=12")
+        let vc = audio_metadata.ogg.read_vorbis_comments(raw.view_of(), ReadOptions {})?
+        let tag = Tag.from_vorbis_comments(move vc)
+        assert tag.texts(.TrackTotal).len() == 1
+        assert tag.track() == .Some(3)
+        assert tag.track_total() == .Some(12)
+    }
 }

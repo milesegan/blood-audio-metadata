@@ -1,7 +1,7 @@
 namespace audio_metadata
 
 /// Rebuild a movie's atoms with three chunk offsets in place of one: `early`, then two in the first chunk.
-priv fn with_chunk_offsets(atoms: [u8], early: u64, shift: u64, wide: bool) -> Vec<u8> fails { Error } {
+priv fn with_chunk_offsets(atoms: [u8], early: u64, shift: u64, wide: bool) -> Vec<u8> needs { Diagnostics } fails { ReadError, LimitExceeded } {
     let out = std.bytes.Bytes.new()
     let c = audio_metadata.internal.Cursor.new(atoms)
     while audio_metadata.mp4.read_atom_info(mut c, atoms, atoms.len(), .Strict)? is .Some(atom) {
@@ -27,9 +27,9 @@ priv fn with_chunk_offsets(atoms: [u8], early: u64, shift: u64, wide: bool) -> V
 }
 
 /// Move the movie of a fixture in front of its audio, after a small media atom of its own.
-priv fn movie_first(data: [u8], wide: bool) -> Vec<u8> fails { Error } {
+priv fn movie_first(data: [u8], wide: bool) -> Vec<u8> needs { Diagnostics } fails { ReadError, LimitExceeded } {
     let c = audio_metadata.internal.Cursor.new(data)
-    let .Some(ftyp) = audio_metadata.mp4.read_atom_info(mut c, data, data.len(), .Strict)? else { fail Error.UnknownFormat }
+    let .Some(ftyp) = audio_metadata.mp4.read_atom_info(mut c, data, data.len(), .Strict)? else { fail ReadError.UnknownFormat }
     let head = ftyp.end()
     let at = head
     while !std.bytes.eq(data[at + 4..at + 8], b"moov") { at += std.bytes.load_u32_be(data, at).to_u64() }
@@ -46,7 +46,7 @@ priv fn movie_first(data: [u8], wide: bool) -> Vec<u8> fails { Error } {
 }
 
 /// The first bytes of every chunk that a movie points to.
-priv fn chunk_starts(data: [u8], start: u64, end: u64, mut found: Vec<Vec<u8>>) fails { Error } {
+priv fn chunk_starts(data: [u8], start: u64, end: u64, mut found: Vec<Vec<u8>>) needs { Diagnostics } fails { ReadError, LimitExceeded } {
     let atoms = data[start..end]
     let c = audio_metadata.internal.Cursor.new(atoms)
     while audio_metadata.mp4.read_atom_info(mut c, atoms, atoms.len(), .Strict)? is .Some(atom) {
@@ -65,54 +65,64 @@ priv fn chunk_starts(data: [u8], start: u64, end: u64, mut found: Vec<Vec<u8>>) 
     }
 }
 
-priv fn all_chunk_starts(data: [u8]) -> Vec<Vec<u8>> fails { Error } {
+priv fn all_chunk_starts(data: [u8]) -> Vec<Vec<u8>> needs { Diagnostics } fails { ReadError, LimitExceeded } {
     let found: Vec<Vec<u8>> = []
     chunk_starts(data, 0, data.len(), mut found)?
     found
 }
 
 test "MP4 edits move the audio offsets when the movie comes first" {
-    let filler = std.bytes.Bytes.new()
-    for _ in 0..500 { filler.push_str("long comment ") }
-    let long = filler.to_str()?
-    for name in ["m4a_codec_aac.m4a", "m4a_codec_alac.m4a", "mp4_codec_flac.mp4", "mp4_codec_als.mp4"] {
-        let source = provide { std.sys.Host } { source_bytes(name)? }
-        let original = all_chunk_starts(source)?
-        for wide in [false, true] {
-            let data = movie_first(source, wide)?
-            let chunks = all_chunk_starts(data)?
-            assert chunks.len() == 3
-            assert std.bytes.eq(chunks[0], b"these bytes come before ")
-            assert chunks[1] == original[0]
+    provide { FixtureTest } {
+        let filler = std.bytes.Bytes.new()
+        for _ in 0..500 { filler.push_str("long comment ") }
+        let long = filler.to_str()?
+        for name in ["m4a_codec_aac.m4a", "m4a_codec_alac.m4a", "mp4_codec_flac.mp4", "mp4_codec_als.mp4"] {
+            let source = source_bytes(name)?
+            let original = all_chunk_starts(source)?
+            for wide in [false, true] {
+                let data = movie_first(source, wide)?
+                let chunks = all_chunk_starts(data)?
+                assert chunks.len() == 3
+                assert std.bytes.eq(chunks[0], b"these bytes come before ")
+                assert chunks[1] == original[0]
 
-            let grown = edit(data) { tag => tag.set_comment(long) }?
-            assert grown.len() > data.len() + long.len()
-            assert all_chunk_starts(grown)? == chunks
-            let shrunk = edit(grown) { tag => tag.remove(.Comment) }?
-            assert shrunk.len() < grown.len()
-            assert all_chunk_starts(shrunk)? == chunks
-            let bare = remove_tag(shrunk, .Mp4Ilst)?
-            assert !read(bare)?.has_tag(.Mp4Ilst)
-            assert all_chunk_starts(bare)? == chunks
-            assert read(grown)?.properties.duration == read(source)?.properties.duration
+                let grown = edit(data) { tag => tag.set_comment(long) }?
+                assert grown.len() > data.len() + long.len()
+                assert all_chunk_starts(grown)? == chunks
+                let shrunk = edit(grown) { tag => tag.remove(.Comment) }?
+                assert shrunk.len() < grown.len()
+                assert all_chunk_starts(shrunk)? == chunks
+                let bare = remove_tag(shrunk, .Mp4Ilst)?
+                assert !read(bare)?.has_tag(.Mp4Ilst)
+                assert all_chunk_starts(bare)? == chunks
+                assert read(grown)?.properties.duration == read(source)?.properties.duration
+            }
         }
     }
 }
 
 test "MP4 edits refuse files whose offsets they cannot fix" {
-    let data = provide { std.sys.Host } { source_bytes("m4a_codec_aac.m4a")? }
-    for id in ["moof", "sidx"] {
-        let fragmented = std.bytes.Bytes.new()
-        fragmented.push_bytes(data)
-        push_atom(mut fragmented, id, b"\0\0\0\0")
-        let refused = try retitle(fragmented)
-        assert refused is .Err(.Malformed { message: "MP4: Fragmented MP4 editing is unsupported" })
+    provide { FixtureTest } {
+        let data = source_bytes("m4a_codec_aac.m4a")?
+        for id in ["moof", "sidx"] {
+            let fragmented = std.bytes.Bytes.new()
+            fragmented.push_bytes(data)
+            push_atom(mut fragmented, id, b"\0\0\0\0")
+            let refused = try { let _ = retitle(fragmented)?; false } catch {
+                WriteError.UnsupportedContent { message } => message == "MP4: Fragmented MP4 editing is unsupported"
+                _ => ?
+            }
+            assert refused
+        }
+        // A table that claims more offsets than it holds.
+        let first = movie_first(data, false)?
+        let at: u64 = 0
+        while !std.bytes.eq(first[at..at + 4], b"stco") { at += 1 }
+        first[at + 11] = 200
+        let refused = try { let _ = retitle(first)?; false } catch {
+            ReadError.Malformed { .. } => true
+            _ => ?
+        }
+        assert refused
     }
-    // A table that claims more offsets than it holds.
-    let first = movie_first(data, false)?
-    let at: u64 = 0
-    while !std.bytes.eq(first[at..at + 4], b"stco") { at += 1 }
-    first[at + 11] = 200
-    let refused = try retitle(first)
-    assert refused.is_err()
 }

@@ -335,7 +335,7 @@ priv fn find_last_frame_header(data: [u8], first: FrameHeader, search_end: u64) 
 }
 
 /// Read an MPEG (MP1/MP2/MP3) file from raw bytes.
-pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> File fails { audio_metadata.Error } {
+pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}) -> File needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let tags = audio_metadata.id3v2.TagMerger {}
     let file = File {}
     let c = audio_metadata.internal.Cursor.new(data)
@@ -387,14 +387,21 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
                 if hdr_res is .Ok(hdr) {
                     let tag_end = idx + hdr.full_tag_size()
                     if options.tags {
-                        let id3_res = try audio_metadata.id3v2.parse(mut ic, data, hdr, options)
-                        if id3_res is .Ok(id3) {
-                            file.id3v2_tag = .Some(id3)
+                        file.id3v2_tag = try {
+                            .Some(audio_metadata.id3v2.parse(mut ic, data, hdr, options)?)
+                        } catch {
+                            audio_metadata.LimitExceeded { requested, limit } => fail audio_metadata.LimitExceeded { requested, limit }
+                            err => {
+                                audio_metadata.internal.skip_field(options.mode, "ID3v2 in MPEG prefix", err)?
+                                .None
+                            }
                         }
                     }
                     if tag_end > frame_off && tag_end <= data.len() {
                         first_frame = find_first_mpeg_frame(data, tag_end, data.len())
                     }
+                } else if hdr_res is .Err(err) {
+                    audio_metadata.internal.skip_field(options.mode, "ID3v2 header in MPEG prefix", err)?
                 }
             }
         }
@@ -419,7 +426,7 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
 
     if options.properties {
         let .Some(pair) = first_frame else {
-            fail audio_metadata.Error.Malformed { message: "MPEG: File contains an invalid frame" }
+            fail audio_metadata.ReadError.Malformed { message: "MPEG: File contains an invalid frame" }
         }
         let fh = pair.0
         let first_off = pair.1

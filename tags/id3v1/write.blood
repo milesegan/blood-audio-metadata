@@ -1,6 +1,6 @@
 namespace audio_metadata
 
-priv fn put_id3v1(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
+priv fn put_id3v1(mut out: std.bytes.Bytes, t: Tag) fails { WriteError } {
     require_text_only(t)?
     let seen: Set<Key> = Set.new()
     for item in t.items {
@@ -11,7 +11,7 @@ priv fn put_id3v1(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
     }
     let year = t.year()
     if year.is_none() && (t.contains(.Year) || t.contains(.RecordingDate)) {
-        fail Error.InvalidTimestamp { message: "The date has no valid year" }
+        fail WriteError.UnsupportedContent { message: "The date has no valid year" }
     }
     out.push_str("TAG")
     latin_field(mut out, t.title() ?? "", 30)?
@@ -24,9 +24,9 @@ priv fn put_id3v1(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
     }
     if t.contains(.TrackNumber) {
         let number = t.track() ?? 0
-        if number > 255 { fail Error.TooLarge }
+        if number > 255 { fail WriteError.ValueTooLarge }
         let .Some(track) = audio_metadata.id3v1.TrackNumber.check(number.to_u8()) else {
-            fail Error.InvalidText { message: "ID3v1 track numbers are 1 to 255" }
+            fail WriteError.UnsupportedContent { message: "ID3v1 track numbers are 1 to 255" }
         }
         latin_field(mut out, t.comment() ?? "", 28)?
         out.push_byte(0)
@@ -36,7 +36,7 @@ priv fn put_id3v1(mut out: std.bytes.Bytes, t: Tag) fails { Error } {
     }
     if t.genre() is .Some(name) {
         let .Some(index) = audio_metadata.id3v1.genre_index(name) else {
-            fail Error.InvalidText { message: "ID3v1 has no genre named $name" }
+            fail WriteError.UnsupportedContent { message: "ID3v1 has no genre named $name" }
         }
         out.push_byte(index)
     } else {

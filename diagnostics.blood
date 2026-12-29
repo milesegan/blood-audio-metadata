@@ -1,0 +1,34 @@
+namespace audio_metadata
+
+/// How a reader recovered from damaged metadata.
+@derive(Eq, Show)
+pub enum Diagnostic {
+    Skipped { context: str, reason: ReadError }
+    Recovered { context: str, reason: ReadError }
+}
+
+/// Receive recoveries as they happen, without changing the reader's policy.
+pub service Diagnostics default Diagnostics.Ignore {
+    fn report(issue: Diagnostic)
+}
+
+/// Discard recovery diagnostics.
+pub layer Diagnostics.Ignore: Diagnostics {
+    fn report(_issue: Diagnostic) {}
+}
+
+/// Read the diagnostics accumulated by Diagnostics.Collect.
+pub service DiagnosticLog {
+    fn take() -> Vec<Diagnostic>
+}
+
+/// Keep recoveries in encounter order until the caller drains them.
+pub layer Diagnostics.Collect: Diagnostics, DiagnosticLog {
+    let issues: std.sync.Mutex<Vec<Diagnostic>> = std.sync.Mutex.new<Vec<Diagnostic>>([])
+    fn report(issue: Diagnostic) {
+        issues.with { items => items.push(issue.clone()) }
+    }
+    fn take() -> Vec<Diagnostic> {
+        issues.with { items => std.mem.replace(mut items, []) }
+    }
+}

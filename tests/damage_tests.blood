@@ -1,56 +1,60 @@
 namespace audio_metadata
 
 priv const FIXTURES: [str; 22] = [
-    "full_test.aac", "untagged.aac", "full_test.aiff", "full_test.ape", "full_test.flac", "full_test.mp1",
-    "full_test.mp2", "full_test.mp3", "m4a_codec_aac.m4a", "m4a_codec_alac.m4a", "mp4_codec_flac.mp4",
-    "mp4_codec_als.mp4", "mpc_sv5.mpc", "mpc_sv7.mpc", "mpc_sv8.mpc", "full_test.ogg", "full_test.opus",
-    "full_test.spx", "wav_format_pcm.wav", "full_test.wv", "../flac_with_id3v2.flac", "../tags/test.apev2"
+    "minimal/full_test.aac", "minimal/untagged.aac", "minimal/full_test.aiff", "minimal/full_test.ape", "minimal/full_test.flac", "minimal/full_test.mp1",
+    "minimal/full_test.mp2", "minimal/full_test.mp3", "minimal/m4a_codec_aac.m4a", "minimal/m4a_codec_alac.m4a", "minimal/mp4_codec_flac.mp4",
+    "minimal/mp4_codec_als.mp4", "minimal/mpc_sv5.mpc", "minimal/mpc_sv7.mpc", "minimal/mpc_sv8.mpc", "minimal/full_test.ogg", "minimal/full_test.opus",
+    "minimal/full_test.spx", "minimal/wav_format_pcm.wav", "minimal/full_test.wv", "flac_with_id3v2.flac", "tags/test.apev2"
 ]
 
 /// Read damaged data in every mode. It may fail, but must not crash.
 ///
 /// If the damage still allows an edit, the edited file must be one that can be edited again.
-priv fn check_damaged(data: [u8], file_type: FileType) {
+priv fn check_damaged(data: [u8], file_type: FileType) needs { std.test.Asserts, Diagnostics } {
     for mode in [ReadMode.Strict, .BestAttempt, .Relaxed] {
         let _: Option<AudioFile> = try read_as(data, file_type, mode: mode)
     }
     let _ = detect(data)
     let once: Option<Vec<u8>> = try retitle(data)
     if once is .Some(edited) {
-        let twice = try retitle(edited)
-        assert twice is .Ok(again) && again == edited
+        let twice: Option<Vec<u8>> = try retitle(edited)
+        assert twice is .Some(again) && again == edited
     }
 }
 
 test "files cut short at any point do not crash" {
-    for name in FIXTURES {
-        let data = provide { std.sys.Host } { source_bytes(name)? }
-        let file_type = detect(data) ?? .Ape
-        // Every length near the start, where the headers are, then samples of the rest.
-        let len: u64 = 0
-        while len < data.len() {
-            check_damaged(data[..len], file_type)
-            len += if len < 200 { 1 } else { data.len() / 60 + 1 }
+    provide { FixtureTest } {
+        for name in FIXTURES {
+            let data = Fixtures.bytes(name)?
+            let file_type = detect(data) ?? .Ape
+            // Every length near the start, where the headers are, then samples of the rest.
+            let len: u64 = 0
+            while len < data.len() {
+                check_damaged(data[..len], file_type)
+                len += if len < 200 { 1 } else { data.len() / 60 + 1 }
+            }
         }
     }
 }
 
 // For a longer search: blood test -k "changed bytes" --release --seeds 1000:150
 test "files with changed bytes do not crash" (seed: u64) {
-    let random = std.rand.seeded(seed)
-    for name in FIXTURES {
-        let data = provide { std.sys.Host } { source_bytes(name)? }
-        let file_type = detect(data) ?? .Ape
-        for _ in 0..60 {
-            let damaged = data.clone()
-            for _ in 0..random.below(4) + 1 {
-                // Headers and tags are at the ends of a file.
-                let near = random.below(std.num.min(data.len(), 3000))
-                let at = if random.below(3) == 0 { data.len() - 1 - near } else { near }
-                let edges: [u8; 5] = [0, 0x7F, 0x80, 0xFF, random.below(256).to_u8()]
-                damaged[at] = edges[random.below(5)]
+    provide { FixtureTest } {
+        let random = std.rand.seeded(seed)
+        for name in FIXTURES {
+            let data = Fixtures.bytes(name)?
+            let file_type = detect(data) ?? .Ape
+            for _ in 0..60 {
+                let damaged = data.clone()
+                for _ in 0..random.below(4) + 1 {
+                    // Headers and tags are at the ends of a file.
+                    let near = random.below(std.num.min(data.len(), 3000))
+                    let at = if random.below(3) == 0 { data.len() - 1 - near } else { near }
+                    let edges: [u8; 5] = [0, 0x7F, 0x80, 0xFF, random.below(256).to_u8()]
+                    damaged[at] = edges[random.below(5)]
+                }
+                check_damaged(damaged, file_type)
             }
-            check_damaged(damaged, file_type)
         }
     }
 }

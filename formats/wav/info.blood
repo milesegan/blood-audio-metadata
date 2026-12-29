@@ -27,7 +27,7 @@ pub fn parse_riff_info(
     end: u64,
     mut tag: RiffInfoList,
     options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}
-) fails { audio_metadata.Error } {
+) needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let parse_mode = options.mode
     let clamped_end = if end <= data.len() { end } else { data.len() }
     let pos = start
@@ -39,9 +39,7 @@ pub fn parse_riff_info(
         let key_str: str = match key_res {
             .Ok(k) if is_info_id(k) => k
             _ => {
-                if parse_mode is .Strict {
-                    fail audio_metadata.Error.Malformed { message: "WAV: RIFF INFO item key contains invalid characters" }
-                }
+                audio_metadata.internal.skip_field(parse_mode, "RIFF INFO item", .Malformed { message: "WAV: RIFF INFO item key contains invalid characters" })?
                 if chunk_size > clamped_end - pos {
                     break
                 }
@@ -53,9 +51,7 @@ pub fn parse_riff_info(
             }
         }
         if chunk_size > clamped_end - pos {
-            if parse_mode is .Strict {
-                fail audio_metadata.Error.Malformed { message: "WAV: size does not match the data" }
-            }
+            audio_metadata.internal.skip_field(parse_mode, "RIFF INFO item", .Malformed { message: "WAV: size does not match the data" })?
             break
         }
         audio_metadata.internal.check_alloc(chunk_size, options.max_allocation_size)?
@@ -71,9 +67,7 @@ pub fn parse_riff_info(
         match try audio_metadata.internal.utf8_decode(trimmed) {
             .Ok(val) => tag.items.push((key_str, val))
             .Err(_) => {
-                if parse_mode is .Strict {
-                    fail audio_metadata.Error.Malformed { message: "WAV: Failed to read RIFF INFO item value" }
-                }
+                audio_metadata.internal.skip_field(parse_mode, "RIFF INFO item", .Malformed { message: "WAV: Failed to read RIFF INFO item value" })?
                 // Non-UTF-8 system encoding in RIFF INFO: skip in relaxed/best-attempt
             }
         }

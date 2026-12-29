@@ -32,10 +32,9 @@ test "typed setters replace values and keep date and year consistent" {
 }
 
 test "edit updates the primary tag and preserves other fields" {
-    let bytes = provide { std.sys.Host } { source_bytes("full_test.flac")? }
-    provide { std.sys.MemFs } {
+    provide { AudioTest } {
         let path = "song.flac"
-        std.sys.Fs.write(path, bytes)?
+        let _ = Fixtures.install("minimal/full_test.flac", path)?
         let title = "New title"
         edit_file(path) { tag =>
             tag.set_title(title)
@@ -52,8 +51,8 @@ test "edit updates the primary tag and preserves other fields" {
 }
 
 test "edit creates missing tags and edit_as preserves other tag types" {
-    let bytes = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
-    provide { std.sys.MemFs } {
+    provide { AudioTest } {
+        let bytes = source_bytes("full_test.mp3")?
         let path = "song.mp3"
         std.sys.Fs.write(path, remove_tag(bytes, .Id3v2)?)?
         edit_file(path) { tag => tag.set_artist("Primary") }?
@@ -72,10 +71,9 @@ test "edit creates missing tags and edit_as preserves other tag types" {
 priv struct CancelEdit {}
 
 test "failed, cancelled and unchanged edits preserve the original bytes" {
-    let bytes = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
-    provide { std.sys.MemFs } {
+    provide { AudioTest } {
         let path = "song.mp3"
-        std.sys.Fs.write(path, bytes)?
+        let bytes = Fixtures.install("minimal/full_test.mp3", path)?
         edit_file(path) { tag => assert tag.tag_type() == .Id3v2 }?
         assert std.sys.Fs.read(path)? == bytes
         let cancelled = try {
@@ -94,7 +92,7 @@ test "failed, cancelled and unchanged edits preserve the original bytes" {
             edit_file_as(path, .Id3v1) { tag => tag.set_track(256) }?
             false
         } catch {
-            Error.TooLarge => true
+            WriteError.ValueTooLarge => true
             _ => ?
         }
         assert rejected
@@ -106,9 +104,8 @@ test "primary edits round trip across all supported file types" {
     for name in ["full_test.mp3", "full_test.aac", "full_test.aiff", "full_test.ape",
                 "full_test.flac", "m4a_codec_aac.m4a", "mpc_sv5.mpc", "full_test.ogg",
                 "full_test.opus", "full_test.spx", "wav_format_pcm.wav", "full_test.wv"] {
-        let bytes = provide { std.sys.Host } { source_bytes(name)? }
-        provide { std.sys.MemFs } {
-            std.sys.Fs.write(name, bytes)?
+        provide { AudioTest } {
+            let _ = Fixtures.install("minimal/$name", name)?
             let before = read_file(name)?
             edit_file(name) { tag => tag.set_title("Updated") }?
             let after = read_file(name)?
@@ -126,15 +123,14 @@ test "primary edits round trip across all supported file types" {
 }
 
 test "edit refuses read-only targets and changing the selected type" {
-    let bytes = provide { std.sys.Host } { source_bytes("full_test.flac")? }
-    provide { std.sys.MemFs } {
+    provide { AudioTest } {
         let path = "song.flac"
-        std.sys.Fs.write(path, bytes)?
+        let bytes = Fixtures.install("minimal/full_test.flac", path)?
         let unsupported = try {
             edit_file_as(path, .Id3v2) { tag => tag.set_title("Discard") }?
             false
         } catch {
-            Error.UnsupportedTag { file_type, tag_type } => file_type == .Flac && tag_type == .Id3v2
+            WriteError.UnsupportedTag { file_type, tag_type } => file_type == .Flac && tag_type == .Id3v2
             _ => ?
         }
         assert unsupported
@@ -142,7 +138,7 @@ test "edit refuses read-only targets and changing the selected type" {
             edit_file(path) { tag => tag = Tag.new(.Id3v2) }?
             false
         } catch {
-            Error.UnsupportedTag { file_type, tag_type } => file_type == .Flac && tag_type == .Id3v2
+            WriteError.UnsupportedTag { file_type, tag_type } => file_type == .Flac && tag_type == .Id3v2
             _ => ?
         }
         assert changed
@@ -151,13 +147,13 @@ test "edit refuses read-only targets and changing the selected type" {
 }
 
 test "editing a title must not discard an unreadable FLAC picture" {
-    let source = provide { std.sys.Host } { source_bytes("full_test.flac")? }
-    // Insert a truncated PICTURE block immediately after STREAMINFO.
-    let data = std.bytes.Bytes.new()
-    data.push_bytes(source.view_of()[..42])
-    data.push_bytes([6, 0, 0, 1, 0])
-    data.push_bytes(source.view_of()[42..])
-    provide { std.sys.MemFs } {
+    provide { AudioTest } {
+        let source = source_bytes("full_test.flac")?
+        // Insert a truncated PICTURE block immediately after STREAMINFO.
+        let data = std.bytes.Bytes.new()
+        data.push_bytes(source.view_of()[..42])
+        data.push_bytes([6, 0, 0, 1, 0])
+        data.push_bytes(source.view_of()[42..])
         let path = "picture.flac"
         let bytes = data.into_vec()
         std.sys.Fs.write(path, bytes)?
@@ -166,7 +162,7 @@ test "editing a title must not discard an unreadable FLAC picture" {
             edit_file(path) { tag => tag.set_title("New") }?
             false
         } catch {
-            Error.InvalidPicture => true
+            ReadError.InvalidPicture => true
             _ => ?
         }
         assert rejected
@@ -175,11 +171,11 @@ test "editing a title must not discard an unreadable FLAC picture" {
 }
 
 test "editing MPEG after leading junk keeps existing ID3 fields" {
-    let source = provide { std.sys.Host } { source_bytes("full_test.mp3")? }
-    let data = std.bytes.Bytes.new()
-    data.push_str("junk")
-    data.push_bytes(source)
-    provide { std.sys.MemFs } {
+    provide { AudioTest } {
+        let source = source_bytes("full_test.mp3")?
+        let data = std.bytes.Bytes.new()
+        data.push_str("junk")
+        data.push_bytes(source)
         let path = "track.mp3"
         std.sys.Fs.write(path, data.into_vec())?
         edit_file(path) { tag => tag.set_title("New title") }?

@@ -1,24 +1,29 @@
 namespace audio_metadata
 
-/// Why audio metadata could not be read or written.
+/// The input could not be recognized or decoded.
 @derive(Eq, Show)
-pub enum Error {
-    /// The data matches no supported container.
+pub enum ReadError {
     UnknownFormat
-    /// The container or one of its tags breaks the rules of its format.
     Malformed { message: str }
-    /// A value exceeds `ReadOptions.max_allocation_size` or the field that must hold it.
-    TooLarge
-    /// Text is wrongly encoded, or is not valid for the field that must hold it.
     InvalidText { message: str }
-    /// A timestamp is wrongly formatted, or names a date or time that does not exist.
     InvalidTimestamp { message: str }
-    /// A picture is damaged, or the tag type cannot store it.
     InvalidPicture
-    /// The container cannot store this tag type, or can only read it.
+}
+
+/// The requested change cannot be stored.
+@derive(Eq, Show)
+pub enum WriteError {
     UnsupportedTag { file_type: FileType, tag_type: TagType }
-    /// The tag type has no way to store a value.
     UnsupportedContent { message: str }
-    /// The path names something other than a regular file, such as a symlink.
+    /// A value exceeds the capacity of the on-disk field.
+    ValueTooLarge
     NotRegularFile { path: str }
+}
+
+/// A read exceeded a resource limit. For streaming decoders, requested
+/// is the smallest size known to exceed the limit.
+@derive(Copy, Eq, Show)
+pub struct LimitExceeded {
+    pub requested: u64
+    pub limit: u64
 }

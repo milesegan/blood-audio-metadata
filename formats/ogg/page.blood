@@ -21,18 +21,18 @@ pub fn PageHeader.content_size(h: PageHeader) -> u64 {
 }
 
 /// Read one Ogg page header starting at `c.pos`. Leaves `c.pos` at the page content start.
-pub fn read_page_header(mut c: audio_metadata.internal.Cursor, data: [u8]) -> PageHeader fails { audio_metadata.Error } {
+pub fn read_page_header(mut c: audio_metadata.internal.Cursor, data: [u8]) -> PageHeader fails { audio_metadata.ReadError } {
     if c.remaining() < 27 {
-        fail audio_metadata.Error.Malformed { message: "Ogg: Not enough data for Ogg page header" }
+        fail audio_metadata.ReadError.Malformed { message: "Ogg: Not enough data for Ogg page header" }
     }
     let start = c.pos
     let sig = c.read_slice(data, 4)?
     if !std.bytes.eq(sig, b"OggS") {
-        fail audio_metadata.Error.Malformed { message: "Ogg: Missing OggS magic" }
+        fail audio_metadata.ReadError.Malformed { message: "Ogg: Missing OggS magic" }
     }
     let version = c.read_u8(data)?
     if version != 0 {
-        fail audio_metadata.Error.Malformed { message: "Ogg: Invalid Ogg page version" }
+        fail audio_metadata.ReadError.Malformed { message: "Ogg: Invalid Ogg page version" }
     }
     let header_type_flag = c.read_u8(data)?
     let abgp = c.read_u64_le(data)?
@@ -50,7 +50,7 @@ pub fn read_packets(
     data: [u8],
     count: std.NonZeroU64,
     max_alloc: u64
-) -> (PageHeader, Vec<Vec<u8>>, u64) fails { audio_metadata.Error } ensures { res => res.1.len() >= count } {
+) -> (PageHeader, Vec<Vec<u8>>, u64) fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } ensures { res => res.1.len() >= count } {
     let result = collect_packets(data, count, max_alloc, true)?
     (result.0, result.1, result.2)
 }
@@ -61,7 +61,7 @@ priv fn collect_packets(
     count: std.NonZeroU64,
     max_alloc: u64,
     keep_comments: bool
-) -> (PageHeader, Vec<Vec<u8>>, u64, u64) fails { audio_metadata.Error } {
+) -> (PageHeader, Vec<Vec<u8>>, u64, u64) fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let header_bytes: u64 = 0
     let c = audio_metadata.internal.Cursor.new(data)
     let first_hdr = read_page_header(mut c, data)?
@@ -80,7 +80,7 @@ priv fn collect_packets(
                 if !keep_comments && packets.len() == 1 {
                     return (first_hdr, packets, c.pos, header_bytes)
                 }
-                fail audio_metadata.Error.Malformed { message: "Ogg: Truncated Ogg page segment" }
+                fail audio_metadata.ReadError.Malformed { message: "Ogg: Truncated Ogg page segment" }
             }
             header_bytes += seg_len
             if !keep_comments && packets.len() == 1 {
@@ -112,7 +112,7 @@ priv fn collect_packets(
                     }
                     let skip_sz = next_h.content_size()
                     if skip_sz > c.remaining() {
-                        fail audio_metadata.Error.Malformed { message: "Ogg: Truncated interleaved Ogg page" }
+                        fail audio_metadata.ReadError.Malformed { message: "Ogg: Truncated interleaved Ogg page" }
                     }
                     c.skip(skip_sz)?
                 }
@@ -122,7 +122,7 @@ priv fn collect_packets(
     }
 
     if packets.len() < count && (keep_comments || packets.is_empty()) {
-        fail audio_metadata.Error.Malformed { message: "Ogg: Not enough Ogg packets in stream" }
+        fail audio_metadata.ReadError.Malformed { message: "Ogg: Not enough Ogg packets in stream" }
     }
     (first_hdr, packets, c.pos, header_bytes)
 }

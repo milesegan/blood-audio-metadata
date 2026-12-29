@@ -36,13 +36,13 @@ pub fn is_field_name(key: [u8]) -> bool {
 pub fn read_vorbis_comments(
     data: [u8],
     options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}
-) -> VorbisComments fails { audio_metadata.Error } {
+) -> VorbisComments needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let parse_mode = options.mode
     let c = audio_metadata.internal.Cursor.new(data)
 
     let vendor_len = c.read_u32_le(data)?.to_u64()
     if vendor_len > c.remaining() {
-        fail audio_metadata.Error.Malformed { message: "Vorbis comments: size does not match the data" }
+        fail audio_metadata.ReadError.Malformed { message: "Vorbis comments: size does not match the data" }
     }
     audio_metadata.internal.check_alloc(vendor_len, options.max_allocation_size)?
     let vendor_slice = c.read_slice(data, vendor_len)?
@@ -50,9 +50,7 @@ pub fn read_vorbis_comments(
     let vendor: str = match try audio_metadata.internal.utf8_decode(vendor_slice) {
         .Ok(v) => v
         .Err(err) => {
-            if parse_mode is .Strict {
-                fail err
-            }
+            audio_metadata.internal.recover_field(parse_mode, "Vorbis vendor", err)?
             // Attempt Latin-1 recovery for corrupt mixed-encoding vendor strings
             audio_metadata.internal.latin1_decode(vendor_slice)
         }
@@ -60,7 +58,7 @@ pub fn read_vorbis_comments(
 
     let num_items = c.read_u32_le(data)?.to_u64()
     if num_items > (c.remaining() >> 2) {
-        fail audio_metadata.Error.Malformed { message: "Vorbis comments: size does not match the data" }
+        fail audio_metadata.ReadError.Malformed { message: "Vorbis comments: size does not match the data" }
     }
 
     let init_cap: u64 = if num_items > 256 { 256 } else { num_items }
@@ -72,23 +70,19 @@ pub fn read_vorbis_comments(
 
     for _ in 0..num_items {
         if c.remaining() < 4 {
-            if parse_mode is .Strict {
-                fail audio_metadata.Error.Malformed { message: "Vorbis comments: size does not match the data" }
-            }
+            audio_metadata.internal.skip_field(parse_mode, "Vorbis comment", .Malformed { message: "Vorbis comments: size does not match the data" })?
             break
         }
         let comment_len = c.read_u32_le(data)?.to_u64()
         if comment_len > c.remaining() {
-            fail audio_metadata.Error.Malformed { message: "Vorbis comments: size does not match the data" }
+            fail audio_metadata.ReadError.Malformed { message: "Vorbis comments: size does not match the data" }
         }
         audio_metadata.internal.check_alloc(comment_len, options.max_allocation_size)?
         let comment_bytes = c.read_slice(data, comment_len)?
 
         let eq_pos = std.bytes.find_byte(comment_bytes, 0, comment_bytes.len(), '=')
         if eq_pos >= comment_bytes.len() {
-            if parse_mode is .Strict {
-                fail audio_metadata.Error.Malformed { message: "Vorbis comments: Vorbis comment missing '=' separator" }
-            }
+            audio_metadata.internal.skip_field(parse_mode, "Vorbis comment", .Malformed { message: "Vorbis comments: Vorbis comment missing '=' separator" })?
             continue
         }
         let key_bytes = comment_bytes[0..eq_pos]
@@ -103,11 +97,11 @@ pub fn read_vorbis_comments(
                 match try audio_metadata.flac.parse_picture(block, parse_mode) {
                     .Ok(pair) => tag.pictures.push(pair)
                     .Err(err) => {
-                        if parse_mode is .Strict { fail err }
+                        audio_metadata.internal.skip_field(parse_mode, "Vorbis comment", err)?
                     }
                 }
-            } else if parse_mode is .Strict {
-                fail audio_metadata.Error.InvalidPicture
+            } else {
+                audio_metadata.internal.skip_field(parse_mode, "METADATA_BLOCK_PICTURE", .InvalidPicture)?
             }
             continue
         }
@@ -129,9 +123,7 @@ pub fn read_vorbis_comments(
                     tag.pictures.push((move pic, audio_metadata.PictureInfo {}))
                 }
                 .Err(_) => {
-                    if parse_mode is .Strict {
-                        fail audio_metadata.Error.InvalidPicture
-                    }
+                    audio_metadata.internal.skip_field(parse_mode, "Vorbis comment", .InvalidPicture)?
                 }
             }
             continue
@@ -142,9 +134,7 @@ pub fn read_vorbis_comments(
         if is_track || is_disc {
             let val_res = try audio_metadata.internal.utf8_decode(val_bytes)
             let .Ok(val_str) = val_res else {
-                if parse_mode is .Strict {
-                    fail audio_metadata.Error.InvalidText { message: "Expected a UTF-8 string" }
-                }
+                audio_metadata.internal.skip_field(parse_mode, "Vorbis comment", .InvalidText { message: "Expected a UTF-8 string" })?
                 continue
             }
             let norm_key = if is_track { "TRACKNUMBER" } else { "DISCNUMBER" }
@@ -200,13 +190,11 @@ pub fn read_vorbis_comments(
                     tag.items.push((key_str, val_str))
                 }
                 .Err(err) => {
-                    if parse_mode is .Strict {
-                        fail err
-                    }
+                    audio_metadata.internal.skip_field(parse_mode, "Vorbis comment", err)?
                 }
             }
-        } else if parse_mode is .Strict {
-            fail audio_metadata.Error.Malformed { message: "Vorbis comments: Vorbis comments contain an invalid key" }
+        } else {
+            audio_metadata.internal.skip_field(parse_mode, "Vorbis comment", .Malformed { message: "Invalid key" })?
         }
     }
 

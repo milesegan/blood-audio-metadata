@@ -4,30 +4,30 @@ namespace audio_metadata.flac
 pub fn parse_picture(
     content: [u8],
     mode: audio_metadata.ReadMode = .BestAttempt
-) -> (audio_metadata.Picture, audio_metadata.PictureInfo) fails { audio_metadata.Error } {
+) -> (audio_metadata.Picture, audio_metadata.PictureInfo) needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError } {
     let size = content.len()
     if size < 32 {
-        fail audio_metadata.Error.InvalidPicture
+        fail audio_metadata.ReadError.InvalidPicture
     }
     let c = audio_metadata.internal.Cursor.new(content)
     let pic_ty = c.read_u32_be(content)?
     size -= 4
 
-    if pic_ty > 255 && mode is .Strict {
-        fail audio_metadata.Error.InvalidPicture
+    if pic_ty > 255 {
+        audio_metadata.internal.recover_field(mode, "FLAC picture type", .InvalidPicture)?
     }
 
     let mime_len = c.read_u32_be(content)?.to_u64()
     size -= 4
     if mime_len > size {
-        fail audio_metadata.Error.Malformed { message: "FLAC: size does not match the data" }
+        fail audio_metadata.ReadError.Malformed { message: "FLAC: size does not match the data" }
     }
     let mime_slice = c.read_slice(content, mime_len)?
     let mime_type_str = audio_metadata.internal.utf8_decode(mime_slice)?
     size -= mime_len
 
     if size < 4 {
-        fail audio_metadata.Error.InvalidPicture
+        fail audio_metadata.ReadError.InvalidPicture
     }
     let desc_len = c.read_u32_be(content)?.to_u64()
     size -= 4
@@ -35,23 +35,21 @@ pub fn parse_picture(
     let description: Option<str> = .None
     if desc_len > 0 {
         if desc_len > size {
-            fail audio_metadata.Error.Malformed { message: "FLAC: size does not match the data" }
+            fail audio_metadata.ReadError.Malformed { message: "FLAC: size does not match the data" }
         }
         let desc_slice = c.read_slice(content, desc_len)?
         let parsed_desc = try audio_metadata.internal.utf8_decode(desc_slice)
         match parsed_desc {
             .Ok(d) => description = .Some(d)
             .Err(err) => {
-                if mode is .Strict {
-                    fail err
-                }
+                audio_metadata.internal.skip_field(mode, "FLAC picture description", err)?
             }
         }
         size -= desc_len
     }
 
     if size < 20 {
-        fail audio_metadata.Error.InvalidPicture
+        fail audio_metadata.ReadError.InvalidPicture
     }
     let width = c.read_u32_be(content)?
     let height = c.read_u32_be(content)?
@@ -61,7 +59,7 @@ pub fn parse_picture(
     size -= 20
 
     if data_len > size {
-        fail audio_metadata.Error.InvalidPicture
+        fail audio_metadata.ReadError.InvalidPicture
     }
     let pic_data = c.read_vec(content, data_len)?
     let mime_type: Option<audio_metadata.MimeType> = if mime_type_str.is_empty() {

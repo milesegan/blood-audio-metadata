@@ -24,111 +24,111 @@ pub fn Cursor.is_empty(c: Cursor) -> bool {
     c.pos >= c.len
 }
 
-pub fn Cursor.seek(mut c: Cursor, pos: u64) fails { audio_metadata.Error } {
+pub fn Cursor.seek(mut c: Cursor, pos: u64) fails { audio_metadata.ReadError } {
     if pos > c.len {
-        fail audio_metadata.Error.Malformed { message: "Unexpected end of data" }
+        fail audio_metadata.ReadError.Malformed { message: "Unexpected end of data" }
     }
     c.pos = pos
 }
 
-pub fn Cursor.skip(mut c: Cursor, n: u64) fails { audio_metadata.Error } {
+pub fn Cursor.skip(mut c: Cursor, n: u64) fails { audio_metadata.ReadError } {
     if n > c.remaining() {
-        fail audio_metadata.Error.Malformed { message: "Unexpected end of data" }
+        fail audio_metadata.ReadError.Malformed { message: "Unexpected end of data" }
     }
     c.pos += n
 }
 
-pub fn Cursor.read_u8(mut c: Cursor, data: [u8]) -> u8 fails { audio_metadata.Error } {
+pub fn Cursor.read_u8(mut c: Cursor, data: [u8]) -> u8 fails { audio_metadata.ReadError } {
     if c.pos >= c.len || c.pos >= data.len() {
-        fail audio_metadata.Error.Malformed { message: "Unexpected end of data" }
+        fail audio_metadata.ReadError.Malformed { message: "Unexpected end of data" }
     }
     let b = data[c.pos]
     c.pos += 1
     b
 }
 
-pub fn Cursor.read_u16_be(mut c: Cursor, data: [u8]) -> u16 fails { audio_metadata.Error } {
+pub fn Cursor.read_u16_be(mut c: Cursor, data: [u8]) -> u16 fails { audio_metadata.ReadError } {
     if c.remaining() < 2 || c.pos + 2 > data.len() {
-        fail audio_metadata.Error.Malformed { message: "Unexpected end of data" }
+        fail audio_metadata.ReadError.Malformed { message: "Unexpected end of data" }
     }
     let v = std.bytes.load_u16_be(data, c.pos)
     c.pos += 2
     v
 }
 
-pub fn Cursor.read_u16_le(mut c: Cursor, data: [u8]) -> u16 fails { audio_metadata.Error } {
+pub fn Cursor.read_u16_le(mut c: Cursor, data: [u8]) -> u16 fails { audio_metadata.ReadError } {
     if c.remaining() < 2 || c.pos + 2 > data.len() {
-        fail audio_metadata.Error.Malformed { message: "Unexpected end of data" }
+        fail audio_metadata.ReadError.Malformed { message: "Unexpected end of data" }
     }
     let v = std.bytes.load_u16_le(data, c.pos)
     c.pos += 2
     v
 }
 
-pub fn Cursor.read_u24_be(mut c: Cursor, data: [u8]) -> u32 fails { audio_metadata.Error } {
+pub fn Cursor.read_u24_be(mut c: Cursor, data: [u8]) -> u32 fails { audio_metadata.ReadError } {
     if c.remaining() < 3 || c.pos + 3 > data.len() {
-        fail audio_metadata.Error.Malformed { message: "Unexpected end of data" }
+        fail audio_metadata.ReadError.Malformed { message: "Unexpected end of data" }
     }
     let v = std.bytes.load_u24_be(data, c.pos)
     c.pos += 3
     v
 }
 
-pub fn Cursor.read_u24_le(mut c: Cursor, data: [u8]) -> u32 fails { audio_metadata.Error } {
+pub fn Cursor.read_u24_le(mut c: Cursor, data: [u8]) -> u32 fails { audio_metadata.ReadError } {
     if c.remaining() < 3 || c.pos + 3 > data.len() {
-        fail audio_metadata.Error.Malformed { message: "Unexpected end of data" }
+        fail audio_metadata.ReadError.Malformed { message: "Unexpected end of data" }
     }
     let v = std.bytes.load_u24_le(data, c.pos)
     c.pos += 3
     v
 }
 
-pub fn Cursor.read_u32_be(mut c: Cursor, data: [u8]) -> u32 fails { audio_metadata.Error } {
+pub fn Cursor.read_u32_be(mut c: Cursor, data: [u8]) -> u32 fails { audio_metadata.ReadError } {
     if c.remaining() < 4 || c.pos + 4 > data.len() {
-        fail audio_metadata.Error.Malformed { message: "Unexpected end of data" }
+        fail audio_metadata.ReadError.Malformed { message: "Unexpected end of data" }
     }
     let v = std.bytes.load_u32_be(data, c.pos)
     c.pos += 4
     v
 }
 
-pub fn Cursor.read_u32_le(mut c: Cursor, data: [u8]) -> u32 fails { audio_metadata.Error } {
+pub fn Cursor.read_u32_le(mut c: Cursor, data: [u8]) -> u32 fails { audio_metadata.ReadError } {
     if c.remaining() < 4 || c.pos + 4 > data.len() {
-        fail audio_metadata.Error.Malformed { message: "Unexpected end of data" }
+        fail audio_metadata.ReadError.Malformed { message: "Unexpected end of data" }
     }
     let v = std.bytes.load_u32_le(data, c.pos)
     c.pos += 4
     v
 }
 
-pub fn Cursor.read_u64_be(mut c: Cursor, data: [u8]) -> u64 fails { audio_metadata.Error } {
+pub fn Cursor.read_u64_be(mut c: Cursor, data: [u8]) -> u64 fails { audio_metadata.ReadError } {
     if c.remaining() < 8 || c.pos + 8 > data.len() {
-        fail audio_metadata.Error.Malformed { message: "Unexpected end of data" }
+        fail audio_metadata.ReadError.Malformed { message: "Unexpected end of data" }
     }
     let v = std.bytes.load_u64_be(data, c.pos)
     c.pos += 8
     v
 }
 
-pub fn Cursor.read_u64_le(mut c: Cursor, data: [u8]) -> u64 fails { audio_metadata.Error } {
+pub fn Cursor.read_u64_le(mut c: Cursor, data: [u8]) -> u64 fails { audio_metadata.ReadError } {
     if c.remaining() < 8 || c.pos + 8 > data.len() {
-        fail audio_metadata.Error.Malformed { message: "Unexpected end of data" }
+        fail audio_metadata.ReadError.Malformed { message: "Unexpected end of data" }
     }
     let v = std.bytes.load_u64_le(data, c.pos)
     c.pos += 8
     v
 }
 
-pub fn Cursor.read_slice(mut c: Cursor, data: [u8], n: u64) -> [u8] from { data } fails { audio_metadata.Error } {
+pub fn Cursor.read_slice(mut c: Cursor, data: [u8], n: u64) -> [u8] from { data } fails { audio_metadata.ReadError } {
     if n > c.remaining() || c.pos + n > data.len() {
-        fail audio_metadata.Error.Malformed { message: "Unexpected end of data" }
+        fail audio_metadata.ReadError.Malformed { message: "Unexpected end of data" }
     }
     let start = c.pos
     c.pos += n
     data[start..c.pos]
 }
 
-pub fn Cursor.read_vec(mut c: Cursor, data: [u8], n: u64) -> Vec<u8> fails { audio_metadata.Error } {
+pub fn Cursor.read_vec(mut c: Cursor, data: [u8], n: u64) -> Vec<u8> fails { audio_metadata.ReadError } {
     let slice = c.read_slice(data, n)?
     slice_to_vec(slice)
 }
@@ -148,9 +148,9 @@ pub fn Cursor.read_to_end_vec(mut c: Cursor, data: [u8]) -> Vec<u8> {
     slice_to_vec(slice)
 }
 
-pub fn check_alloc(size: u64, limit: u64) fails { audio_metadata.Error } {
+pub fn check_alloc(size: u64, limit: u64) fails { audio_metadata.LimitExceeded } {
     if limit > 0 && size > limit {
-        fail audio_metadata.Error.TooLarge
+        fail audio_metadata.LimitExceeded { requested: size, limit }
     }
 }
 

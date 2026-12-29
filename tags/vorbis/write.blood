@@ -1,6 +1,6 @@
 namespace audio_metadata
 
-priv fn flac_picture(pic: Picture) -> Vec<u8> fails { Error } {
+priv fn flac_picture(pic: Picture) -> Vec<u8> fails { WriteError } {
     let info = PictureInfo.from_bytes(pic.data) ?? PictureInfo {}
     let mime = picture_mime(pic)?
     let desc = pic.description.clone().unwrap_or("")
@@ -19,15 +19,15 @@ priv fn flac_picture(pic: Picture) -> Vec<u8> fails { Error } {
     out.into_vec()
 }
 
-priv fn vendor_string(data: [u8]) -> str fails { Error } {
+priv fn vendor_string(data: [u8]) -> str fails { ReadError } {
     let c = audio_metadata.internal.Cursor.new(data)
     let len = c.read_u32_le(data)?.to_u64()
     audio_metadata.internal.utf8_decode(c.read_slice(data, len)?)?
 }
 
-priv fn put_comment(mut out: std.bytes.Bytes, key: str, value: str) fails { Error } {
+priv fn put_comment(mut out: std.bytes.Bytes, key: str, value: str) fails { WriteError } {
     if !audio_metadata.ogg.is_field_name(std.bytes.of_str(key)) {
-        fail Error.InvalidText { message: "$key is not a valid Vorbis comment name" }
+        fail WriteError.UnsupportedContent { message: "$key is not a valid Vorbis comment name" }
     }
     out.push_u32_le(checked_size(key.len() + 1 + value.len())?)
     out.push_str(key)
@@ -35,7 +35,7 @@ priv fn put_comment(mut out: std.bytes.Bytes, key: str, value: str) fails { Erro
     out.push_str(value)
 }
 
-priv fn put_comments(mut out: std.bytes.Bytes, t: Tag, vendor: str, ogg: bool) fails { Error } {
+priv fn put_comments(mut out: std.bytes.Bytes, t: Tag, vendor: str, ogg: bool) fails { WriteError } {
     out.push_u32_le(checked_size(vendor.len())?)
     out.push_str(vendor)
     let items: Vec<Item> = []

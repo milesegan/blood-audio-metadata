@@ -10,14 +10,14 @@ pub fn detect(data: [u8], max_junk_bytes: u64 = DEFAULT_MAX_JUNK_BYTES) -> Optio
 }
 
 // A signature is the best evidence of the format, then the file name, then a possible audio frame.
-priv fn resolve_type(data: [u8], hint: Option<FileType>, max_junk_bytes: u64) -> FileType fails { Error } {
+priv fn resolve_type(data: [u8], hint: Option<FileType>, max_junk_bytes: u64) -> FileType fails { ReadError } {
     let (signature, start) = find_signature(data)
     if signature is .Some(found) { return found }
     if hint is .Some(named) && !data.is_empty() { return named }
     if start is .Some(at) {
         if check_mpeg_or_aac(data, at, max_junk_bytes) is .Some(found) { return found }
     }
-    fail Error.UnknownFormat
+    fail ReadError.UnknownFormat
 }
 
 /// Returns the file type, or where the audio starts when nothing there has a signature.

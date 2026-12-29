@@ -1,7 +1,7 @@
 namespace audio_metadata
 
 test "mp4 aac, alac, als, and flac codecs tags and properties" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let aac = read_fixture_by_content("minimal/m4a_codec_aac.m4a")?
         assert aac.file_type == .Mp4
         assert aac.properties.duration_ms() == 1449
@@ -86,27 +86,32 @@ priv fn multiplexed_mp4(table_type: str, fixed_or_width: u32, entries: [u8]) -> 
 }
 
 test "MP4 audio bitrate counts only the selected track for stsz and stz2" {
-    // Three samples of 5, 10 and 15 bytes or three fixed 10-byte samples.
-    for raw in [
-        multiplexed_mp4("stsz", 10, b""),
-        multiplexed_mp4("stsz", 0, b"\0\0\0\x05\0\0\0\x0a\0\0\0\x0f"),
-        multiplexed_mp4("stz2", 4, b"\x5a\xf0"),
-        multiplexed_mp4("stz2", 8, b"\x05\x0a\x0f"),
-        multiplexed_mp4("stz2", 16, b"\0\x05\0\x0a\0\x0f")
-    ] {
-        let file = read(raw.view_of())?
-        assert file.properties.audio_bitrate == .Some(24)
-        assert file.properties.duration_ms() == 10
+    provide { Diagnostics.Ignore } {
+        // Three samples of 5, 10 and 15 bytes or three fixed 10-byte samples.
+        for raw in [
+            multiplexed_mp4("stsz", 10, b""),
+            multiplexed_mp4("stsz", 0, b"\0\0\0\x05\0\0\0\x0a\0\0\0\x0f"),
+            multiplexed_mp4("stz2", 4, b"\x5a\xf0"),
+            multiplexed_mp4("stz2", 8, b"\x05\x0a\x0f"),
+            multiplexed_mp4("stz2", 16, b"\0\x05\0\x0a\0\x0f")
+        ] {
+            let file = read(raw.view_of())?
+            assert file.properties.audio_bitrate == .Some(24)
+            assert file.properties.duration_ms() == 10
+        }
+        let truncated = multiplexed_mp4("stz2", 16, b"\0\x05")
+        let strict = try { let _ = read(truncated.view_of(), ReadOptions { mode: .Strict })?; false } catch {
+            ReadError.Malformed { .. } => true
+            _ => ?
+        }
+        assert strict
+        assert read(truncated.view_of())?.properties.audio_bitrate.is_none()
     }
-    let truncated = multiplexed_mp4("stz2", 16, b"\0\x05")
-    let strict = try read(truncated.view_of(), ReadOptions { mode: .Strict })
-    assert strict.is_err()
-    assert read(truncated.view_of())?.properties.audio_bitrate.is_none()
 }
 
 test "MP4 sample entry supplies the rate when esds is unavailable" {
-    provide { std.sys.Host } {
-        let bytes = std.sys.Fs.read("tests/assets/minimal/m4a_codec_aac.m4a")?
+    provide { FixtureTest } {
+        let bytes = Fixtures.bytes("minimal/m4a_codec_aac.m4a")?
         let pos = std.bytes.find(bytes.view_of(), 0, bytes.len(), b"esds")
         assert pos + 4 <= bytes.len()
         bytes[pos] = 'f'
@@ -118,8 +123,8 @@ test "MP4 sample entry supplies the rate when esds is unavailable" {
 }
 
 test "MP4 AAC configuration twelve decodes to eight channels" {
-    provide { std.sys.Host } {
-        let bytes = std.sys.Fs.read("tests/assets/minimal/m4a_codec_aac.m4a")?
+    provide { FixtureTest } {
+        let bytes = Fixtures.bytes("minimal/m4a_codec_aac.m4a")?
         let pos = std.bytes.find(bytes.view_of(), 0, bytes.len(), b"\x05\x11\x90\x56\xe5\0")
         assert pos + 6 <= bytes.len()
         bytes[pos + 2] = 0xE0
@@ -130,154 +135,165 @@ test "MP4 AAC configuration twelve decodes to eight channels" {
 }
 
 test "MP4 ES descriptor with optional URL and OCR fields" {
-    // Minimal MP4 with esds having ES_Descriptor URL_Flag (0x40) + OCRstreamFlag (0x20)
-    let esds = std.bytes.Bytes.new()
-    let esds_payload = std.bytes.Bytes.new()
-    esds_payload.push_u32_be(0) // version/flags
-    // ES_Descriptor (0x03) with ES_ID=1, flags=0x60 (URL + OCR), url="ab", OCR=0x0002
-    esds_payload.push_bytes([0x03, 28, 0x00, 0x01, 0x60, 2, 'a', 'b', 0x00, 0x02])
-    // DecoderConfigDescriptor (0x04), obj=0x40 (AAC), 8B skipped, avgBitrate=128000
-    esds_payload.push_bytes([0x04, 17, 0x40, 0, 0, 0, 0, 0, 0, 0, 0])
-    esds_payload.push_u32_be(128000)
-    // DecoderSpecificInfo (0x05): AudioObjectType=2 (LC), freq_idx=3 (48000), chan=2 -> 0x11 0x90
-    esds_payload.push_bytes([0x05, 2, 0x11, 0x90])
-    esds.push_u32_be((8 + esds_payload.len()).to_u32())
-    esds.push_str("esds")
-    esds.push_bytes(esds_payload.view_of())
+    provide { Diagnostics.Ignore } {
+        // Minimal MP4 with esds having ES_Descriptor URL_Flag (0x40) + OCRstreamFlag (0x20)
+        let esds = std.bytes.Bytes.new()
+        let esds_payload = std.bytes.Bytes.new()
+        esds_payload.push_u32_be(0) // version/flags
+        // ES_Descriptor (0x03) with ES_ID=1, flags=0x60 (URL + OCR), url="ab", OCR=0x0002
+        esds_payload.push_bytes([0x03, 28, 0x00, 0x01, 0x60, 2, 'a', 'b', 0x00, 0x02])
+        // DecoderConfigDescriptor (0x04), obj=0x40 (AAC), 8B skipped, avgBitrate=128000
+        esds_payload.push_bytes([0x04, 17, 0x40, 0, 0, 0, 0, 0, 0, 0, 0])
+        esds_payload.push_u32_be(128000)
+        // DecoderSpecificInfo (0x05): AudioObjectType=2 (LC), freq_idx=3 (48000), chan=2 -> 0x11 0x90
+        esds_payload.push_bytes([0x05, 2, 0x11, 0x90])
+        esds.push_u32_be((8 + esds_payload.len()).to_u32())
+        esds.push_str("esds")
+        esds.push_bytes(esds_payload.view_of())
 
-    let mp4a = std.bytes.Bytes.new()
-    mp4a.push_u32_be((8 + 28 + esds.len()).to_u32())
-    mp4a.push_str("mp4a")
-    for _ in 0..16 { mp4a.push_byte(0) }
-    mp4a.push_u16_be(2) // channels
-    mp4a.push_u16_be(16) // sample size
-    mp4a.push_u32_be(0) // pre_defined + reserved
-    mp4a.push_u32_be(44100 << 16) // placeholder sr in sample entry (overridden by esds 48000)
-    mp4a.push_bytes(esds.view_of())
+        let mp4a = std.bytes.Bytes.new()
+        mp4a.push_u32_be((8 + 28 + esds.len()).to_u32())
+        mp4a.push_str("mp4a")
+        for _ in 0..16 { mp4a.push_byte(0) }
+        mp4a.push_u16_be(2) // channels
+        mp4a.push_u16_be(16) // sample size
+        mp4a.push_u32_be(0) // pre_defined + reserved
+        mp4a.push_u32_be(44100 << 16) // placeholder sr in sample entry (overridden by esds 48000)
+        mp4a.push_bytes(esds.view_of())
 
-    let stsd = std.bytes.Bytes.new()
-    stsd.push_u32_be((8 + 8 + mp4a.len()).to_u32())
-    stsd.push_str("stsd")
-    stsd.push_u32_be(0)
-    stsd.push_u32_be(1)
-    stsd.push_bytes(mp4a.view_of())
+        let stsd = std.bytes.Bytes.new()
+        stsd.push_u32_be((8 + 8 + mp4a.len()).to_u32())
+        stsd.push_str("stsd")
+        stsd.push_u32_be(0)
+        stsd.push_u32_be(1)
+        stsd.push_bytes(mp4a.view_of())
 
-    let stbl = std.bytes.Bytes.new()
-    stbl.push_u32_be((8 + stsd.len()).to_u32())
-    stbl.push_str("stbl")
-    stbl.push_bytes(stsd.view_of())
+        let stbl = std.bytes.Bytes.new()
+        stbl.push_u32_be((8 + stsd.len()).to_u32())
+        stbl.push_str("stbl")
+        stbl.push_bytes(stsd.view_of())
 
-    let minf = std.bytes.Bytes.new()
-    minf.push_u32_be((8 + stbl.len()).to_u32())
-    minf.push_str("minf")
-    minf.push_bytes(stbl.view_of())
+        let minf = std.bytes.Bytes.new()
+        minf.push_u32_be((8 + stbl.len()).to_u32())
+        minf.push_str("minf")
+        minf.push_bytes(stbl.view_of())
 
-    let mdhd = std.bytes.Bytes.new()
-    mdhd.push_u32_be(8 + 24)
-    mdhd.push_str("mdhd")
-    mdhd.push_u32_be(0) // ver 0
-    mdhd.push_u32_be(0)
-    mdhd.push_u32_be(0)
-    mdhd.push_u32_be(48000) // timescale
-    mdhd.push_u32_be(48000) // duration = 1s
-    mdhd.push_u32_be(0)
+        let mdhd = std.bytes.Bytes.new()
+        mdhd.push_u32_be(8 + 24)
+        mdhd.push_str("mdhd")
+        mdhd.push_u32_be(0) // ver 0
+        mdhd.push_u32_be(0)
+        mdhd.push_u32_be(0)
+        mdhd.push_u32_be(48000) // timescale
+        mdhd.push_u32_be(48000) // duration = 1s
+        mdhd.push_u32_be(0)
 
-    let hdlr = std.bytes.Bytes.new()
-    hdlr.push_u32_be(8 + 16)
-    hdlr.push_str("hdlr")
-    hdlr.push_u32_be(0)
-    hdlr.push_u32_be(0)
-    hdlr.push_str("soun")
-    hdlr.push_u32_be(0)
+        let hdlr = std.bytes.Bytes.new()
+        hdlr.push_u32_be(8 + 16)
+        hdlr.push_str("hdlr")
+        hdlr.push_u32_be(0)
+        hdlr.push_u32_be(0)
+        hdlr.push_str("soun")
+        hdlr.push_u32_be(0)
 
-    let mdia = std.bytes.Bytes.new()
-    mdia.push_u32_be((8 + mdhd.len() + hdlr.len() + minf.len()).to_u32())
-    mdia.push_str("mdia")
-    mdia.push_bytes(mdhd.view_of())
-    mdia.push_bytes(hdlr.view_of())
-    mdia.push_bytes(minf.view_of())
+        let mdia = std.bytes.Bytes.new()
+        mdia.push_u32_be((8 + mdhd.len() + hdlr.len() + minf.len()).to_u32())
+        mdia.push_str("mdia")
+        mdia.push_bytes(mdhd.view_of())
+        mdia.push_bytes(hdlr.view_of())
+        mdia.push_bytes(minf.view_of())
 
-    let trak = std.bytes.Bytes.new()
-    trak.push_u32_be((8 + mdia.len()).to_u32())
-    trak.push_str("trak")
-    trak.push_bytes(mdia.view_of())
+        let trak = std.bytes.Bytes.new()
+        trak.push_u32_be((8 + mdia.len()).to_u32())
+        trak.push_str("trak")
+        trak.push_bytes(mdia.view_of())
 
-    let moov = std.bytes.Bytes.new()
-    moov.push_u32_be((8 + trak.len()).to_u32())
-    moov.push_str("moov")
-    moov.push_bytes(trak.view_of())
+        let moov = std.bytes.Bytes.new()
+        moov.push_u32_be((8 + trak.len()).to_u32())
+        moov.push_str("moov")
+        moov.push_bytes(trak.view_of())
 
-    let mp4_file = std.bytes.Bytes.new()
-    mp4_file.push_u32_be(16)
-    mp4_file.push_str("ftypM4A ")
-    mp4_file.push_u32_be(0)
-    mp4_file.push_bytes(moov.view_of())
-    // Empty mdat followed by real mdat
-    mp4_file.push_u32_be(8)
-    mp4_file.push_str("mdat")
-    mp4_file.push_u32_be(16)
-    mp4_file.push_str("mdat")
-    mp4_file.push_u64_be(0)
+        let mp4_file = std.bytes.Bytes.new()
+        mp4_file.push_u32_be(16)
+        mp4_file.push_str("ftypM4A ")
+        mp4_file.push_u32_be(0)
+        mp4_file.push_bytes(moov.view_of())
+        // Empty mdat followed by real mdat
+        mp4_file.push_u32_be(8)
+        mp4_file.push_str("mdat")
+        mp4_file.push_u32_be(16)
+        mp4_file.push_str("mdat")
+        mp4_file.push_u64_be(0)
 
-    let parsed_mp4 = audio_metadata.mp4.read(mp4_file.view_of(), ReadOptions {})?
-    assert parsed_mp4.properties.sample_rate == 48000
-    assert parsed_mp4.properties.channels == 2
-    assert parsed_mp4.properties.audio_bitrate == 128
+        let parsed_mp4 = audio_metadata.mp4.read(mp4_file.view_of(), ReadOptions {})?
+        assert parsed_mp4.properties.sample_rate == 48000
+        assert parsed_mp4.properties.channels == 2
+        assert parsed_mp4.properties.audio_bitrate == 128
+    }
 }
 
 test "write ilst to m4a_codec_aac.m4a" {
-    provide { std.sys.Host } { check_replace("m4a_codec_aac.m4a", .Mp4Ilst)? }
+    provide { FixtureTest } { check_replace("m4a_codec_aac.m4a", .Mp4Ilst)? }
 }
 
 test "write ilst to m4a_codec_alac.m4a" {
-    provide { std.sys.Host } { check_replace("m4a_codec_alac.m4a", .Mp4Ilst)? }
+    provide { FixtureTest } { check_replace("m4a_codec_alac.m4a", .Mp4Ilst)? }
 }
 
 test "write ilst to mp4_codec_als.mp4" {
-    provide { std.sys.Host } { check_replace("mp4_codec_als.mp4", .Mp4Ilst)? }
+    provide { FixtureTest } { check_replace("mp4_codec_als.mp4", .Mp4Ilst)? }
 }
 
 test "write ilst to mp4_codec_flac.mp4" {
-    provide { std.sys.Host } { check_replace("mp4_codec_flac.mp4", .Mp4Ilst)? }
+    provide { FixtureTest } { check_replace("mp4_codec_flac.mp4", .Mp4Ilst)? }
 }
 
 test "write MP4 shifts both kinds of chunk offsets only after the movie" {
-    let offsets = std.bytes.Bytes.new()
-    offsets.push_u32_be(0)
-    offsets.push_u32_be(2)
-    offsets.push_u32_be(90)
-    offsets.push_u32_be(200)
-    let table = std.bytes.Bytes.new()
-    push_atom(mut table, "stco", offsets)
-    offsets.clear()
-    offsets.push_u32_be(0)
-    offsets.push_u32_be(1)
-    offsets.push_u64_be(5_000_000_000)
-    push_atom(mut table, "co64", offsets)
-    let body = table.into_vec()
-    let len = body.len()
-    let bytes = body.items.slice_mut(0, len)
-    adjust_offsets(mut bytes, 4, 200, 250)?
-    assert std.bytes.load_u32_be(bytes, 16) == 90
-    assert std.bytes.load_u32_be(bytes, 20) == 250
-    assert std.bytes.load_u64_be(bytes, 40) == 5_000_000_050
-    adjust_offsets(mut bytes, 4, 250, 200)?
-    assert std.bytes.load_u32_be(bytes, 20) == 200
-    assert std.bytes.load_u64_be(bytes, 40) == 5_000_000_000
+    provide { Diagnostics.Ignore } {
+        let offsets = std.bytes.Bytes.new()
+        offsets.push_u32_be(0)
+        offsets.push_u32_be(2)
+        offsets.push_u32_be(90)
+        offsets.push_u32_be(200)
+        let table = std.bytes.Bytes.new()
+        push_atom(mut table, "stco", offsets)
+        offsets.clear()
+        offsets.push_u32_be(0)
+        offsets.push_u32_be(1)
+        offsets.push_u64_be(5_000_000_000)
+        push_atom(mut table, "co64", offsets)
+        let body = table.into_vec()
+        let len = body.len()
+        let bytes = body.items.slice_mut(0, len)
+        adjust_offsets(mut bytes, 4, 200, 250)?
+        assert std.bytes.load_u32_be(bytes, 16) == 90
+        assert std.bytes.load_u32_be(bytes, 20) == 250
+        assert std.bytes.load_u64_be(bytes, 40) == 5_000_000_050
+        adjust_offsets(mut bytes, 4, 250, 200)?
+        assert std.bytes.load_u32_be(bytes, 20) == 200
+        assert std.bytes.load_u64_be(bytes, 40) == 5_000_000_000
+    }
 }
 
 test "MP4 protects non-iTunes metadata and uses canonical identifiers" {
-    let meta = std.bytes.Bytes.new()
-    meta.push_u32_be(0)
-    push_atom(mut meta, "hdlr", b"\0\0\0\0\0\0\0\0mdta")
-    push_atom(mut meta, "ilst", b"other metadata")
-    let result = try rewrite_children(meta, 2, b"")
-    assert result.is_err()
-    assert Key.MusicBrainzRecordingId.name_in(.Mp4Ilst) == .Some("----:com.apple.iTunes:MusicBrainz Track Id")
+    provide { Diagnostics.Ignore } {
+        let meta = std.bytes.Bytes.new()
+        meta.push_u32_be(0)
+        push_atom(mut meta, "hdlr", b"\0\0\0\0\0\0\0\0mdta")
+        push_atom(mut meta, "ilst", b"other metadata")
+        let result = try { let _ = rewrite_children(meta, 2, b"")?; false } catch {
+            WriteError.UnsupportedContent { .. } => true
+            _ => ?
+        }
+        assert result
+        assert Key.MusicBrainzRecordingId.name_in(.Mp4Ilst) == .Some("----:com.apple.iTunes:MusicBrainz Track Id")
+    }
 }
 
 test "zero-size MP4 siblings do not swallow appended metadata" {
-    let children = rewrite_children(b"\0\0\0\0free", 1, b"test")?
-    assert std.bytes.load_u32_be(children, 0) == 8
-    assert std.bytes.eq(children.view_of()[12..16], b"meta")
+    provide { Diagnostics.Ignore } {
+        let children = rewrite_children(b"\0\0\0\0free", 1, b"test")?
+        assert std.bytes.load_u32_be(children, 0) == 8
+        assert std.bytes.eq(children.view_of()[12..16], b"meta")
+    }
 }

@@ -1,7 +1,7 @@
 namespace audio_metadata
 
 test "aiff tags and exact properties" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let f = read_fixture_by_content("minimal/full_test.aiff")?
         assert f.file_type == .Aiff
         assert f.properties.duration_ms() == 1428
@@ -20,9 +20,9 @@ test "aiff tags and exact properties" {
 }
 
 test "write Id3v2 to aiff" {
-    provide { std.sys.Host } { check_replace("full_test.aiff", .Id3v2)? }
+    provide { FixtureTest } { check_replace("full_test.aiff", .Id3v2)? }
 }
 
 test "write AiffText to aiff" {
-    provide { std.sys.Host } { check_replace("full_test.aiff", .AiffText)? }
+    provide { FixtureTest } { check_replace("full_test.aiff", .AiffText)? }
 }

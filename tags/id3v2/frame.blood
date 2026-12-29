@@ -54,12 +54,12 @@ pub fn FrameId.as_str(fid: view FrameId) -> view str from { fid } {
     }
 }
 
-pub fn FrameId.parse(id_str: str) -> FrameId fails { audio_metadata.Error } {
+pub fn FrameId.parse(id_str: str) -> FrameId fails { audio_metadata.ReadError } {
     for i in 0..id_str.len() {
         let b = id_str.byte(i)
         let ok = (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
         if !ok {
-            fail audio_metadata.Error.Malformed { message: "ID3v2: invalid frame ID" }
+            fail audio_metadata.ReadError.Malformed { message: "ID3v2: invalid frame ID" }
         }
     }
     if id_str.len() == 4 {
@@ -68,7 +68,7 @@ pub fn FrameId.parse(id_str: str) -> FrameId fails { audio_metadata.Error } {
     if id_str.len() == 3 {
         return .Outdated { id: id_str.clone() }
     }
-    fail audio_metadata.Error.Malformed { message: "ID3v2: invalid frame ID" }
+    fail audio_metadata.ReadError.Malformed { message: "ID3v2: invalid frame ID" }
 }
 
 /// Upgrade an ID3v2.2 3-character frame ID to an ID3v2.4 4-character frame ID.

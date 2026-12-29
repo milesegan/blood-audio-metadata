@@ -1,6 +1,6 @@
 namespace audio_metadata
 
-priv fn put_chunk(mut out: std.bytes.Bytes, id: str, payload: [u8], little: bool) fails { Error } {
+priv fn put_chunk(mut out: std.bytes.Bytes, id: str, payload: [u8], little: bool) fails { WriteError } {
     out.push_str(id)
     let size = checked_size(payload.len())?
     if little { out.push_u32_le(size) } else { out.push_u32_be(size) }
@@ -9,25 +9,25 @@ priv fn put_chunk(mut out: std.bytes.Bytes, id: str, payload: [u8], little: bool
 }
 
 // RIFF and FORM use the same word-aligned chunk layout with opposite byte orders.
-priv fn write_chunks(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error } {
+priv fn write_chunks(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { ReadError, WriteError } {
     let wav = ft == .Wav
     let body = std.bytes.Bytes.new()
     let pos: u64 = 12
     let size = if wav { std.bytes.load_u32_le(data, 4) } else { std.bytes.load_u32_be(data, 4) }
     let end = size.to_u64() + 8
-    if end < 12 || end > data.len() { fail Error.Malformed { message: "IFF: size does not match the data" } }
+    if end < 12 || end > data.len() { fail ReadError.Malformed { message: "IFF: size does not match the data" } }
     while pos < end {
-        if end - pos < 8 { fail Error.Malformed { message: "IFF: size does not match the data" } }
+        if end - pos < 8 { fail ReadError.Malformed { message: "IFF: size does not match the data" } }
         let id = data[pos..pos + 4]
         let n = if wav { std.bytes.load_u32_le(data, pos + 4) } else { std.bytes.load_u32_be(data, pos + 4) }
         let next = pos + 8 + n.to_u64() + (n % 2).to_u64()
-        if next > end { fail Error.Malformed { message: "IFF: size does not match the data" } }
+        if next > end { fail ReadError.Malformed { message: "IFF: size does not match the data" } }
         let replace = match t.tag_type {
             .Id3v2 => std.bytes.eq(id, b"ID3 ") || std.bytes.eq(id, b"id3 ")
             .RiffInfo => std.bytes.eq(id, b"LIST") && n >= 4 && std.bytes.eq(data[pos + 8..pos + 12], b"INFO")
             .AiffText => std.bytes.eq(id, b"NAME") || std.bytes.eq(id, b"AUTH") || std.bytes.eq(id, b"(c) ")
                 || std.bytes.eq(id, b"ANNO") || std.bytes.eq(id, b"COMT")
-            _ => fail Error.UnsupportedTag { file_type: ft, tag_type: t.tag_type }
+            _ => fail WriteError.UnsupportedTag { file_type: ft, tag_type: t.tag_type }
         }
         if !replace { body.push_bytes(data[pos..next]) }
         pos = next
@@ -42,7 +42,7 @@ priv fn write_chunks(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error 
             }
             .RiffInfo => put_riff_info(mut body, t)?
             .AiffText => put_aiff_text(mut body, t)?
-            _ => fail Error.UnsupportedTag { file_type: ft, tag_type: t.tag_type }
+            _ => fail WriteError.UnsupportedTag { file_type: ft, tag_type: t.tag_type }
         }
     }
     let out = std.bytes.Bytes.new()

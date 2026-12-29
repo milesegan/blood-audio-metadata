@@ -1,7 +1,7 @@
 namespace audio_metadata
 
 // AAC, MPEG, Monkey’s Audio, Musepack and WavPack share leading or trailing tags.
-priv fn write_stream(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error } {
+priv fn write_stream(data: [u8], ft: FileType, t: Tag) -> Vec<u8> needs { Diagnostics } fails { ReadError, WriteError } {
     let out = std.bytes.Bytes.with_capacity(data.len())
     let end = data.len()
     if t.tag_type != .Id3v2 {
@@ -41,7 +41,7 @@ priv fn write_stream(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error 
     if t.tag_type == .Ape { end -= audio_metadata.internal.find_lyrics3v2_size(data, end) }
     let tail = end
     if t.tag_type == .Ape { end = before_trailing_ape(data, tail)? }
-    if end <= c.pos { fail Error.Malformed { message: "Tag: size does not match the data" } }
+    if end <= c.pos { fail ReadError.Malformed { message: "Tag: size does not match the data" } }
     out.push_bytes(data[c.pos..end])
     if t.tag_type == .Ape { put_ape(mut out, t)? }
     out.push_bytes(data[tail..])
@@ -61,7 +61,7 @@ priv fn id3_in_junk(data: [u8], start: u64) -> Option<(u64, u64)> {
 
 // Strict MPEG parsing does not scan junk. Start at the recovered tag so that
 // its frames still receive strict validation before the callback runs.
-priv fn mpeg_edit_start(data: [u8]) -> u64 fails { Error } {
+priv fn mpeg_edit_start(data: [u8]) -> u64 fails { ReadError, WriteError } {
     let c = audio_metadata.internal.Cursor.new(data)
     while !c.is_empty() && data[c.pos] == 0 { c.skip(1)? }
     while c.remaining() >= 8 && std.bytes.eq(data[c.pos..c.pos + 8], audio_metadata.ape.PREAMBLE) {

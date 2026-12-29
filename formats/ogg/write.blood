@@ -57,14 +57,14 @@ priv fn OggWriter.comments(mut w: OggWriter, packet: [u8], eos: u8) {
     }
 }
 
-priv fn write_ogg(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error } {
+priv fn write_ogg(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { ReadError, WriteError, LimitExceeded } {
     let headers = audio_metadata.ogg.read_packets(data, 2, ReadOptions {}.max_allocation_size)?
     let original = headers.1[1].view_of()
     let packet = std.bytes.Bytes.new()
     if ft == .Opus { packet.push_str("OpusTags") }
     if ft == .Vorbis { packet.push_byte(3); packet.push_str("vorbis") }
     if original.len() < packet.len() || !std.bytes.eq(original[..packet.len()], packet) {
-        fail Error.Malformed { message: "Ogg: Missing comment packet" }
+        fail ReadError.Malformed { message: "Ogg: Missing comment packet" }
     }
     let vendor = vendor_string(original[packet.len()..])?
     put_comments(mut packet, t, vendor, true)?
@@ -117,7 +117,7 @@ priv fn write_ogg(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { Error } {
             if completed == 0 { w.page(h.header_type_flag, h.abgp, seg, payload) }
         }
         if (h.header_type_flag & 4) != 0 {
-            if completed != 2 { fail Error.Malformed { message: "Ogg: Missing comment packet" } }
+            if completed != 2 { fail ReadError.Malformed { message: "Ogg: Missing comment packet" } }
             w.out.push_bytes(data[c.pos..])
             break
         }

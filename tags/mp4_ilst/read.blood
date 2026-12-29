@@ -6,7 +6,7 @@ pub fn parse_ilst(
     start: u64,
     end: u64,
     options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}
-) -> Ilst fails { audio_metadata.Error } {
+) -> Ilst needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let clamped_end = if end <= data.len() { end } else { data.len() }
     let c = audio_metadata.internal.Cursor.at(data, start)
     let parse_mode = options.mode
@@ -101,9 +101,7 @@ pub fn parse_ilst(
             match interpreted {
                 .Ok(d) => vals.push(move d)
                 .Err(err) => {
-                    if parse_mode is .Strict {
-                        fail err
-                    }
+                    audio_metadata.internal.skip_field(parse_mode, "MP4 item", err)?
                     break false
                 }
             }
@@ -142,7 +140,7 @@ priv fn parse_data_subatoms(
     atom_end: u64,
     parse_mode: audio_metadata.ReadMode,
     max_alloc: u64
-) -> Vec<(DataType, Vec<u8>)> fails { audio_metadata.Error } {
+) -> Vec<(DataType, Vec<u8>)> needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let out: Vec<(DataType, Vec<u8>)> = []
     while c.pos < atom_end {
         let next_opt = read_atom_info_bounded(mut c, data, atom_end, parse_mode, max_alloc)?
@@ -155,24 +153,18 @@ priv fn parse_data_subatoms(
             _ => false
         }
         if !is_data {
-            if parse_mode is .Strict {
-                fail audio_metadata.Error.Malformed { message: "MP4: Expected atom \"data\" to follow name" }
-            }
+            audio_metadata.internal.skip_field(parse_mode, "MP4 item", .Malformed { message: "MP4: Expected atom \"data\" to follow name" })?
             c.pos = sub_end
             continue
         }
         if sub_end - c.pos < 8 {
-            if parse_mode is .Strict {
-                fail audio_metadata.Error.Malformed { message: "MP4: Data atom is too small" }
-            }
+            audio_metadata.internal.skip_field(parse_mode, "MP4 item", .Malformed { message: "MP4: Data atom is too small" })?
             c.pos = sub_end
             break
         }
         let type_set = c.read_u8(data)?
         if type_set != WELL_KNOWN_TYPE_SET {
-            if parse_mode is .Strict {
-                fail audio_metadata.Error.Malformed { message: "MP4: Unknown type set in data atom" }
-            }
+            audio_metadata.internal.skip_field(parse_mode, "MP4 item", .Malformed { message: "MP4: Unknown type set in data atom" })?
             c.pos = sub_end
             continue
         }
@@ -198,7 +190,7 @@ priv fn parse_covr(
     parse_mode: audio_metadata.ReadMode,
     max_alloc: u64,
     mut tag: Ilst
-) fails { audio_metadata.Error } {
+) needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let raw_list = parse_data_subatoms(mut c, data, atom_end, parse_mode, max_alloc)?
     let vals: Vec<AtomData> = []
     for i in 0..raw_list.len() {
@@ -210,9 +202,7 @@ priv fn parse_covr(
             .Png => .Some(.Png)
             .Bmp => .Some(.Bmp)
             _ => {
-                if parse_mode is .Strict {
-                    fail audio_metadata.Error.Malformed { message: "MP4: \"covr\" atom has an unknown type" }
-                }
+                audio_metadata.internal.skip_field(parse_mode, "MP4 item", .Malformed { message: "MP4: \"covr\" atom has an unknown type" })?
                 continue
             }
         }
@@ -229,45 +219,45 @@ priv fn parse_covr(
     }
 }
 
-priv fn interpret_atom_data(dt: DataType, content: [u8]) -> AtomData fails { audio_metadata.Error } {
+priv fn interpret_atom_data(dt: DataType, content: [u8]) -> AtomData fails { audio_metadata.ReadError } {
     match dt {
         .Utf8 | .Utf8Sort => .Utf8 { value: audio_metadata.internal.utf8_decode(content)? }
         .Utf16 | .Utf16Sort => .Utf16 { value: audio_metadata.internal.utf16_decode_bytes(content, true)? }
         .BeSignedInteger => .SignedInteger { value: parse_be_signed_int(content)? }
         .Signed8BitInteger => {
             if content.len() != 1 {
-                fail audio_metadata.Error.Malformed { message: "MP4: Unexpected atom size for signed 8-bit integer" }
+                fail audio_metadata.ReadError.Malformed { message: "MP4: Unexpected atom size for signed 8-bit integer" }
             }
             .SignedInteger { value: content[0].to_i8().to_i32() }
         }
         .Be16BitSignedInteger => {
             if content.len() != 2 {
-                fail audio_metadata.Error.Malformed { message: "MP4: Unexpected atom size for BE 16-bit signed integer" }
+                fail audio_metadata.ReadError.Malformed { message: "MP4: Unexpected atom size for BE 16-bit signed integer" }
             }
             .SignedInteger { value: std.bytes.load_i16_be(content, 0).to_i32() }
         }
         .Be32BitSignedInteger => {
             if content.len() != 4 {
-                fail audio_metadata.Error.Malformed { message: "MP4: Unexpected atom size for BE 32-bit signed integer" }
+                fail audio_metadata.ReadError.Malformed { message: "MP4: Unexpected atom size for BE 32-bit signed integer" }
             }
             .SignedInteger { value: std.bytes.load_i32_be(content, 0) }
         }
         .BeUnsignedInteger => .UnsignedInteger { value: parse_be_unsigned_int(content)? }
         .Unsigned8BitInteger => {
             if content.len() != 1 {
-                fail audio_metadata.Error.Malformed { message: "MP4: Unexpected atom size for unsigned 8-bit integer" }
+                fail audio_metadata.ReadError.Malformed { message: "MP4: Unexpected atom size for unsigned 8-bit integer" }
             }
             .UnsignedInteger { value: content[0].to_u32() }
         }
         .Be16BitUnsignedInteger => {
             if content.len() != 2 {
-                fail audio_metadata.Error.Malformed { message: "MP4: Unexpected atom size for BE 16-bit unsigned integer" }
+                fail audio_metadata.ReadError.Malformed { message: "MP4: Unexpected atom size for BE 16-bit unsigned integer" }
             }
             .UnsignedInteger { value: std.bytes.load_u16_be(content, 0).to_u32() }
         }
         .Be32BitUnsignedInteger => {
             if content.len() != 4 {
-                fail audio_metadata.Error.Malformed { message: "MP4: Unexpected atom size for BE 32-bit unsigned integer" }
+                fail audio_metadata.ReadError.Malformed { message: "MP4: Unexpected atom size for BE 32-bit unsigned integer" }
             }
             .UnsignedInteger { value: std.bytes.load_u32_be(content, 0) }
         }
@@ -275,22 +265,22 @@ priv fn interpret_atom_data(dt: DataType, content: [u8]) -> AtomData fails { aud
     }
 }
 
-priv fn parse_be_unsigned_int(bytes: [u8]) -> u32 fails { audio_metadata.Error } {
+priv fn parse_be_unsigned_int(bytes: [u8]) -> u32 fails { audio_metadata.ReadError } {
     match bytes.len() {
         1 => bytes[0].to_u32()
         2 => std.bytes.load_u16_be(bytes, 0).to_u32()
         3 => std.bytes.load_u24_be(bytes, 0)
         4 => std.bytes.load_u32_be(bytes, 0)
-        _ => fail audio_metadata.Error.Malformed { message: "MP4: Unexpected atom size for BE unsigned integer" }
+        _ => fail audio_metadata.ReadError.Malformed { message: "MP4: Unexpected atom size for BE unsigned integer" }
     }
 }
 
-priv fn parse_be_signed_int(bytes: [u8]) -> i32 fails { audio_metadata.Error } {
+priv fn parse_be_signed_int(bytes: [u8]) -> i32 fails { audio_metadata.ReadError } {
     match bytes.len() {
         1 => bytes[0].to_i8().to_i32()
         2 => std.bytes.load_i16_be(bytes, 0).to_i32()
         3 => std.bytes.load_i24_be(bytes, 0)
         4 => std.bytes.load_i32_be(bytes, 0)
-        _ => fail audio_metadata.Error.Malformed { message: "MP4: Unexpected atom size for BE signed integer" }
+        _ => fail audio_metadata.ReadError.Malformed { message: "MP4: Unexpected atom size for BE signed integer" }
     }
 }

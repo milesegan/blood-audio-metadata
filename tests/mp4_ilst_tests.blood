@@ -1,195 +1,207 @@
 namespace audio_metadata
 
 test "mp4 ilst synthetic atoms: trkn, disk, gnre upgrade, cpil, rtng, freeform, covr" {
-    let ilst_buf = std.bytes.Bytes.new()
+    provide { Diagnostics.Ignore } {
+        let ilst_buf = std.bytes.Bytes.new()
 
-    // Helper: push a 4cc atom with one `data` subatom
-    // 1. trkn (Reserved = 0, [0, 0, 0, 5, 0, 12, 0, 0])
-    ilst_buf.push_u32_be(8 + 16 + 8)
-    ilst_buf.push_str("trkn")
-    ilst_buf.push_u32_be(16 + 8)
-    ilst_buf.push_str("data")
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_bytes([0, 0, 0, 5, 0, 12, 0, 0])
+        // Helper: push a 4cc atom with one `data` subatom
+        // 1. trkn (Reserved = 0, [0, 0, 0, 5, 0, 12, 0, 0])
+        ilst_buf.push_u32_be(8 + 16 + 8)
+        ilst_buf.push_str("trkn")
+        ilst_buf.push_u32_be(16 + 8)
+        ilst_buf.push_str("data")
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_bytes([0, 0, 0, 5, 0, 12, 0, 0])
 
-    // 2. disk (Reserved = 0, [0, 0, 0, 2, 0, 3])
-    ilst_buf.push_u32_be(8 + 16 + 6)
-    ilst_buf.push_str("disk")
-    ilst_buf.push_u32_be(16 + 6)
-    ilst_buf.push_str("data")
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_bytes([0, 0, 0, 2, 0, 3])
+        // 2. disk (Reserved = 0, [0, 0, 0, 2, 0, 3])
+        ilst_buf.push_u32_be(8 + 16 + 6)
+        ilst_buf.push_str("disk")
+        ilst_buf.push_u32_be(16 + 6)
+        ilst_buf.push_str("data")
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_bytes([0, 0, 0, 2, 0, 3])
 
-    // 3. gnre (ID3v1 genre index + 1: 18 -> Rock)
-    ilst_buf.push_u32_be(8 + 16 + 2)
-    ilst_buf.push_str("gnre")
-    ilst_buf.push_u32_be(16 + 2)
-    ilst_buf.push_str("data")
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_bytes([0, 18])
+        // 3. gnre (ID3v1 genre index + 1: 18 -> Rock)
+        ilst_buf.push_u32_be(8 + 16 + 2)
+        ilst_buf.push_str("gnre")
+        ilst_buf.push_u32_be(16 + 2)
+        ilst_buf.push_str("data")
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_bytes([0, 18])
 
-    // 4. cpil (Bool true = [1])
-    ilst_buf.push_u32_be(8 + 16 + 1)
-    ilst_buf.push_str("cpil")
-    ilst_buf.push_u32_be(16 + 1)
-    ilst_buf.push_str("data")
-    ilst_buf.push_u32_be(21)
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_byte(1)
+        // 4. cpil (Bool true = [1])
+        ilst_buf.push_u32_be(8 + 16 + 1)
+        ilst_buf.push_str("cpil")
+        ilst_buf.push_u32_be(16 + 1)
+        ilst_buf.push_str("data")
+        ilst_buf.push_u32_be(21)
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_byte(1)
 
-    // 5. rtng (SignedInteger = 1 -> Explicit)
-    ilst_buf.push_u32_be(8 + 16 + 1)
-    ilst_buf.push_str("rtng")
-    ilst_buf.push_u32_be(16 + 1)
-    ilst_buf.push_str("data")
-    ilst_buf.push_u32_be(21)
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_byte(1)
+        // 5. rtng (SignedInteger = 1 -> Explicit)
+        ilst_buf.push_u32_be(8 + 16 + 1)
+        ilst_buf.push_str("rtng")
+        ilst_buf.push_u32_be(16 + 1)
+        ilst_buf.push_str("data")
+        ilst_buf.push_u32_be(21)
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_byte(1)
 
-    // 6. covr (PNG = 14)
-    let fake_png: [u8; 8] = [0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A]
-    ilst_buf.push_u32_be(8 + 16 + 8)
-    ilst_buf.push_str("covr")
-    ilst_buf.push_u32_be(16 + 8)
-    ilst_buf.push_str("data")
-    ilst_buf.push_u32_be(14)
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_bytes(fake_png)
+        // 6. covr (PNG = 14)
+        let fake_png: [u8; 8] = [0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A]
+        ilst_buf.push_u32_be(8 + 16 + 8)
+        ilst_buf.push_str("covr")
+        ilst_buf.push_u32_be(16 + 8)
+        ilst_buf.push_str("data")
+        ilst_buf.push_u32_be(14)
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_bytes(fake_png)
 
-    // 7. Freeform ----:com.apple.iTunes:ISRC = "USRC17607839"
-    let mean_str = "com.apple.iTunes"
-    let name_str = "ISRC"
-    let val_str = "USRC17607839"
-    let ff_len = 8 + (12 + mean_str.len()) + (12 + name_str.len()) + (16 + val_str.len())
-    ilst_buf.push_u32_be(ff_len.to_u32())
-    ilst_buf.push_str("----")
-    ilst_buf.push_u32_be((12 + mean_str.len()).to_u32())
-    ilst_buf.push_str("mean")
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_str(mean_str)
-    ilst_buf.push_u32_be((12 + name_str.len()).to_u32())
-    ilst_buf.push_str("name")
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_str(name_str)
-    ilst_buf.push_u32_be((16 + val_str.len()).to_u32())
-    ilst_buf.push_str("data")
-    ilst_buf.push_u32_be(1)
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_str(val_str)
+        // 7. Freeform ----:com.apple.iTunes:ISRC = "USRC17607839"
+        let mean_str = "com.apple.iTunes"
+        let name_str = "ISRC"
+        let val_str = "USRC17607839"
+        let ff_len = 8 + (12 + mean_str.len()) + (12 + name_str.len()) + (16 + val_str.len())
+        ilst_buf.push_u32_be(ff_len.to_u32())
+        ilst_buf.push_str("----")
+        ilst_buf.push_u32_be((12 + mean_str.len()).to_u32())
+        ilst_buf.push_str("mean")
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_str(mean_str)
+        ilst_buf.push_u32_be((12 + name_str.len()).to_u32())
+        ilst_buf.push_str("name")
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_str(name_str)
+        ilst_buf.push_u32_be((16 + val_str.len()).to_u32())
+        ilst_buf.push_str("data")
+        ilst_buf.push_u32_be(1)
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_str(val_str)
 
-    let ilst = audio_metadata.mp4.parse_ilst(ilst_buf.view_of(), 0, ilst_buf.len(), ReadOptions {})?
-    let tag = Tag.from_ilst(move ilst)
-    assert tag.track() == .Some(5)
-    assert tag.track_total() == .Some(12)
-    assert tag.disc() == .Some(2)
-    assert tag.disc_total() == .Some(3)
-    assert tag.genre() == .Some("Rock")
-    assert tag.text(.FlagCompilation) == .Some("1")
-    assert tag.text(.ParentalAdvisory) == .Some("1")
-    assert tag.text(.Isrc) == .Some("USRC17607839")
-    assert tag.pictures.len() == 1
-    assert tag.pictures[0].mime_type == .Some(.Png)
+        let ilst = audio_metadata.mp4.parse_ilst(ilst_buf.view_of(), 0, ilst_buf.len(), ReadOptions {})?
+        let tag = Tag.from_ilst(move ilst)
+        assert tag.track() == .Some(5)
+        assert tag.track_total() == .Some(12)
+        assert tag.disc() == .Some(2)
+        assert tag.disc_total() == .Some(3)
+        assert tag.genre() == .Some("Rock")
+        assert tag.text(.FlagCompilation) == .Some("1")
+        assert tag.text(.ParentalAdvisory) == .Some("1")
+        assert tag.text(.Isrc) == .Some("USRC17607839")
+        assert tag.pictures.len() == 1
+        assert tag.pictures[0].mime_type == .Some(.Png)
+    }
 }
 
 test "mp4 extended data subatom does not underflow, gnre high byte, and covr alloc limit" {
-    // Extended-size `data` subatom (len_raw = 1, extended len = 16 -> 0 payload bytes left)
-    let buf = std.bytes.Bytes.new()
-    buf.push_u32_be(8 + 16)
-    buf.push_bytes([0xA9, 'n', 'a', 'm'])
-    buf.push_u32_be(1)
-    buf.push_str("data")
-    buf.push_u64_be(16)
-    let strict_res = try audio_metadata.mp4.parse_ilst(
-        buf.view_of(),
-        0,
-        buf.len(),
-        ReadOptions { mode: .Strict }
-    )
-    assert strict_res.is_err()
-    let relaxed_tag = audio_metadata.mp4.parse_ilst(
-        buf.view_of(),
-        0,
-        buf.len(),
-        ReadOptions { mode: .BestAttempt }
-    )?
-    assert relaxed_tag.atoms.is_empty()
+    provide { Diagnostics.Ignore } {
+        // Extended-size `data` subatom (len_raw = 1, extended len = 16 -> 0 payload bytes left)
+        let buf = std.bytes.Bytes.new()
+        buf.push_u32_be(8 + 16)
+        buf.push_bytes([0xA9, 'n', 'a', 'm'])
+        buf.push_u32_be(1)
+        buf.push_str("data")
+        buf.push_u64_be(16)
+        let strict_res = try { let _ = audio_metadata.mp4.parse_ilst(
+            buf.view_of(),
+            0,
+            buf.len(),
+            ReadOptions { mode: .Strict }
+        )?; false } catch {
+            ReadError.Malformed { .. } => true
+            _ => ?
+        }
+        assert strict_res
+        let relaxed_tag = audio_metadata.mp4.parse_ilst(
+            buf.view_of(),
+            0,
+            buf.len(),
+            ReadOptions { mode: .BestAttempt }
+        )?
+        assert relaxed_tag.atoms.is_empty()
 
-    // gnre with [0x01, 0x01] (= 257, out of range) must NOT become Blues
-    let gnre_buf = std.bytes.Bytes.new()
-    gnre_buf.push_u32_be(8 + 16 + 2)
-    gnre_buf.push_str("gnre")
-    gnre_buf.push_u32_be(16 + 2)
-    gnre_buf.push_str("data")
-    gnre_buf.push_u32_be(0)
-    gnre_buf.push_u32_be(0)
-    gnre_buf.push_bytes([0x01, 0x01])
-    let gnre_ilst = audio_metadata.mp4.parse_ilst(gnre_buf.view_of(), 0, gnre_buf.len(), ReadOptions {})?
-    assert Tag.from_ilst(move gnre_ilst).genre().is_none()
+        // gnre with [0x01, 0x01] (= 257, out of range) must NOT become Blues
+        let gnre_buf = std.bytes.Bytes.new()
+        gnre_buf.push_u32_be(8 + 16 + 2)
+        gnre_buf.push_str("gnre")
+        gnre_buf.push_u32_be(16 + 2)
+        gnre_buf.push_str("data")
+        gnre_buf.push_u32_be(0)
+        gnre_buf.push_u32_be(0)
+        gnre_buf.push_bytes([0x01, 0x01])
+        let gnre_ilst = audio_metadata.mp4.parse_ilst(gnre_buf.view_of(), 0, gnre_buf.len(), ReadOptions {})?
+        assert Tag.from_ilst(move gnre_ilst).genre().is_none()
 
-    // covr enforces max_allocation_size
-    let covr_buf = std.bytes.Bytes.new()
-    covr_buf.push_u32_be(8 + 16 + 16)
-    covr_buf.push_str("covr")
-    covr_buf.push_u32_be(16 + 16)
-    covr_buf.push_str("data")
-    covr_buf.push_u32_be(14)
-    covr_buf.push_u32_be(0)
-    for _ in 0..16 { covr_buf.push_byte(0x41) }
-    let covr_res = try audio_metadata.mp4.parse_ilst(
-        covr_buf.view_of(),
-        0,
-        covr_buf.len(),
-        ReadOptions { max_allocation_size: 8 }
-    )
-    assert covr_res.is_err()
+        // covr enforces max_allocation_size
+        let covr_buf = std.bytes.Bytes.new()
+        covr_buf.push_u32_be(8 + 16 + 16)
+        covr_buf.push_str("covr")
+        covr_buf.push_u32_be(16 + 16)
+        covr_buf.push_str("data")
+        covr_buf.push_u32_be(14)
+        covr_buf.push_u32_be(0)
+        for _ in 0..16 { covr_buf.push_byte(0x41) }
+        let covr_res = try { let _ = audio_metadata.mp4.parse_ilst(
+            covr_buf.view_of(),
+            0,
+            covr_buf.len(),
+            ReadOptions { max_allocation_size: 8 }
+        )?; false } catch {
+            LimitExceeded { requested, limit } => requested == 16 && limit == 8
+            _ => ?
+        }
+        assert covr_res
+    }
 }
 
 test "MP4 short track atoms, QuickTime integers and ratings" {
-    // ilst with 4-byte trkn, Signed8BitInteger (65) rtng, Unsigned8BitInteger (75) rate, Utf8Sort (4) title
-    let ilst_buf = std.bytes.Bytes.new()
+    provide { Diagnostics.Ignore } {
+        // ilst with 4-byte trkn, Signed8BitInteger (65) rtng, Unsigned8BitInteger (75) rate, Utf8Sort (4) title
+        let ilst_buf = std.bytes.Bytes.new()
 
-    // trkn with 4-byte payload [0, 0, 0, 7]
-    ilst_buf.push_u32_be(8 + 16 + 4)
-    ilst_buf.push_str("trkn")
-    ilst_buf.push_u32_be(16 + 4)
-    ilst_buf.push_str("data")
-    ilst_buf.push_u32_be(0) // Reserved
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_bytes([0, 0, 0, 7])
+        // trkn with 4-byte payload [0, 0, 0, 7]
+        ilst_buf.push_u32_be(8 + 16 + 4)
+        ilst_buf.push_str("trkn")
+        ilst_buf.push_u32_be(16 + 4)
+        ilst_buf.push_str("data")
+        ilst_buf.push_u32_be(0) // Reserved
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_bytes([0, 0, 0, 7])
 
-    // rate with Unsigned8BitInteger (75) = 80 (4 stars)
-    ilst_buf.push_u32_be(8 + 16 + 1)
-    ilst_buf.push_str("rate")
-    ilst_buf.push_u32_be(16 + 1)
-    ilst_buf.push_str("data")
-    ilst_buf.push_u32_be(75)
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_byte(80)
+        // rate with Unsigned8BitInteger (75) = 80 (4 stars)
+        ilst_buf.push_u32_be(8 + 16 + 1)
+        ilst_buf.push_str("rate")
+        ilst_buf.push_u32_be(16 + 1)
+        ilst_buf.push_str("data")
+        ilst_buf.push_u32_be(75)
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_byte(80)
 
-    // ©nam with Utf8Sort (4)
-    ilst_buf.push_u32_be(8 + 16 + 4)
-    ilst_buf.push_bytes([0xA9, 'n', 'a', 'm'])
-    ilst_buf.push_u32_be(16 + 4)
-    ilst_buf.push_str("data")
-    ilst_buf.push_u32_be(4)
-    ilst_buf.push_u32_be(0)
-    ilst_buf.push_str("Test")
+        // ©nam with Utf8Sort (4)
+        ilst_buf.push_u32_be(8 + 16 + 4)
+        ilst_buf.push_bytes([0xA9, 'n', 'a', 'm'])
+        ilst_buf.push_u32_be(16 + 4)
+        ilst_buf.push_str("data")
+        ilst_buf.push_u32_be(4)
+        ilst_buf.push_u32_be(0)
+        ilst_buf.push_str("Test")
 
-    let ilst = audio_metadata.mp4.parse_ilst(ilst_buf.view_of(), 0, ilst_buf.len(), ReadOptions {})?
-    let tag = Tag.from_ilst(move ilst)
-    assert tag.track() == .Some(7)
-    assert tag.track_total().is_none()
-    assert tag.title() == .Some("Test")
-    let ratings = tag.ratings
-    assert ratings.len() == 1
-    assert ratings[0].stars == .Some(4)
+        let ilst = audio_metadata.mp4.parse_ilst(ilst_buf.view_of(), 0, ilst_buf.len(), ReadOptions {})?
+        let tag = Tag.from_ilst(move ilst)
+        assert tag.track() == .Some(7)
+        assert tag.track_total().is_none()
+        assert tag.title() == .Some("Test")
+        let ratings = tag.ratings
+        assert ratings.len() == 1
+        assert ratings[0].stars == .Some(4)
+    }
 }
 
 test "MP4 numeric fields keep their sign and value" {
-    provide { std.sys.Host } {
+    provide { FixtureTest } {
         let tag = Tag.new(.Mp4Ilst)
         tag.push_text(.MovementNumber, "40000")
         let file = read(tag.write(source_bytes("m4a_codec_aac.m4a")?)?)?
