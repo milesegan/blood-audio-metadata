@@ -46,3 +46,64 @@ test "MPEG prefix recovery cannot swallow an allocation limit" {
         assert DiagnosticLog.take().is_empty()
     }
 }
+
+test "picture allocation limits apply only when requested in every mode" (seed: u64) {
+    provide { FixtureFiles, Diagnostics.Collect } {
+        let rng = std.rand.seeded(seed)
+        let picture = std.bytes.Bytes.new()
+        picture.push_bytes(b"\x03image/png\0\x03\0")
+        for _ in 0..(16 + rng.below(512)) { picture.push_byte(42) }
+        let frames = std.bytes.Bytes.new()
+        push_frame(mut frames, "APIC", 0, picture)
+        push_frame(mut frames, "TIT2", 0, b"\x03kept")
+        let data = with_id3_frames(source_bytes("untagged.aac")?, 4, frames)
+        let n = picture.len()
+        for mode in [ReadMode.Strict, .BestAttempt, .Relaxed] {
+            let limited = try {
+                let _ = read(data, mode: mode, max_allocation_size: n - 1)?
+                false
+            } catch {
+                LimitExceeded { requested, limit } => requested == n && limit == n - 1
+                _ => ?
+            }
+            assert limited
+            let full = read(data, mode: mode, max_allocation_size: n)?
+            let .Some(tag) = full.primary_tag() else { assert false; return }
+            assert tag.pictures.len() == 1
+            let skipped = read(data, mode: mode, max_allocation_size: n - 1, pictures: false)?
+            let .Some(text) = skipped.primary_tag() else { assert false; return }
+            assert text.pictures.is_empty()
+            assert text.title() == .Some("kept")
+        }
+        assert DiagnosticLog.take().is_empty()
+    }
+}
+
+test "diagnostics preserve recovery results and strict edits reject damaged frames" (seed: u64) {
+    provide { AudioTest } {
+        let rng = std.rand.seeded(seed)
+        let frames = std.bytes.Bytes.new()
+        let count = 1 + rng.below(12)
+        for _ in 0..count { push_frame(mut frames, "TIT2", 0, b"") }
+        push_frame(mut frames, "TPE1", 0, b"\x03kept")
+        let data = with_id3_frames(source_bytes("untagged.aac")?, 4, frames)
+        for mode in [ReadMode.BestAttempt, .Relaxed] {
+            let quiet = read(data, mode: mode)?
+            provide { Diagnostics.Collect } {
+                assert read(data, mode: mode)? == quiet
+                assert DiagnosticLog.take().len() == count
+            }
+        }
+        let path = "damaged.aac"
+        std.sys.Fs.write(path, data)?
+        let refused = try {
+            edit_file(path) { tag => tag.set_title("replacement") }?
+            false
+        } catch {
+            ReadError.Malformed { .. } => true
+            _ => ?
+        }
+        assert refused
+        assert std.sys.Fs.read(path)? == data
+    }
+}

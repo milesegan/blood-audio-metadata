@@ -69,3 +69,50 @@ test "unterminated UTF-16 rejects odd byte counts" {
     assert odd_res.is_err()
     assert uc.is_empty()
 }
+
+test "rounded division handles remainders near the integer limit" {
+    let max = std.u64.MAX
+    assert audio_metadata.internal.div_round(max - 1, std.u64.MAX) == 1
+    assert audio_metadata.internal.div_round(max / 2, std.u64.MAX) == 0
+    assert audio_metadata.internal.div_round(max / 2 + 1, std.u64.MAX) == 1
+    // A product wider than 64 bits, exactly halfway between two quotients.
+    assert audio_metadata.internal.mul_div_u64(max, 2, 4) == max / 2
+    assert audio_metadata.internal.mul_div_round_u64(max, 2, 4) == max / 2 + 1
+    assert audio_metadata.internal.mul_div_u64(max - 1, max, std.u64.MAX) == max - 1
+    assert audio_metadata.internal.mul_div_round_u64(max, max, 1) == max
+}
+
+test "scaled arithmetic matches quotient decomposition" (seed: u64, mut t: std.Tape) {
+    // Keep the reference remainder product below 2^64 even when a * scale needs 96 bits.
+    let a = t.pick_any()
+    let scale = t.pick(1 << 32)
+    let d = std.NonZeroU64(1 + t.pick(1 << 32))
+    let r = (a % d) * scale
+    let integral = std.u64.saturating_mul(a / d, scale)
+    let floor = std.u64.saturating_add(integral, r / d)
+    let nearest = std.u64.saturating_add(integral, (r + d / 2) / d)
+    assert audio_metadata.internal.mul_div_u64(a, scale, d) == floor
+    assert audio_metadata.internal.mul_div_round_u64(a, scale, d) == nearest
+    let next = std.u64.saturating_add(a, 1)
+    assert audio_metadata.internal.mul_div_round_u64(next, scale, d) >= nearest
+    let clamped = std.num.min(a, audio_metadata.internal.MAX_DURATION_MS)
+    assert audio_metadata.internal.duration_from_millis_clamped(a).ns == clamped.to_i64() * 1_000_000
+}
+
+test "cursor reads advance exactly or leave the position unchanged" (seed: u64, mut t: std.Tape) {
+    let data = t.bytes(128)
+    let start = t.pick(data.len() + 2)
+    let c = audio_metadata.internal.Cursor.at(data, start)
+    let before = c.pos
+    assert before == std.num.min(start, data.len())
+    let n = if t.bool() { t.pick(data.len() + 2) } else { t.pick_any() }
+    let result = try c.read_vec(data, n)
+    if result is .Ok(bytes) {
+        assert n <= data.len() - before
+        assert c.pos == before + n
+        assert std.bytes.eq(bytes, data.view_of()[before..c.pos])
+    } else {
+        assert n > data.len() - before
+        assert c.pos == before
+    }
+}

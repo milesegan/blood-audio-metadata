@@ -37,7 +37,9 @@ priv fn OggWriter.page(mut w: OggWriter, flags: u8, granule: u64, segments: [u8]
     w.sequence = if w.sequence == std.u32.MAX { 0 } else { w.sequence + 1 }
 }
 
-priv fn OggWriter.comments(mut w: OggWriter, packet: [u8], eos: u8) {
+priv type EndFlag = u8 where self == 0 || self == 4
+
+priv fn put_comment_pages(mut w: OggWriter, packet: [u8], eos: EndFlag) {
     let pos: u64 = 0
     while true {
         let start = pos
@@ -101,8 +103,8 @@ priv fn write_ogg(data: [u8], ft: FileType, t: Tag) -> Vec<u8> fails { ReadError
                 if completed == 1 {
                     w.page(h.header_type_flag & 3, 0, seg[..i], payload[..pos])
                 } else {
-                    let eos = h.header_type_flag & 4
-                    w.comments(packet, if i == seg.len() { eos } else { 0 })
+                    let eos = EndFlag(h.header_type_flag & 4)
+                    put_comment_pages(mut w, packet, if i == seg.len() { eos } else { 0 })
                     if i < seg.len() {
                         // If only the comment ended on this page, the split
                         // remainder has no completed packet to timestamp.

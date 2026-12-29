@@ -33,12 +33,25 @@ priv fn check_only_title_changes(data: [u8]) needs { std.test.Asserts, Diagnosti
     let expected = primary(data)?
     let found = primary(retitle(data)?)?
     assert found.title() == .Some("New")
-    expected.remove(.TrackTitle)
-    found.remove(.TrackTitle)
-    for item in expected.items() { assert found.items().to_vec().contains(item) }
-    assert found.items().len() == expected.items().len()
-    for entry in expected.native { assert found.native.contains(entry) }
-    assert found.native.len() == expected.native.len()
+    check_untouched_fields(move expected, move found, [.TrackTitle])
+}
+
+// Writers can reorder fields. Match each occurrence once so duplicates cannot hide a loss.
+priv fn check_untouched_fields(move expected: Tag, move found: Tag, changed: [Key]) needs { std.test.Asserts } {
+    for key in changed {
+        expected.remove(key)
+        found.remove(key)
+    }
+    for item in expected.items() {
+        let .Some(i) = found.items.find_index { candidate => candidate == item } else { assert false; return }
+        let _ = found.items.try_remove(i)
+    }
+    assert found.items.is_empty()
+    for entry in expected.native {
+        let .Some(i) = found.native.find_index { candidate => candidate == entry } else { assert false; return }
+        let _ = found.native.try_remove(i)
+    }
+    assert found.native.is_empty()
     assert found.ratings == expected.ratings
     assert found.pictures == expected.pictures
 }
@@ -489,5 +502,91 @@ test "a recovered date remains text and a skipped frame still stops an edit" {
         }
         assert refused
         assert DiagnosticLog.take().is_empty()
+    }
+}
+
+priv fn check_audio_and_other_tags(before: AudioFile, after: AudioFile) needs { std.test.Asserts } {
+    assert before.file_type == after.file_type
+    let kind = before.file_type.primary_tag_type()
+    let added: u64 = if before.has_tag(kind) { 0 } else { 1 }
+    assert after.tags.len() == before.tags.len() + added
+    for other in before.tags {
+        if other.tag_type() != kind {
+            let .Some(kept) = after.tag(other.tag_type()) else { assert false; return }
+            assert kept == other
+        }
+    }
+    // Whole-file bitrate includes the size of the changed tag.
+    let expected = before.properties
+    expected.overall_bitrate = after.properties.overall_bitrate
+    assert after.properties == expected
+}
+
+test "generated edits preserve unrelated tags and audio properties" (seed: u64) {
+    provide { FixtureFiles, Diagnostics.Collect } {
+        let rng = std.rand.seeded(seed)
+        for name in ["full_test.mp3", "untagged.aac", "full_test.flac", "full_test.ogg", "full_test.opus",
+                    "full_test.spx", "m4a_codec_aac.m4a", "full_test.aiff", "wav_format_pcm.wav", "full_test.wv",
+                    "full_test.ape", "mpc_sv5.mpc"] {
+            let source = source_bytes(name)?
+            let artist = "Artist $seed"
+            let title = "Track $seed"
+            for _ in 0..rng.below(64) { title.push("é") }
+            let track = (1 + rng.below(255)).to_u32()
+            let data = edit(source) { tag =>
+                tag.set_title(title)
+                tag.set_artist(artist)
+                tag.set_track(track)
+            }?
+            let before = read(data, mode: .Strict)?
+            let .Some(tag) = before.primary_tag() else { assert false; return }
+            assert tag.title() == .Some(title)
+            assert tag.track() == .Some(track)
+            assert tag.artist() == .Some(artist)
+            let original = read(source, mode: .Strict)?
+            check_audio_and_other_tags(original, before)
+            if original.primary_tag() is .Some(initial) {
+                check_untouched_fields(initial.to_owned(), tag.to_owned(), [.TrackTitle, .TrackArtist, .TrackNumber])
+            }
+            assert edit(data) { _ => }? == data
+            check_only_title_changes(data)?
+            let changed = retitle(data)?
+            assert retitle(changed)? == changed
+            let after = read(changed, mode: .Strict)?
+            assert DiagnosticLog.take().is_empty()
+            check_audio_and_other_tags(before, after)
+        }
+    }
+}
+
+test "generated private frames survive unsynchronisation and extended headers" (seed: u64) {
+    provide { FixtureTest } {
+        let rng = std.rand.seeded(seed)
+        let payload = std.bytes.Bytes.new()
+        payload.push_bytes(b"\xff\0\xff\xe0")
+        for _ in 0..rng.below(320) { payload.push_byte(rng.below(256).to_u8()) }
+        let stuffed = std.bytes.Bytes.new()
+        stuffed.push_bytes(b"owner\0")
+        for b in payload.view_of() {
+            stuffed.push_byte(b)
+            if b == 255 { stuffed.push_byte(0) }
+        }
+        let frames = std.bytes.Bytes.new()
+        frames.push_bytes(b"\0\0\0\x06\x01\0")
+        push_frame(mut frames, "PRIV", 2, stuffed)
+        push_frame(mut frames, "TIT2", 0, b"\x03old")
+        let data = with_id3_frames(source_bytes("untagged.aac")?, 4, frames)
+        data[5] = 0x40
+        check_only_title_changes(data)?
+        let .Some(native) = audio_metadata.aac.read(retitle(data)?, mode: .Strict)?.id3v2_tag else { assert false; return }
+        let found = false
+        for frame in native.frames {
+            if frame is .Private { owner, data: bytes, .. } {
+                assert owner == "owner"
+                assert std.bytes.eq(bytes, payload)
+                found = true
+            }
+        }
+        assert found
     }
 }

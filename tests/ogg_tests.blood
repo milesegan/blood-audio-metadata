@@ -216,3 +216,38 @@ test "Vorbis setup split from a comment has no granule before packet completion"
         assert page.abgp == std.u64.MAX
     }
 }
+
+test "Ogg lacing reconstructs packets on both sides of segment and page boundaries" {
+    let lengths: [u64; 8] = [0, 254, 255, 256, 65024, 65025, 65026, 130050]
+    for n in lengths {
+        // A 65,025-byte page must differ from its neighbours to expose repeated slices.
+        let packet: Vec<u8> = Vec.with_capacity(n)
+        for offset in 0..n { packet.push((offset % 251).to_u8()) }
+        let w = OggWriter { out: std.bytes.Bytes.new(), serial: 19, sequence: 0 }
+        put_comment_pages(mut w, packet, EndFlag(4))
+        let data = w.out.into_vec()
+        let parsed = audio_metadata.ogg.read_packets(data, 1, 0)?
+        assert parsed.1[0] == packet
+        assert parsed.2 == data.len()
+        let c = audio_metadata.internal.Cursor.new(data)
+        let pages = n / 65025 + 1
+        for i in 0..pages {
+            let h = audio_metadata.ogg.read_page_header(mut c, data)?
+            assert h.sequence_number.to_u64() == i
+            assert (h.header_type_flag & 1 != 0) == (i > 0)
+            assert (h.header_type_flag & 4 != 0) == (i + 1 == pages)
+            if i + 1 == pages {
+                assert h.segments.len() == (n % 65025) / 255 + 1
+                assert h.segments[h.segments.len() - 1].to_u64() == n % 255
+            } else {
+                assert h.content_size() == 65025
+                assert h.abgp == std.u64.MAX
+            }
+            c.skip(h.content_size())?
+            let page = data.slice(h.start, c.pos)
+            for j in 22..26 { page[j] = 0 }
+            assert ogg_crc(page) == h.checksum
+        }
+        assert c.is_empty()
+    }
+}

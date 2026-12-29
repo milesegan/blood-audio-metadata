@@ -126,3 +126,21 @@ test "MP4 edits refuse files whose offsets they cannot fix" {
         assert refused
     }
 }
+
+test "generated MP4 size changes preserve both offset widths" (seed: u64) {
+    provide { FixtureTest } {
+        let source = source_bytes("m4a_codec_aac.m4a")?
+        let rng = std.rand.seeded(seed)
+        let comment = "a"
+        for _ in 0..rng.below(4096) { comment.push("x") }
+        for wide in [false, true] {
+            let data = movie_first(source, wide)?
+            let chunks = all_chunk_starts(data)?
+            let grown = edit(data) { tag => tag.set_comment(comment) }?
+            assert all_chunk_starts(grown)? == chunks
+            let smaller = edit(grown) { tag => tag.remove(.Comment) }?
+            assert smaller.len() < grown.len()
+            assert all_chunk_starts(smaller)? == chunks
+        }
+    }
+}

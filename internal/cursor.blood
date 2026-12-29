@@ -11,7 +11,7 @@ pub fn Cursor.new(data: [u8]) -> Cursor {
     Cursor { pos: 0, len: data.len() }
 }
 
-pub fn Cursor.at(data: [u8], pos: u64) -> Cursor {
+pub fn Cursor.at(data: [u8], pos: u64) -> Cursor ensures { c => c.pos <= c.len } {
     let clamped = if pos > data.len() { data.len() } else { pos }
     Cursor { pos: clamped, len: data.len() }
 }
@@ -119,7 +119,7 @@ pub fn Cursor.read_u64_le(mut c: Cursor, data: [u8]) -> u64 fails { audio_metada
     v
 }
 
-pub fn Cursor.read_slice(mut c: Cursor, data: [u8], n: u64) -> [u8] from { data } fails { audio_metadata.ReadError } {
+pub fn Cursor.read_slice(mut c: Cursor, data: [u8], n: u64) -> [u8] from { data } fails { audio_metadata.ReadError } ensures { bytes => bytes.len() == n } {
     if n > c.remaining() || c.pos + n > data.len() {
         fail audio_metadata.ReadError.Malformed { message: "Unexpected end of data" }
     }
@@ -128,7 +128,7 @@ pub fn Cursor.read_slice(mut c: Cursor, data: [u8], n: u64) -> [u8] from { data 
     data[start..c.pos]
 }
 
-pub fn Cursor.read_vec(mut c: Cursor, data: [u8], n: u64) -> Vec<u8> fails { audio_metadata.ReadError } {
+pub fn Cursor.read_vec(mut c: Cursor, data: [u8], n: u64) -> Vec<u8> fails { audio_metadata.ReadError } ensures { bytes => bytes.len() == n } {
     let slice = c.read_slice(data, n)?
     slice_to_vec(slice)
 }

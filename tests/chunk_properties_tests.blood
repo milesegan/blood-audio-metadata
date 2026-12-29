@@ -1,0 +1,46 @@
+namespace audio_metadata
+
+test "generated RIFF and AIFF edits keep chunk lengths and word alignment" (seed: u64) {
+    provide { FixtureTest } {
+        let rng = std.rand.seeded(seed)
+        let title = "ab"
+        for _ in 0..rng.below(256) { title.push("cd") }
+        for name in ["wav_format_pcm.wav", "full_test.aiff"] {
+            let wav = name == "wav_format_pcm.wav"
+            let kind: TagType = if wav { .RiffInfo } else { .AiffText }
+            let source = source_bytes(name)?
+            for value in [title.clone(), "${title}x"] {
+                let tag = Tag.new(kind)
+                tag.set_title(value)
+                let bytes = tag.write(source)?
+                let file = read(bytes, mode: .Strict)?
+                let .Some(found) = file.tag(kind) else { assert false; return }
+                assert found.title() == .Some(value)
+                let c = audio_metadata.internal.Cursor.at(bytes, 4)
+                let size = if wav { c.read_u32_le(bytes)? } else { c.read_u32_be(bytes)? }
+                assert size.to_u64() + 8 == bytes.len()
+                c.skip(4)?
+                let saw_title = false
+                while !c.is_empty() {
+                    assert c.pos % 2 == 0
+                    let id = c.read_slice(bytes, 4)?
+                    let n = if wav { c.read_u32_le(bytes)? } else { c.read_u32_be(bytes)? }
+                    let payload = c.read_slice(bytes, n.to_u64())?
+                    if wav && std.bytes.eq(id, b"LIST") && std.bytes.eq(payload[..4], b"INFO") {
+                        assert std.bytes.eq(payload[4..8], b"INAM")
+                        let len = std.bytes.load_u32_le(payload, 8).to_u64()
+                        assert len == value.len() + 1
+                        assert payload.len() == 12 + len + len % 2
+                        assert payload[12 + len - 1] == 0
+                        saw_title = true
+                    } else if !wav && std.bytes.eq(id, b"NAME") {
+                        assert payload.len() == value.len()
+                        saw_title = true
+                    }
+                    if n % 2 == 1 { c.skip(1)? }
+                }
+                assert saw_title
+            }
+        }
+    }
+}

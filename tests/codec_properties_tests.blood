@@ -1,0 +1,101 @@
+namespace audio_metadata
+
+test "all picture type bytes round trip" {
+    for code in 0..256 {
+        assert PictureType.from_u8(code.to_u8()).to_u8() == code.to_u8()
+    }
+}
+
+test "standard channel configurations select the expected WAV speakers" {
+    let opus: [u32; 8] = [4, 3, 7, 0x33, 0x37, 0x3F, 0x70F, 0x63F]
+    let mp4: [u32; 7] = [4, 3, 7, 0x107, 0x37, 0x3F, 0xFF]
+    for i in 0..8 {
+        assert ChannelMask.from_opus_channels(OpusChannels((i + 1).to_u8())).bits == opus[i]
+        if i < 7 {
+            assert ChannelMask.from_mp4_channels(Mp4Channels((i + 1).to_u8())).bits == mp4[i]
+        }
+    }
+}
+
+test "every raw rating survives play count edits on every scale" {
+    for pair in [(TagType.Id3v2, ""), (.Id3v2, "no@email"), (.VorbisComments, "no@email"), (.RiffInfo, "")] {
+        let email: Option<str> = if pair.1.is_empty() { .None } else { .Some(pair.1.clone()) }
+        let scale = rating_scale(email, pair.0)
+        let previous: u8 = 0
+        for code in 0..256 {
+            let tag = Tag.new(pair.0)
+            push_raw_rating(mut tag, email, code.to_u8(), 0)
+            tag.ratings[0].play_count = 1
+            assert raw_rating(tag, tag.ratings[0]) == code.to_u8()
+            let stars = tag.ratings[0].stars
+            assert stars.is_none() == (code == 0)
+            if stars is .Some(n) {
+                assert n >= previous
+                let current: u8 = n
+                previous = current
+                let fresh = Tag.new(pair.0)
+                assert stars_from_raw(scale, raw_rating(fresh, tag.ratings[0])) == stars
+            }
+        }
+        assert previous == 5
+    }
+}
+
+priv fn check_synchsafe(n: u64) needs { std.test.Asserts } fails { WriteError } {
+    let encoded = std.bytes.Bytes.new()
+    sync_size(mut encoded, n)?
+    assert encoded.len() == 4
+    let word = std.bytes.load_u32_be(encoded, 0)
+    assert word & 0x8080_8080 == 0
+    assert audio_metadata.id3v2.unsynch_u32(word).to_u64() == n
+}
+
+test "synchsafe sizes cover all seven bit boundaries" {
+    let sizes: [u64; 9] = [0, 1, 127, 128, 16383, 16384, 2097151, 2097152, 0x0FFF_FFFF]
+    for size in sizes {
+        check_synchsafe(size)?
+    }
+    let invalid: [u64; 3] = [0x1000_0000, 0x1_0000_0000, std.u64.MAX]
+    for size in invalid {
+        let out = std.bytes.Bytes.new()
+        let rejected = try sync_size(mut out, size)
+        assert rejected is .Err(.ValueTooLarge)
+        assert out.is_empty()
+    }
+}
+
+test "synchsafe sizes round trip" (seed: u64, mut t: std.Tape) {
+    check_synchsafe(t.pick(1 << 28))?
+}
+
+test "timestamps round trip at every precision" (seed: u64, mut t: std.Tape) {
+    let year = Year(t.pick(10000).to_u16())
+    let month = std.time.Month((1 + t.pick(12)).to_u8())
+    let days = std.time.days_in_month(year.to_i32(), month)
+    let day = std.time.Day((1 + t.pick(days.to_u64())).to_u8())
+    let stamp = Timestamp.from_date_time(year, month, day, std.time.Hour(t.pick(24).to_u8()),
+        std.time.Minute(t.pick(60).to_u8()), std.time.Second(t.pick(60).to_u8()))?
+    for date in [stamp, Timestamp.from_date_time(2000, 2, 29, 23, 59, 59)?] {
+        let text = date.to_str()
+        assert Timestamp.parse(text, .Strict)? == date
+        let lengths: [u64; 5] = [4, 7, 10, 13, 16]
+        for end in lengths {
+            let partial: view str = text[..end]
+            assert Timestamp.parse(partial, .Strict)?.to_str() == partial
+        }
+    }
+}
+
+test "UTF16 preserves generated Unicode in both byte orders" (seed: u64, mut t: std.Tape) {
+    // The tag decoder treats byte-order marks as controls and strips final NULs.
+    let text = t.utf8(96).replace("\u{FEFF}", "").replace("\u{FFFE}", "")
+    text.push("\u{1D11E}")
+    let words = std.utf16.utf8_to_utf16(text)
+    for big in [false, true] {
+        let encoded = std.bytes.Bytes.new()
+        for word in words {
+            if big { encoded.push_u16_be(word) } else { encoded.push_u16_le(word) }
+        }
+        assert audio_metadata.internal.utf16_decode_bytes(encoded, big)? == text
+    }
+}

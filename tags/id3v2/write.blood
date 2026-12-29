@@ -18,7 +18,11 @@ priv fn after_id3(data: [u8], start: u64) -> u64 fails { ReadError } {
 }
 
 priv fn sync_size(mut out: std.bytes.Bytes, n: u64) fails { WriteError } {
-    if n > 0x0FFF_FFFF { fail WriteError.ValueTooLarge }
+    let .Some(size) = audio_metadata.id3v2.SynchsafeU32.check(checked_size(n)?) else { fail WriteError.ValueTooLarge }
+    put_synchsafe(mut out, size)
+}
+
+priv fn put_synchsafe(mut out: std.bytes.Bytes, n: audio_metadata.id3v2.SynchsafeU32) {
     out.push_byte((n >> 21).to_u8())
     out.push_byte(((n >> 14) & 127).to_u8())
     out.push_byte(((n >> 7) & 127).to_u8())
