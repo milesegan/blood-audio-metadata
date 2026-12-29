@@ -138,15 +138,27 @@ priv fn text_at(t: view Tag, at: Option<u64>) -> Option<view str> from { t } {
     t.items.get_view(at?)?.value.text()
 }
 
+/// Visit each matching item in tag order, borrowing it until the callback returns.
+/// A callback failure stops traversal and propagates to the caller.
+pub fn Tag.for_each_item(t: Tag, key: Key, visit: (Item) -> () fails E) fails E {
+    let resolved = resolve_key(t.tag_type, key)
+    for item in t.items {
+        if same_key(item.key, resolved) { visit(item)? }
+    }
+}
+
+/// Visit each matching text in tag order, skipping locators and binary values.
+/// A callback failure stops traversal and propagates to the caller.
+pub fn Tag.for_each_text(t: Tag, key: Key, visit: (str) -> () fails E) fails E {
+    t.for_each_item(key) { item =>
+        if item.value is .Text { value } { visit(value)? }
+    }?
+}
+
 /// Copy every text value of a key.
 pub fn Tag.texts(t: Tag, key: Key) -> Vec<str> {
-    let resolved = resolve_key(t.tag_type, key)
     let out: Vec<str> = []
-    for item in t.items {
-        if same_key(item.key, resolved) {
-            if item.value is .Text { value } { out.push(value.clone()) }
-        }
-    }
+    t.for_each_text(key) { value => out.push(value.clone()) }
     out
 }
 

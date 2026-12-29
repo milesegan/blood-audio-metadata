@@ -58,6 +58,23 @@ if file.primary_tag() is .Some(tag) {
 
 Apart from `duration`, properties are `Option`s, and `.None` when the file does not state them. `title()` and `text(key)` borrow the first value from the tag, so use `.to_owned()` to keep one after the tag changes. `texts(key)` copies every value. `items()` lists all keyed values, including URLs and binary data. Pictures and ratings are in `tag.pictures` and `tag.ratings`.
 
+Use `for_each_text` to borrow every text value of a key. Use `for_each_item` to include locators, binary values, and details such as a comment's language and description.
+
+```blood
+let artists = ""
+tag.for_each_text(.TrackArtist) { artist =>
+    if !artists.is_empty() { artists.push(", ") }
+    artists.push(artist)
+}
+
+let english_comments: u64 = 0
+tag.for_each_item(.Comment) { item =>
+    if item.language == ['e', 'n', 'g'] { english_comments += 1 }
+}
+```
+
+Both methods use the same key matching as `get_view`, preserve order and duplicates, and skip the callback when there are no matches. The callback borrows each value for the duration of the call. Clone any value you want to keep. A fallible callback stops traversal on its first failure and passes it back to the caller, as in `tag.for_each_text(.TrackArtist) { artist => index.add(artist)? }?`.
+
 Give options as labels:
 
 ```blood

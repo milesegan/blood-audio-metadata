@@ -71,7 +71,14 @@ priv fn frame_items(t: Tag) -> Vec<Item> fails { WriteError } {
         } else if first && is_text {
             if item.key == .Year && t.contains(.RecordingDate) { continue }
             let _ = joined.insert(move id)
-            result.push(Item.text(item.key, std.text.join(t.texts(item.key), "\0")))
+            let text = ""
+            let separator = ""
+            t.for_each_text(item.key) { value =>
+                text.push(separator)
+                text.push(value)
+                separator = "\0"
+            }
+            result.push(Item { key: item.key.clone(), value: .Text { value: text } })
         } else if first {
             result.push(item.clone())
         } else if !is_text || !joined.contains(id) {

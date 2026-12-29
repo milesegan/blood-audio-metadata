@@ -70,3 +70,22 @@ test "skipping a picture has constant heap cost and identity edits preserve it" 
         assert identity_edit(large)? == large
     }
 }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn visited_bytes(tag: Tag) -> u64 {
+    let bytes: u64 = 0
+    tag.for_each_text(.Comment) { text => bytes += text.len() }
+    tag.for_each_item(.Comment) { item =>
+        if item.value.binary() is .Some(data) { bytes += data.len() }
+    }
+    bytes
+}
+
+test "keyed traversal borrows text and binary payloads without allocating" {
+    let tag = Tag.new(.Ape)
+    let long = "A comment too long for an inline string"
+    tag.push_text(.Comment, long)
+    tag.push_item(Item.binary(.Comment, Vec.filled(65536, 42)))
+    tag.push_text(.Comment, long)
+    assert visited_bytes(tag) == 2 * long.len() + 65536
+}

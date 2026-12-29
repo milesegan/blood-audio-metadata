@@ -209,3 +209,17 @@ test "MP4 numeric fields keep their sign and value" {
         assert found.text(.MovementNumber) == .Some("40000")
     }
 }
+
+test "MP4 numeric fields reject repeated or non-text items" {
+    for key in [Key.TrackNumber, .DiscTotal, .IntegerBpm] {
+        let tag = Tag.new(.Mp4Ilst)
+        tag.push_text(key, "1")
+        tag.push_text(key, "2")
+        let duplicate = try encode_ilst(tag)
+        assert duplicate is .Err(.UnsupportedContent { .. })
+        tag.remove(key)
+        tag.push_item(Item.locator(key, "1"))
+        let locator = try encode_ilst(tag)
+        assert locator is .Err(.UnsupportedContent { .. })
+    }
+}

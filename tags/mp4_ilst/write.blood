@@ -9,22 +9,20 @@ priv fn put_data_atom(mut out: std.bytes.Bytes, code: u32, payload: [u8]) fails 
 }
 
 priv fn mp4_number(t: Tag, key: Key) -> u16 fails { WriteError } {
-    if !t.contains(key) { return 0 }
-    let values = t.texts(key)
-    if values.len() != 1 { fail WriteError.UnsupportedContent { message: "MP4: expected one numeric value" } }
-    let value = values[0]
-    let .Some(n) = audio_metadata.internal.parse_u32_opt(value) else { fail WriteError.UnsupportedContent { message: "MP4: invalid integer" } }
+    let number: Option<u32> = .None
+    t.for_each_item(key) { item =>
+        let .Text { value } = item.value else { fail WriteError.UnsupportedContent { message: "MP4: expected numeric text" } }
+        if number.is_some() { fail WriteError.UnsupportedContent { message: "MP4: expected one numeric value" } }
+        let .Some(n) = audio_metadata.internal.parse_u32_opt(value) else { fail WriteError.UnsupportedContent { message: "MP4: invalid integer" } }
+        number = .Some(n)
+    }?
+    let .Some(n) = number else { return 0 }
     if n > 65535 { fail WriteError.ValueTooLarge }
     n.to_u16()
 }
 
 priv fn encode_ilst(t: Tag) -> Vec<u8> fails { WriteError } {
     let out = std.bytes.Bytes.new()
-    for item in t.items {
-        if (item.key is .TrackNumber | .TrackTotal | .DiscNumber | .DiscTotal) && !(item.value is .Text { .. }) {
-            fail WriteError.UnsupportedContent { message: "MP4: expected numeric text" }
-        }
-    }
     let pairs: [(Key, Key); 2] = [(.TrackNumber, .TrackTotal), (.DiscNumber, .DiscTotal)]
     for pair in pairs {
         if !t.contains(pair.0) && !t.contains(pair.1) { continue }
@@ -58,7 +56,6 @@ priv fn encode_ilst(t: Tag) -> Vec<u8> fails { WriteError } {
             put_atom(mut body, "name", field)?
             id = "----"
         }
-        let value = text_value(item)?
         if k is .IntegerBpm | .MovementNumber | .MovementTotal {
             let payload = std.bytes.Bytes.new()
             let n = mp4_number(t, k)?
@@ -73,7 +70,7 @@ priv fn encode_ilst(t: Tag) -> Vec<u8> fails { WriteError } {
             } else if n > 1 { fail WriteError.UnsupportedContent { message: "MP4: invalid boolean" } }
             put_data_atom(mut body, 21, [n.to_u8()])?
         } else {
-            put_data_atom(mut body, 1, std.bytes.of_str(value))?
+            put_data_atom(mut body, 1, std.bytes.of_str(text_value(item)?))?
         }
         put_atom(mut out, id, body)?
     }

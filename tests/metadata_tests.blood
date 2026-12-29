@@ -99,3 +99,40 @@ test "refined numbers reject values out of range" {
     let far: u32 = 10_000
     assert Year.check(far.to_u16()).is_none()
 }
+
+test "keyed traversal preserves order and duplicates and distinguishes value types" {
+    let tag = Tag.new(.Id3v2)
+    let key = Key.Custom { name: "Mood Label" }
+    tag.push_text(key, "first")
+    tag.push_text(.AlbumTitle, "unrelated")
+    tag.push_item(Item.locator(key, "https://example.org"))
+    tag.push_item(Item.binary(key, [1, 2]))
+    tag.push_text(key, "second")
+    tag.push_text(key, "first")
+
+    let query = Key.Custom { name: "mood label" }
+    let values: Vec<Value> = []
+    tag.for_each_item(query) { item => values.push(item.value.clone()) }
+    assert values == [.Text { value: "first" }, .Locator { value: "https://example.org" },
+                      .Binary { value: [1, 2] }, .Text { value: "second" }, .Text { value: "first" }]
+    assert tag.texts(query) == ["first", "second", "first"]
+    tag.for_each_text(.Genre) { _ => assert false }
+    tag.for_each_item(.Genre) { _ => assert false }
+}
+
+test "keyed traversal resolves aliases and propagates a callback failure immediately" {
+    let tag = Tag.new(.Id3v2)
+    for artist in ["one", "two", "three"] { tag.push_text(.TrackArtist, artist) }
+    let count: u64 = 0
+    let stopped = try {
+        tag.for_each_text(.Custom { name: "TPE1" }) { artist =>
+            count += 1
+            if artist == "two" { fail NotFound {} }
+        }?
+        false
+    } catch {
+        NotFound {} => true
+    }
+    assert stopped
+    assert count == 2
+}
