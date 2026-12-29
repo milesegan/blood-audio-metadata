@@ -32,9 +32,10 @@ pub fn parse_ilst(
                 c.pos = atom_end
                 continue
             }
-            if std.bytes.eq(bytes, b"gnre") {
+            let genre = std.bytes.eq(bytes, b"gnre")
+            if genre || std.bytes.eq(bytes, b"plID") {
                 let raw_list = parse_data_subatoms(mut c, data, atom_end, parse_mode, options.max_allocation_size)?
-                if options.implicit_conversions {
+                if genre && options.implicit_conversions {
                     for i in 0..raw_list.len() {
                         let content = raw_list[i].1.view_of()
                         if content.len() >= 2 {
@@ -48,26 +49,12 @@ pub fn parse_ilst(
                     }
                 } else {
                     let vals: Vec<AtomData> = []
-                    for i in 0..raw_list.len() {
-                        vals.push(.Unknown { code: raw_list[i].0, data: raw_list[i].1.clone() })
+                    for entry in move raw_list {
+                        vals.push(.Unknown { code: entry.0, data: entry.1 })
                     }
                     if !vals.is_empty() {
                         tag.atoms.push(Atom { ident: atom.ident.clone(), values: vals, raw: atom_bytes(data, atom) })
                     }
-                }
-                c.pos = atom_end
-                continue
-            }
-            if std.bytes.eq(bytes, b"plID") {
-                let raw_list = parse_data_subatoms(mut c, data, atom_end, parse_mode, options.max_allocation_size)?
-                let vals: Vec<AtomData> = []
-                for i in 0..raw_list.len() {
-                    if raw_list[i].1.len() == 8 {
-                        vals.push(.Unknown { code: raw_list[i].0, data: raw_list[i].1.clone() })
-                    }
-                }
-                if !vals.is_empty() {
-                    tag.atoms.push(Atom { ident: atom.ident.clone(), values: vals, raw: atom_bytes(data, atom) })
                 }
                 c.pos = atom_end
                 continue
@@ -129,7 +116,7 @@ priv fn atom_bytes(data: [u8], atom: AtomInfo) -> Vec<u8> {
     let bytes = data[atom.start..atom.end()].to_vec()
     // Size zero means that the atom ends with its container, which need not be so when it is written back.
     if std.bytes.load_u32_be(bytes, 0) == 0 && size <= std.u32.MAX.to_u64() {
-        std.bytes.store_u32_be_slice(mut bytes, 0, size.to_u32())
+        bytes.put_u32_be(0, size.to_u32())
     }
     bytes
 }
@@ -193,8 +180,8 @@ priv fn parse_covr(
 ) needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError, audio_metadata.LimitExceeded } {
     let raw_list = parse_data_subatoms(mut c, data, atom_end, parse_mode, max_alloc)?
     let vals: Vec<AtomData> = []
-    for i in 0..raw_list.len() {
-        let dt = raw_list[i].0
+    for entry in move raw_list {
+        let dt = entry.0
         let mime: Option<audio_metadata.MimeType> = match dt {
             .Reserved => .None
             .Gif => .Some(.Gif)
@@ -210,7 +197,7 @@ priv fn parse_covr(
             picture_type: .Other,
             mime_type: mime,
             description: .None,
-            data: raw_list[i].1.clone()
+            data: entry.1
         }
         vals.push(.Picture { picture: pic })
     }

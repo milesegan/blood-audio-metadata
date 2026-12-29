@@ -4,71 +4,56 @@ namespace audio_metadata
 ///
 /// MPEG and AAC have no signature, so this looks for an audio frame in the next `max_junk_bytes`.
 pub fn detect(data: [u8], max_junk_bytes: u64 = DEFAULT_MAX_JUNK_BYTES) -> Option<FileType> {
-    let (signature, start) = find_signature(data)
-    if signature.is_some() { return signature }
-    check_mpeg_or_aac(data, start?, max_junk_bytes)
+    match find_signature(data) {
+        .Recognized(ft) => .Some(ft)
+        .ScanFrom(start) => check_mpeg_or_aac(data, start, max_junk_bytes)
+        .Unknown => .None
+    }
 }
 
-// A signature is the best evidence of the format, then the file name, then a possible audio frame.
+// A signature takes precedence over the extension, which takes precedence over frame sync.
 priv fn resolve_type(data: [u8], hint: Option<FileType>, max_junk_bytes: u64) -> FileType fails { ReadError } {
-    let (signature, start) = find_signature(data)
-    if signature is .Some(found) { return found }
-    if hint is .Some(named) && !data.is_empty() { return named }
-    if start is .Some(at) {
-        if check_mpeg_or_aac(data, at, max_junk_bytes) is .Some(found) { return found }
+    match find_signature(data) {
+        .Recognized(ft) => return ft
+        .ScanFrom(start) => {
+            if hint is .Some(named) { return named }
+            if check_mpeg_or_aac(data, start, max_junk_bytes) is .Some(ft) { return ft }
+        }
+        .Unknown => {
+            if hint is .Some(named) && !data.is_empty() { return named }
+        }
     }
     fail ReadError.UnknownFormat
 }
 
-/// Returns the file type, or where the audio starts when nothing there has a signature.
-priv fn find_signature(data: [u8]) -> (Option<FileType>, Option<u64>) {
-    if data.is_empty() {
-        return (.None, .None)
-    }
-    let head_len = if data.len() < 36 { data.len() } else { 36 }
-    if file_type_at_start(data[0..head_len]) is .Some(ft) {
-        return (.Some(ft), .None)
-    }
+@derive(Copy)
+priv enum Signature {
+    Recognized(FileType)
+    ScanFrom(u64)
+    Unknown
+}
 
-    // Skip any consecutive leading ID3v2 or APEv2 headers
+priv fn find_signature(data: [u8]) -> Signature {
     let pos: u64 = 0
     while pos < data.len() {
         let rem = data[pos..]
-        if rem.len() >= 10 && rem[0] == 'I' && rem[1] == 'D' && rem[2] == '3' {
-            let sub_head = if rem.len() < 36 { rem.len() } else { 36 }
-            if inspect_header(rem[0..sub_head]) is .Some(.MaybePrecededById3 { size }) {
-                let advance = 10 + size.to_u64()
-                if advance > data.len() - pos {
-                    return (.None, .None)
-                }
-                pos += advance
-                continue
-            }
-            break
+        if file_type_at_start(rem[..std.num.min(36, rem.len())]) is .Some(ft) {
+            return .Recognized(ft)
         }
-        if rem.len() >= 32 && std.bytes.eq(rem[0..8], audio_metadata.ape.PREAMBLE) {
-            let raw_size = std.bytes.load_u32_le(rem, 12).to_u64()
-            let advance = 32 + raw_size
-            if advance > data.len() - pos {
-                return (.None, .None)
-            }
-            pos += advance
-            continue
+        // Leading tags may be stacked. Their stored sizes exclude the header.
+        let advance: u64 = if rem.len() >= 10 && std.bytes.eq(rem[..3], b"ID3") {
+            let size = audio_metadata.id3v2.unsynch_u32(std.bytes.load_u32_be(rem, 6))
+            let footer: u64 = if rem[3] == 4 && (rem[5] & 0x10) != 0 { 10 } else { 0 }
+            10 + size.to_u64() + footer
+        } else if rem.len() >= 32 && std.bytes.eq(rem[..8], audio_metadata.ape.PREAMBLE) {
+            32 + std.bytes.load_u32_le(rem, 12).to_u64()
+        } else {
+            return .ScanFrom(pos)
         }
-        break
+        if advance > rem.len() { return .Unknown }
+        pos += advance
     }
-
-    if pos >= data.len() {
-        return (.None, .None)
-    }
-    if pos > 0 {
-        let rem = data[pos..]
-        let rem_head = if rem.len() < 36 { rem.len() } else { 36 }
-        if file_type_at_start(rem[0..rem_head]) is .Some(ft) {
-            return (.Some(ft), .None)
-        }
-    }
-    (.None, .Some(pos))
+    .Unknown
 }
 
 priv fn check_mpeg_or_aac(data: [u8], start: u64, max_junk_bytes: u64) -> Option<FileType> {

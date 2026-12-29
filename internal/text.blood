@@ -39,26 +39,6 @@ pub fn TextDecodeOptions.with_bom(options: TextDecodeOptions, bom: [u8; 2]) -> T
     TextDecodeOptions { bom, ..options }
 }
 
-/// Push a validated Unicode scalar value (`std.text.Char`) onto a UTF-8 byte buffer.
-priv fn push_codepoint(mut out: std.bytes.Bytes, cp: std.text.Char) {
-    let v: u32 = cp
-    if v < 0x80 {
-        out.push_byte(v.to_u8())
-    } else if v < 0x800 {
-        out.push_byte((0xC0 | (v >> 6)).to_u8())
-        out.push_byte((0x80 | (v & 0x3F)).to_u8())
-    } else if v < 0x10000 {
-        out.push_byte((0xE0 | (v >> 12)).to_u8())
-        out.push_byte((0x80 | ((v >> 6) & 0x3F)).to_u8())
-        out.push_byte((0x80 | (v & 0x3F)).to_u8())
-    } else {
-        out.push_byte((0xF0 | (v >> 18)).to_u8())
-        out.push_byte((0x80 | ((v >> 12) & 0x3F)).to_u8())
-        out.push_byte((0x80 | ((v >> 6) & 0x3F)).to_u8())
-        out.push_byte((0x80 | (v & 0x3F)).to_u8())
-    }
-}
-
 /// Strip trailing NUL bytes from a slice.
 pub fn trim_end_null_bytes(bytes: [u8]) -> [u8] from { bytes } {
     let end = bytes.len()
@@ -157,37 +137,7 @@ priv fn utf16_decode_words(words: [u16]) -> str fails { audio_metadata.ReadError
     while end > 0 && words[end - 1] == 0 {
         end -= 1
     }
-    let out = std.bytes.Bytes.with_capacity(end * 2)
-    let i: u64 = 0
-    while i < end {
-        let w = words[i]
-        i += 1
-        if w >= 0xD800 && w <= 0xDBFF {
-            if i >= end {
-                fail audio_metadata.ReadError.InvalidText { message: "Invalid UTF-16 string" }
-            }
-            let low = words[i]
-            if low < 0xDC00 || low > 0xDFFF {
-                fail audio_metadata.ReadError.InvalidText { message: "Invalid UTF-16 string" }
-            }
-            i += 1
-            let cp: u32 = 0x10000 + (((w - 0xD800).to_u32() << 10) | (low - 0xDC00).to_u32())
-            let .Some(ch) = std.text.Char.check(cp) else {
-                fail audio_metadata.ReadError.InvalidText { message: "Invalid UTF-16 string" }
-            }
-            push_codepoint(mut out, ch)
-        } else if w >= 0xDC00 && w <= 0xDFFF {
-            fail audio_metadata.ReadError.InvalidText { message: "Invalid UTF-16 string" }
-        } else {
-            let .Some(ch) = std.text.Char.check(w.to_u32()) else {
-                fail audio_metadata.ReadError.InvalidText { message: "Invalid UTF-16 string" }
-            }
-            push_codepoint(mut out, ch)
-        }
-    }
-    try {
-        out.to_str()?
-    } catch {
+    std.utf16.utf16_to_utf8_strict(words[..end]) catch {
         std.Malformed { .. } => fail audio_metadata.ReadError.InvalidText { message: "Invalid UTF-16 string" }
     }
 }

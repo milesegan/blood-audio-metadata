@@ -211,6 +211,8 @@ Run `make check` from the package root (requires Blood and Python 3). This is th
 
 Blood 0.0.26 runs lint separately from `blood check`. Use `make check` for the complete warning policy. The path functions need `std.sys.Fs` from the caller. Nothing else touches the host.
 
+Run `blood bench` to measure detection, properties-only and full reads, large ID3v2 tags, cover art, identity and single-field edits, and MP4 chunk offset updates. The benchmarks build synthetic inputs before timing starts. The regular test suite checks allocation and copy budgets independently of timing.
+
 ## License
 
 Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), at your option.

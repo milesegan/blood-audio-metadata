@@ -4,12 +4,12 @@ priv const MUSICBRAINZ_UFID_OWNER: str = "http://musicbrainz.org"
 
 pub fn Tag.from_id3v2(move source: audio_metadata.id3v2.Tag) -> Tag {
     let tag = Tag.new(.Id3v2)
-    for frame in source.frames { push_id3v2_frame(mut tag, frame) }
+    for frame in move source.frames { push_id3v2_frame(mut tag, move frame) }
     tag
 }
 
-priv fn push_id3v2_frame(mut tag: Tag, frame: audio_metadata.id3v2.Frame) {
-    match frame {
+priv fn push_id3v2_frame(mut tag: Tag, move frame: audio_metadata.id3v2.Frame) {
+    match move frame {
         .Text { id, flags, value, .. } => {
             let name = id.as_str().to_owned()
             let pair: Option<(Key, Key)> = match name {
@@ -24,12 +24,12 @@ priv fn push_id3v2_frame(mut tag: Tag, frame: audio_metadata.id3v2.Frame) {
             if name == "TCON" {
                 for genre in audio_metadata.id3v2.parse_genres(value) { tag.push_text(.Genre, genre) }
             } else if Key.from_name(.Id3v2, name) is .Some(key) {
-                for part in value.split("\0") { tag.push_text(key, part) }
+                push_text_list(mut tag, move key, move value)
             } else {
                 let content = std.bytes.Bytes.new()
                 content.push_byte(UTF8_ENCODING)
                 content.push_str(value)
-                push_native_frame(mut tag, name, flags, content)
+                push_native_frame(mut tag, name, flags, content.into_vec())
             }
         }
         .UserText { flags, description, content: value, .. } if description.is_empty() => {
@@ -37,41 +37,41 @@ priv fn push_id3v2_frame(mut tag: Tag, frame: audio_metadata.id3v2.Frame) {
             content.push_byte(UTF8_ENCODING)
             content.push_byte(0)
             content.push_str(value)
-            push_native_frame(mut tag, "TXXX", flags, content)
+            push_native_frame(mut tag, "TXXX", flags, content.into_vec())
         }
         .UserText { description, content: value, .. } => {
-            for part in value.split("\0") { tag.push_text(.Custom { name: description.clone() }, part) }
+            push_text_list(mut tag, .Custom { name: description }, move value)
         }
         // A frame cannot be written without content.
         .Url { content, .. } if content.is_empty() => {}
         .Url { id, flags, content: url } => {
             let key = Key.from_name(.Id3v2, id.as_str())
             if key is .Some(known) && is_url(url) {
-                tag.push_item(Item.locator(known, url))
+                tag.push_item(Item { key: known, value: .Locator { value: url } })
             } else {
                 push_native_frame(mut tag, id.as_str().to_owned(), flags, latin1_bytes(url))
             }
         }
         .UserUrl { flags, description, content: url, .. } => {
             if !description.is_empty() && is_url(url) {
-                tag.push_item(Item.locator(.Custom { name: description.clone() }, url))
+                tag.push_item(Item { key: .Custom { name: description }, value: .Locator { value: url } })
             } else {
                 let content = std.bytes.Bytes.new()
                 content.push_byte(UTF8_ENCODING)
                 content.push_str(description)
                 content.push_byte(0)
                 content.push_bytes(latin1_bytes(url))
-                push_native_frame(mut tag, "WXXX", flags, content)
+                push_native_frame(mut tag, "WXXX", flags, content.into_vec())
             }
         }
         // These frames each hold one text, even with embedded NULs.
         .Comment { language, description, content, .. } => tag.push_item(Item {
-            language, description: description.clone(), ..Item.text(.Comment, content)
+            language, description, key: .Comment, value: .Text { value: content }
         })
         .UnsynchronizedText { language, description, content, .. } => tag.push_item(Item {
-            language, description: description.clone(), ..Item.text(.Lyrics, content)
+            language, description, key: .Lyrics, value: .Text { value: content }
         })
-        .Picture { picture, .. } => tag.pictures.push(picture.clone())
+        .Picture { picture, .. } => tag.pictures.push(move picture)
         .Timestamp { id, flags, timestamp, .. } => {
             if Key.from_name(.Id3v2, id.as_str()) is .Some(key) {
                 tag.push_text(key, timestamp.to_str())
@@ -79,7 +79,7 @@ priv fn push_id3v2_frame(mut tag: Tag, frame: audio_metadata.id3v2.Frame) {
                 let content = std.bytes.Bytes.new()
                 content.push_byte(UTF8_ENCODING)
                 content.push_str(timestamp.to_str())
-                push_native_frame(mut tag, id.as_str().to_owned(), flags, content)
+                push_native_frame(mut tag, id.as_str().to_owned(), flags, content.into_vec())
             }
         }
         .Popularimeter { email, rating, counter, .. } => {
@@ -94,7 +94,7 @@ priv fn push_id3v2_frame(mut tag: Tag, frame: audio_metadata.id3v2.Frame) {
                 } else {
                     let credit = std.bytes.Bytes.new()
                     put_credit(mut credit, pair.0, pair.1)
-                    push_native_frame(mut tag, "TIPL", audio_metadata.id3v2.FrameFlags {}, credit)
+                    push_native_frame(mut tag, "TIPL", audio_metadata.id3v2.FrameFlags {}, credit.into_vec())
                 }
             }
         }
@@ -106,7 +106,7 @@ priv fn push_id3v2_frame(mut tag: Tag, frame: audio_metadata.id3v2.Frame) {
             }
         }
         .Private { flags, owner, data } => push_native_frame(mut tag, "PRIV", flags, owned_content(owner, data))
-        .Binary { id, flags, data } => push_native_frame(mut tag, id.as_str().to_owned(), flags, data)
+        .Binary { id, flags, data } => push_native_frame(mut tag, id.as_str().to_owned(), flags, move data)
     }
 }
 
@@ -133,11 +133,15 @@ priv fn is_url(content: str) -> bool {
 }
 
 /// Keep a frame in the form that ID3v2.4 stores. Only encrypted content is still compressed.
-priv fn push_native_frame(mut tag: Tag, id: str, flags: audio_metadata.id3v2.FrameFlags, content: [u8]) {
+priv fn push_native_frame(mut tag: Tag, id: str, flags: audio_metadata.id3v2.FrameFlags, move content: Vec<u8>) {
     let bits: u16 = 0
     if flags.tag_alter_preservation { bits |= 0x4000 }
     if flags.file_alter_preservation { bits |= 0x2000 }
     if flags.read_only { bits |= 0x1000 }
+    if flags.grouping_identity.is_none() && flags.encryption.is_none() {
+        tag.native.push(.Frame { id: id.clone(), flags: bits, data: content })
+        return
+    }
     let data = std.bytes.Bytes.new()
     if flags.grouping_identity is .Some(group) {
         bits |= 0x0040
@@ -180,7 +184,7 @@ priv fn role_for_key(key: Key) -> Option<str> {
 
 /// Add a number with an optional total, such as `3/12`. Returns false when either is not a number.
 priv fn push_number_pair(mut tag: Tag, content: str, number_key: Key, total_key: Key) -> bool {
-    let parts = content.split("/")
+    let parts = std.text.split_views(content, "/")
     let number = parts[0].trim()
     let total = if parts.len() > 1 { parts[1].trim() } else { "" }
     if parts.len() > 2 || audio_metadata.internal.parse_u32_opt(number).is_none() { return false }

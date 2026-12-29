@@ -44,8 +44,9 @@ priv fn encode_ilst(t: Tag) -> Vec<u8> fails { WriteError } {
         let id = field_name(t, k)?
         let body = std.bytes.Bytes.new()
         if id.starts_with("----:") {
-            let mean = id.split(":")[1]
-            let name = id[std.num.min(6 + mean.len(), id.len())..]
+            let separator = id.find_from(":", 5) catch { NotFound {} => fail unsupported(t, "a field named $id") }
+            let mean: view str = id[5..separator]
+            let name: view str = id[separator + 1..]
             if mean.is_empty() || name.is_empty() { fail unsupported(t, "a field named $id") }
             let field = std.bytes.Bytes.new()
             field.push_u32_be(0)

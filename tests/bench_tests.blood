@@ -1,0 +1,80 @@
+namespace audio_metadata
+
+pub fn bench_detect(mut b: std.perf.Bencher) -> u64 {
+    let data = tagged_aac()
+    let sum: u64 = 0
+    while b.step() {
+        if detect(data) == .Some(.Aac) { sum += 1 }
+    }
+    sum
+}
+
+priv fn measure_read(mut b: std.perf.Bencher, data: [u8], options: ReadOptions) -> u64 {
+    let sum: u64 = 0
+    provide { Diagnostics.Ignore } {
+        while b.step() {
+            let file = read(data, options) catch { _ => { assert false; return 0 } }
+            sum += file.properties.duration_ms()
+            for tag in file.tags { sum += tag.items().len() + tag.pictures.len() }
+        }
+    }
+    sum
+}
+
+pub fn bench_properties_only(mut b: std.perf.Bencher) -> u64 {
+    measure_read(mut b, tagged_aac(), ReadOptions { tags: false })
+}
+
+pub fn bench_full_read(mut b: std.perf.Bencher) -> u64 {
+    measure_read(mut b, tagged_aac(), ReadOptions {})
+}
+
+pub fn bench_large_id3v2(mut b: std.perf.Bencher) -> u64 {
+    measure_read(mut b, tagged_aac(256), ReadOptions {})
+}
+
+pub fn bench_large_picture(mut b: std.perf.Bencher) -> u64 {
+    measure_read(mut b, tagged_aac(0, true), ReadOptions {})
+}
+
+pub fn bench_identity_edit(mut b: std.perf.Bencher) -> u64 {
+    let data = tagged_aac(0, true)
+    let sum: u64 = 0
+    while b.step() {
+        let out = edit(data) { _ => } catch { _ => { assert false; return 0 } }
+        sum += out.len()
+    }
+    sum
+}
+
+pub fn bench_single_field_edit(mut b: std.perf.Bencher) -> u64 {
+    let data = tagged_aac(0, true)
+    let sum: u64 = 0
+    while b.step() {
+        let out = edit(data) { tag => tag.set_title("New title") } catch { _ => { assert false; return 0 } }
+        sum += out.len()
+    }
+    sum
+}
+
+pub fn bench_mp4_offsets(mut b: std.perf.Bencher) -> u64 {
+    let payload = std.bytes.Bytes.new()
+    payload.push_u32_be(0)
+    payload.push_u32_be(1024)
+    for i in 0..1024 { payload.push_u32_be((4096 + i * 4).to_u32()) }
+    let table = std.bytes.Bytes.new()
+    push_atom(mut table, "stco", payload)
+    let data = table.into_vec()
+    let sum: u64 = 0
+    let start: u64 = 4096
+    provide { Diagnostics.Ignore } {
+        while b.step() {
+            // Alternate growth and shrinkage so the same table can be reused.
+            let next: u64 = if start == 4096 { 4104 } else { 4096 }
+            adjust_offsets(mut data, 4, start, next) catch { _ => { assert false; return 0 } }
+            sum += std.bytes.load_u32_be(data, 16).to_u64()
+            start = next
+        }
+    }
+    sum
+}

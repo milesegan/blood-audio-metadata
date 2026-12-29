@@ -1,0 +1,72 @@
+namespace audio_metadata
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn borrowed_access(data: [u8], tag: Tag) -> bool fails { ReadError } {
+    let cursor = audio_metadata.internal.Cursor.new(data)
+    cursor.read_u32_be(data)? == 0x49443304 &&
+        detect(data) == .Some(.Aac) &&
+        MimeType.detect(b"\x89PNG\r\n\x1a\n") == .Some(.Png) &&
+        tag.title() == .Some("A title longer than an inline string")
+}
+
+test "detection, cursor reads and borrowed getters allocate nothing" {
+    let tag = Tag.new(.Id3v2)
+    tag.set_title("A title longer than an inline string")
+    assert borrowed_access(b"ID3\x04\0\0\0\0\0\0\xff\xf1", tag)?
+}
+
+@budget(max_buffer_copies: 0)
+priv fn take_id3(move source: audio_metadata.id3v2.Tag) -> Tag {
+    Tag.from_id3v2(move source)
+}
+
+@budget(max_buffer_copies: 0)
+priv fn take_ilst(move source: audio_metadata.mp4.Ilst) -> Tag {
+    Tag.from_ilst(move source)
+}
+
+@budget(max_buffer_copies: 0)
+priv fn take_ape(move source: audio_metadata.ape.Tag) -> Tag {
+    Tag.from_ape(move source)
+}
+
+test "converting owned pictures and binary items does not copy buffers" {
+    let picture = Picture { mime_type: .Some(.Png), data: Vec.filled(65536, 42) }
+    let frame = audio_metadata.id3v2.Frame.Picture { flags: audio_metadata.id3v2.FrameFlags {}, encoding: .UTF8, picture: picture.clone() }
+    let id3 = take_id3(audio_metadata.id3v2.Tag { frames: [frame] })
+    assert id3.pictures[0] == picture
+    let atom = audio_metadata.mp4.Atom { ident: .Fourcc { bytes: ['c', 'o', 'v', 'r'] }, values: [.Picture { picture: picture.clone() }] }
+    let mp4 = take_ilst(audio_metadata.mp4.Ilst { atoms: [atom] })
+    assert mp4.pictures[0] == picture
+    let item = audio_metadata.ape.Item { key: "Blob", value: .Binary { value: picture.data.clone() } }
+    let ape = take_ape(audio_metadata.ape.Tag { items: [item] })
+    assert ape.items()[0].value.binary() == .Some(picture.data[..])
+}
+
+@budget(max_buffer_copies: 2)
+priv fn identity_edit(data: [u8]) -> Vec<u8> fails { ReadError, WriteError, LimitExceeded } {
+    edit(data) { _ => }?
+}
+
+priv fn skipped_cost(data: [u8], tags: bool) -> u64 needs { Diagnostics, std.test.Asserts } fails { ReadError, LimitExceeded } {
+    let start = std.perf.heap_bytes()
+    let file = read(data, tags: tags, pictures: false)?
+    let cost = std.perf.heap_bytes() - start
+    for tag in file.tags { assert tag.pictures.is_empty() }
+    cost
+}
+
+test "skipping a picture has constant heap cost and identity edits preserve it" {
+    provide { FixtureTest } {
+        let audio = source_bytes("untagged.aac")?
+        let tag = Tag.new(.Id3v2)
+        tag.pictures.push(Picture { mime_type: .Some(.Png), data: Vec.filled(4096, 42) })
+        let small = tag.write(audio)?
+        tag.pictures[0].data = Vec.filled(1048576, 42)
+        let large = tag.write(audio)?
+        for tags in [true, false] {
+            assert skipped_cost(large, tags)? == skipped_cost(small, tags)?
+        }
+        assert identity_edit(large)? == large
+    }
+}

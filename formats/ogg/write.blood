@@ -32,8 +32,7 @@ priv fn OggWriter.page(mut w: OggWriter, flags: u8, granule: u64, segments: [u8]
     w.out.push_bytes(segments)
     w.out.push_bytes(payload)
     let checksum = ogg_crc(w.out.view_of()[start..])
-    let field = w.out.slice_mut(start + 22, start + 26)
-    std.bytes.store_u32_le_slice(mut field, 0, checksum)
+    w.out.put_u32_le(start + 22, checksum)
     w.sequence = if w.sequence == std.u32.MAX { 0 } else { w.sequence + 1 }
 }
 

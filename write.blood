@@ -88,8 +88,9 @@ priv fn edit_tag(
     if !file_type.tag_support(tag_type).is_writable() { fail WriteError.UnsupportedTag { file_type, tag_type } }
     let start = if file_type == .Mpeg && tag_type == .Id3v2 { mpeg_edit_start(data)? } else { 0 }
     let file = provide { Diagnostics.Ignore } { read_as(data[start..], file_type, mode: .Strict)? }
-    let original = if file.tag(tag_type) is .Some(found) { found.to_owned() } else { Tag.new(tag_type) }
-    let tag = original.clone()
+    let empty = Tag.new(tag_type)
+    let original: view Tag = file.tag(tag_type) ?? empty
+    let tag = original.to_owned()
     change(mut tag)?
     // The callback could have replaced the whole tag with one of another type.
     if tag.tag_type != tag_type { fail WriteError.UnsupportedTag { file_type, tag_type: tag.tag_type } }

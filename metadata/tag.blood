@@ -87,6 +87,15 @@ pub fn Tag.push_text(mut t: Tag, key: Key, value: str) {
     t.push_item(Item.text(key, value))
 }
 
+// ID3v2 and APE use NUL-separated lists. Transfer the common single value directly.
+priv fn push_text_list(mut tag: Tag, move key: Key, move value: str) {
+    if !value.contains("\0") {
+        tag.push_item(Item { key, value: .Text { value } })
+        return
+    }
+    for part in std.text.split_views(value, "\0") { tag.push_text(key, part) }
+}
+
 /// Replace every value of a key with one text value.
 pub fn Tag.set_text(mut t: Tag, key: Key, value: str) {
     t.remove(key)

@@ -3,30 +3,36 @@ namespace audio_metadata
 pub fn Tag.from_ilst(move source: audio_metadata.mp4.Ilst) -> Tag {
     let tag = Tag.new(.Mp4Ilst)
     for atom in move source.atoms {
-        if !push_ilst_atom(mut tag, atom) && !atom.raw.is_empty() { tag.native.push(.Atom { data: atom.raw }) }
+        let has_raw = !atom.raw.is_empty()
+        if !push_ilst_atom(mut tag, atom.ident, move atom.values, has_raw) && has_raw {
+            tag.native.push(.Atom { data: atom.raw })
+        }
     }
     tag
 }
 
 /// Add an atom's values, or return false without adding any when the shared model cannot hold them all.
-priv fn push_ilst_atom(mut tag: Tag, atom: audio_metadata.mp4.Atom) -> bool {
-    if atom.values.is_empty() { return false }
-    let name = atom.ident.to_key_str()
+priv fn push_ilst_atom(mut tag: Tag, ident: audio_metadata.mp4.AtomIdent, move values: Vec<audio_metadata.mp4.AtomData>, has_raw: bool) -> bool {
+    if values.is_empty() { return false }
+    let name = ident.to_key_str()
     if name == "covr" {
-        for value in atom.values {
-            if value is .Picture { picture } { tag.pictures.push(picture.clone()) }
+        for value in move values {
+            if move value is .Picture { picture } { tag.pictures.push(move picture) }
         }
         return true
     }
-    if atom.values[0] is .Unknown { code: .Reserved, data } && data.len() >= 4 {
+    // The writer can encode only one number/total pair. Keep the complete
+    // native atom when projecting the first pair would lose other values.
+    if has_raw && values.len() > 1 && (name == "trkn" || name == "disk") { return false }
+    if values[0] is .Unknown { code: .Reserved, data } && data.len() >= 4 {
         if name == "trkn" { return push_atom_pair(mut tag, data, .TrackNumber, .TrackTotal) }
         if name == "disk" { return push_atom_pair(mut tag, data, .DiscNumber, .DiscTotal) }
     }
     let texts: Vec<str> = []
     let only_text = true
-    for value in atom.values {
-        match value {
-            .Utf8 { value: text } | .Utf16 { value: text } => texts.push(text.clone())
+    for value in move values {
+        match move value {
+            .Utf8 { value: text } | .Utf16 { value: text } => texts.push(move text)
             .SignedInteger { value: number } => {
                 only_text = false
                 texts.push("$number")
@@ -51,11 +57,11 @@ priv fn push_ilst_atom(mut tag: Tag, atom: audio_metadata.mp4.Atom) -> bool {
         return true
     }
     let key: Key = if Key.from_name(.Mp4Ilst, name) is .Some(known) { known } else {
-        let .Some(custom) = custom_atom_key(atom.ident) else { return false }
+        let .Some(custom) = custom_atom_key(ident) else { return false }
         if !only_text { return false }
         custom
     }
-    for text in texts { tag.push_text(key, text) }
+    for text in move texts { tag.push_item(Item { key: key.clone(), value: .Text { value: text } }) }
     true
 }
 

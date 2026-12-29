@@ -30,7 +30,7 @@ priv fn merge_date_frames(mut tag: Tag) {
 /// Parse an ID3v2 TCON genre string into a list of resolved genre names.
 pub fn parse_genres(value: str) -> Vec<str> {
     let out: Vec<str> = []
-    let segments = value.split("\0")
+    let segments = std.text.split_views(value, "\0")
     for seg in segments {
         parse_genre_segment(seg, mut out)
     }

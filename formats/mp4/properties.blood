@@ -163,24 +163,25 @@ priv fn read_mp4_properties(
 
 // Sum stsz or compact stz2 entries in place. Validate the count before looping.
 priv fn sample_bytes(payload: [u8], compact: bool) -> Option<u64> {
-    if payload.len() < 12 { return .None }
-    let count = std.bytes.load_u32_be(payload, 8).to_u64()
-    let fixed = std.bytes.load_u32_be(payload, 4).to_u64()
+    let reader = std.bytes.Reader.new(payload)
+    reader.skip(4)?
+    let fixed = reader.u32_be()?.to_u64()
+    let count = reader.u32_be()?.to_u64()
     if !compact && fixed != 0 { return .Some(count * fixed) }
-    let bits: u64 = if compact { payload[7].to_u64() } else { 32 }
+    let bits: u64 = if compact { fixed & 255 } else { 32 }
     if compact && bits != 4 && bits != 8 && bits != 16 { return .None }
-    let entries = payload[12..]
-    if (count * bits + 7) / 8 > entries.len() { return .None }
+    if (count * bits + 7) / 8 > reader.remaining() { return .None }
     let total: u64 = 0
+    let pair: u8 = 0
     for i in 0..count {
         total += match bits {
             4 => {
-                let pair = entries[i / 2]
+                if i % 2 == 0 { pair = reader.u8()? }
                 if i % 2 == 0 { (pair >> 4).to_u64() } else { (pair & 15).to_u64() }
             }
-            8 => entries[i].to_u64()
-            16 => std.bytes.load_u16_be(entries, i * 2).to_u64()
-            _ => std.bytes.load_u32_be(entries, i * 4).to_u64()
+            8 => reader.u8()?.to_u64()
+            16 => reader.u16_be()?.to_u64()
+            _ => reader.u32_be()?.to_u64()
         }
     }
     .Some(total)

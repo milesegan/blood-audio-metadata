@@ -10,21 +10,23 @@ pub fn Tag.from_ape(move source: audio_metadata.ape.Tag) -> Tag {
                 continue
             }
         }
-        let key = resolve_key(.Ape, .Custom { name: item.key.clone() })
-        if item.value is .Text { value } {
-            let pair: Option<Key> = match key {
-                .TrackNumber => .Some(.TrackTotal)
-                .DiscNumber => .Some(.DiscTotal)
-                .MovementNumber => .Some(.MovementTotal)
-                _ => .None
+        let key = Key.from_name(.Ape, item.key) ?? Key.Custom { name: item.key }
+        match move item.value {
+            .Text { value } => {
+                let pair: Option<Key> = match key {
+                    .TrackNumber => .Some(.TrackTotal)
+                    .DiscNumber => .Some(.DiscTotal)
+                    .MovementNumber => .Some(.MovementTotal)
+                    _ => .None
+                }
+                if pair is .Some(total) {
+                    if push_number_pair(mut tag, value, key, total) { continue }
+                }
+                // Zero bytes separate the values of a list.
+                push_text_list(mut tag, move key, move value)
             }
-            if pair is .Some(total) {
-                if push_number_pair(mut tag, value, key, total) { continue }
-            }
-            // Zero bytes separate the values of a list.
-            for part in value.split("\0") { tag.push_text(key, part) }
-        } else {
-            tag.push_item(Item { key, value: item.value.clone() })
+            .Binary { value } => tag.items.push(Item { key, value: .Binary { value } })
+            .Locator { value } => tag.items.push(Item { key, value: .Locator { value } })
         }
     }
     tag

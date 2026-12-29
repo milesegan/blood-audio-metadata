@@ -73,3 +73,24 @@ priv fn check_replace(name: str, kind: TagType) needs { std.test.Asserts, Diagno
     let .Some(added) = inserted.tag(kind) else { assert false; return }
     assert added.title() == .Some("New title")
 }
+
+// Synthetic ADTS with 128 eight-byte frames and a leading ID3v2.4 tag.
+priv fn tagged_aac(fields: u64 = 0, picture: bool = false) -> Vec<u8> {
+    let audio = std.bytes.Bytes.new()
+    for _ in 0..128 { audio.push_bytes(b"\xff\xf1\x4c\x80\x01\x1f\xfc\0") }
+    let frames = std.bytes.Bytes.new()
+    push_frame(mut frames, "TIT2", 0, b"\x03Original")
+    for i in 0..fields {
+        let body = std.bytes.Bytes.new()
+        body.push_str("\x03Field $i\0A custom field value")
+        push_frame(mut frames, "TXXX", 0, body)
+    }
+    if picture {
+        let body = std.bytes.Bytes.new()
+        body.push_bytes(b"\x03image/png\0\x03\0")
+        let pixels: Vec<u8> = Vec.filled(1048576, 42)
+        body.push_bytes(pixels)
+        push_frame(mut frames, "APIC", 0, body)
+    }
+    with_id3_frames(audio, 4, frames)
+}

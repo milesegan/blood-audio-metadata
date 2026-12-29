@@ -219,12 +219,34 @@ test "editing MP4 keeps unknown atoms" {
         let atom = std.bytes.Bytes.new()
         put_atom(mut atom, "stik", kind)?
         tag.native.push(.Atom { data: atom.into_vec() })
+        let playlist = std.bytes.Bytes.new()
+        put_data_atom(mut playlist, 21, [1, 2, 3, 4])?
+        let playlist_atom = std.bytes.Bytes.new()
+        put_atom(mut playlist_atom, "plID", playlist)?
+        tag.native.push(.Atom { data: playlist_atom.into_vec() })
         let written = tag.write(data)?
         assert primary(written)?.native == tag.native
         check_only_title_changes(written)?
         let found = primary(retitle(written)?)?
         assert found.text(.Custom { name: "My: Field" }) == .Some("mine")
         assert found.text(.Custom { name: "----:org.example:Other" }) == .Some("theirs")
+    }
+}
+
+test "editing MP4 preserves track and disc atoms with multiple values" {
+    provide { FixtureTest } {
+        let data = source_bytes("m4a_codec_aac.m4a")?
+        let tag = Tag.new(.Mp4Ilst)
+        for name in ["trkn", "disk"] {
+            let body = std.bytes.Bytes.new()
+            put_data_atom(mut body, 0, [0, 0, 0, 1, 0, 9])?
+            put_data_atom(mut body, 0, [0, 0, 0, 2, 0, 9])?
+            let atom = std.bytes.Bytes.new()
+            put_atom(mut atom, name, body)?
+            tag.native.push(.Atom { data: atom.into_vec() })
+        }
+        let edited = retitle(tag.write(data)?)?
+        assert primary(edited)?.native == tag.native
     }
 }
 
@@ -588,5 +610,18 @@ test "generated private frames survive unsynchronisation and extended headers" (
             }
         }
         assert found
+    }
+}
+
+test "retitling a large ID3 tag keeps every custom field and the cover" {
+    provide { Diagnostics.Ignore } {
+        let data = tagged_aac(256, true)
+        let before = primary(data)?
+        assert before.items().len() == 257
+        assert before.pictures.len() == 1
+        assert before.pictures[0].data.len() == 1048576
+        let after = primary(retitle(data)?)?
+        assert after.title() == .Some("New")
+        check_untouched_fields(move before, move after, [.TrackTitle])
     }
 }
