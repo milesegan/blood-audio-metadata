@@ -20,12 +20,12 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-24.04
-            blood: 0.0.23
-            sha256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+            blood: 0.0.26
+            sha256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
           - arch: arm64
             runner: ubuntu-24.04-arm
-            blood: 0.0.23
-            sha256: d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e
+            blood: 0.0.26
+            sha256: 5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
