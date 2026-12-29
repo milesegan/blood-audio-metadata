@@ -554,7 +554,7 @@ test "generated edits preserve unrelated tags and audio properties" (seed: u64) 
             let artist = "Artist $seed"
             let title = "Track $seed"
             for _ in 0..rng.below(64) { title.push("é") }
-            let track = (1 + rng.below(255)).to_u32()
+            let .Some(track) = std.NonZeroU32.check((1 + rng.below(255)).to_u32()) else { assert false; return }
             let data = edit(source) { tag =>
                 tag.set_title(title)
                 tag.set_artist(artist)

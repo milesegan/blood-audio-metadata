@@ -113,6 +113,10 @@ A failure in the callback reaches the caller. When anything fails, or the callba
 
 `set_text` replaces every value of a key, and `push_text` adds one.
 
+`set_track`, `set_track_total`, `set_disc` and `set_disc_total` take `std.NonZeroU32`. Positive literals work directly. For a dynamic `u32`, use `std.NonZeroU32.check(input)` and handle `.None` for zero. Each writer still checks its format’s limits.
+
+The getters return `Option<u32>` and preserve stored zeros. Use `tag.remove(.TrackNumber)` to clear a track number or `tag.set_text(.TrackNumber, "0")` to store an explicit zero in a format that supports it.
+
 ### Custom fields
 
 `.Custom` names a field that has no shared key. It works for ID3v2 `TXXX` frames, Vorbis comments, APE items, RIFF INFO IDs and iTunes freeform atoms. A freeform atom from another vendor is named `----:vendor:name`. Letter case is ignored. A name that does have a shared key becomes that key, so `.Custom { name: "TITLE" }` in a Vorbis comment is the same as `.TrackTitle`.

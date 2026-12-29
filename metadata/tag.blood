@@ -234,20 +234,20 @@ pub fn Tag.set_comment(mut t: Tag, value: str) {
     t.set_text(.Comment, value)
 }
 
-pub fn Tag.set_track(mut t: Tag, value: u32) {
-    t.set_text(.TrackNumber, std.text.show(value))
+pub fn Tag.set_track(mut t: Tag, value: std.NonZeroU32) {
+    t.set_text(.TrackNumber, std.text.show<u32>(value))
 }
 
-pub fn Tag.set_track_total(mut t: Tag, value: u32) {
-    t.set_text(.TrackTotal, std.text.show(value))
+pub fn Tag.set_track_total(mut t: Tag, value: std.NonZeroU32) {
+    t.set_text(.TrackTotal, std.text.show<u32>(value))
 }
 
-pub fn Tag.set_disc(mut t: Tag, value: u32) {
-    t.set_text(.DiscNumber, std.text.show(value))
+pub fn Tag.set_disc(mut t: Tag, value: std.NonZeroU32) {
+    t.set_text(.DiscNumber, std.text.show<u32>(value))
 }
 
-pub fn Tag.set_disc_total(mut t: Tag, value: u32) {
-    t.set_text(.DiscTotal, std.text.show(value))
+pub fn Tag.set_disc_total(mut t: Tag, value: std.NonZeroU32) {
+    t.set_text(.DiscTotal, std.text.show<u32>(value))
 }
 
 /// Replace the recording date and any separate year.

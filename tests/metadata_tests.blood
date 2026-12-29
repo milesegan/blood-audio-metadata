@@ -136,3 +136,26 @@ test "keyed traversal resolves aliases and propagates a callback failure immedia
     assert stopped
     assert count == 2
 }
+
+test "track and disc setters accept the full positive range and getters preserve stored zeros" {
+    let tag = Tag.new(.Id3v2)
+    for key in [Key.TrackNumber, .TrackTotal, .DiscNumber, .DiscTotal] {
+        tag.set_text(key, "0")
+    }
+    assert tag.track() == .Some(0)
+    assert tag.track_total() == .Some(0)
+    assert tag.disc() == .Some(0)
+    assert tag.disc_total() == .Some(0)
+
+    for n in [1u32, std.u32.MAX] {
+        let .Some(value) = std.NonZeroU32.check(n) else { assert false; return }
+        tag.set_track(value)
+        tag.set_track_total(value)
+        tag.set_disc(value)
+        tag.set_disc_total(value)
+        assert tag.track() == .Some(n)
+        assert tag.track_total() == .Some(n)
+        assert tag.disc() == .Some(n)
+        assert tag.disc_total() == .Some(n)
+    }
+}
