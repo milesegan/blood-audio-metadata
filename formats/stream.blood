@@ -61,7 +61,7 @@ priv fn id3_in_junk(data: [u8], start: u64) -> Option<(u64, u64)> {
 
 // Strict MPEG parsing does not scan junk. Start at the recovered tag so that
 // its frames still receive strict validation before the callback runs.
-priv fn mpeg_edit_start(data: [u8]) -> u64 fails { ReadError, WriteError } {
+priv fn mpeg_edit_start(data: [u8]) -> u64 fails { ReadError, WriteError } ensures { start => start <= data.len() } {
     let c = audio_metadata.internal.Cursor.new(data)
     while !c.is_empty() && data[c.pos] == 0 { c.skip(1)? }
     while c.remaining() >= 8 && std.bytes.eq(data[c.pos..c.pos + 8], audio_metadata.ape.PREAMBLE) {

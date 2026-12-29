@@ -131,7 +131,9 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
     file
 }
 
-priv fn read_sv8_varint(mut c: audio_metadata.internal.Cursor, data: [u8]) -> (u64, u64) fails { audio_metadata.ReadError } {
+priv fn read_sv8_varint(mut c: audio_metadata.internal.Cursor, data: [u8]) -> (u64, u64) fails { audio_metadata.ReadError }
+    ensures { result => result.1 >= 1 && result.1 <= 9 }
+{
     let val: u64 = 0
     let count: u64 = 0
     while true {

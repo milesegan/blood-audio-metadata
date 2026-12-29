@@ -625,3 +625,21 @@ test "retitling a large ID3 tag keeps every custom field and the cover" {
         check_untouched_fields(move before, move after, [.TrackTitle])
     }
 }
+
+test "false Lyrics3 trailers cannot move an APE tag into audio" {
+    provide { FixtureTest } {
+        let mp3 = source_bytes("full_test.mp3")?
+        let audio = remove_tag(remove_tag(mp3, .Id3v1)?, .Ape)?
+        let tag = Tag.new(.Ape)
+        tag.set_title("New")
+        for suffix in ["999999LYRICS200", "not-a-tag!!000011LYRICS200", "LYRICSBEGIN    11LYRICS200"] {
+            let input = std.bytes.Bytes.new()
+            input.push_bytes(audio)
+            input.push_str(suffix)
+            let updated = tag.write(input)?
+            assert updated.len() > input.len()
+            assert std.bytes.eq(updated.view_of()[..input.len()], input)
+            assert std.bytes.eq(remove_tag(updated, .Ape)?, input)
+        }
+    }
+}

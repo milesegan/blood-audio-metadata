@@ -25,7 +25,7 @@ pub struct AtomInfo {
     pub ident: AtomIdent
 }
 
-pub fn AtomInfo.header_size(info: AtomInfo) -> u64 {
+pub fn AtomInfo.header_size(info: AtomInfo) -> u64 ensures { size => size == 8 || size == 16 } {
     if info.extended { 16 } else { 8 }
 }
 

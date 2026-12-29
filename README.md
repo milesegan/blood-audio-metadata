@@ -156,7 +156,7 @@ let smaller = audio_metadata.remove_tag(updated, .Id3v1)?
 - FLAC and Ogg picture dimensions are read from the image again, and written as zero unless it is a PNG or JPEG.
 - ID3v2.2 frames that have no version 2.4 equivalent stop an edit instead of being lost.
 - An ID3v2 date that is not in the standard form, such as `1998-00-00` or `2024-06-03 14:08:22`, stops an edit.
-- APE tags with read-only items are refused.
+- APE tags with read-only items are refused. The writer places APE tags before a Lyrics3v2 trailer when its six-digit size points back from the footer to `LYRICSBEGIN`.
 - The vendor string of FLAC and Ogg files reads as `.EncoderSoftware` when there is no `ENCODER` comment. It cannot be changed, and `with_type` leaves it out.
 
 ### Handling failures

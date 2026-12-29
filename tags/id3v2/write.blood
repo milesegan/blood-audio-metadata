@@ -1,6 +1,9 @@
 namespace audio_metadata
 
-priv fn after_id3(data: [u8], start: u64) -> u64 fails { ReadError } {
+priv fn after_id3(data: [u8], start: u64) -> u64 fails { ReadError }
+    requires start <= data.len()
+    ensures { end => start <= end && end <= data.len() }
+{
     let c = audio_metadata.internal.Cursor.at(data, start)
     while c.remaining() >= 3 && std.bytes.eq(data[c.pos..c.pos + 3], b"ID3") {
         let start_pos = c.pos
@@ -29,7 +32,9 @@ priv fn put_synchsafe(mut out: std.bytes.Bytes, n: audio_metadata.id3v2.Synchsaf
     out.push_byte((n & 127).to_u8())
 }
 
-priv fn put_frame(mut out: std.bytes.Bytes, id: str, payload: [u8], flags: u16 = 0) fails { WriteError } {
+priv fn put_frame(mut out: std.bytes.Bytes, id: str, payload: [u8], flags: u16 = 0) fails { WriteError }
+    requires id.len() == 4
+{
     out.push_str(id)
     sync_size(mut out, payload.len())?
     out.push_u16_be(flags)

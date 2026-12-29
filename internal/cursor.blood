@@ -7,16 +7,16 @@ pub struct Cursor {
     pub len: u64
 }
 
-pub fn Cursor.new(data: [u8]) -> Cursor {
+pub fn Cursor.new(data: [u8]) -> Cursor ensures { c => c.pos == 0 && c.len == data.len() } {
     Cursor { pos: 0, len: data.len() }
 }
 
-pub fn Cursor.at(data: [u8], pos: u64) -> Cursor ensures { c => c.pos <= c.len } {
+pub fn Cursor.at(data: [u8], pos: u64) -> Cursor ensures { c => c.pos <= c.len && c.len == data.len() } {
     let clamped = if pos > data.len() { data.len() } else { pos }
     Cursor { pos: clamped, len: data.len() }
 }
 
-pub fn Cursor.remaining(c: Cursor) -> u64 {
+pub fn Cursor.remaining(c: Cursor) -> u64 ensures { n => n <= c.len } {
     if c.pos >= c.len { 0 } else { c.len - c.pos }
 }
 
@@ -154,7 +154,7 @@ pub fn check_alloc(size: u64, limit: u64) fails { audio_metadata.LimitExceeded }
     }
 }
 
-pub fn slice_to_vec(s: [u8]) -> Vec<u8> {
+pub fn slice_to_vec(s: [u8]) -> Vec<u8> ensures { bytes => bytes.len() == s.len() } {
     let b = std.bytes.Bytes.with_capacity(s.len())
     b.push_bytes(s)
     std.bytes.Bytes.into_vec(move b)

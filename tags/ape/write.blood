@@ -45,7 +45,10 @@ priv fn skip_leading_ape(mut c: audio_metadata.internal.Cursor, data: [u8], repl
     validate_ape_region(data[start..c.pos], h, replacing)?
 }
 
-priv fn before_trailing_ape(data: [u8], end: u64) -> u64 fails { ReadError, WriteError } {
+priv fn before_trailing_ape(data: [u8], end: u64) -> u64 fails { ReadError, WriteError }
+    requires end <= data.len()
+    ensures { start => start <= end }
+{
     if end < 32 || !std.bytes.eq(data[end - 32..end - 24], audio_metadata.ape.PREAMBLE) {
         return end
     }

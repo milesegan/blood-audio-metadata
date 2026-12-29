@@ -65,7 +65,9 @@ pub fn find(
     data: [u8],
     end: u64,
     options: audio_metadata.ReadOptions = audio_metadata.ReadOptions {}
-) -> (Option<Tag>, u64) needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError } {
+) -> (Option<Tag>, u64) needs { audio_metadata.Diagnostics } fails { audio_metadata.ReadError }
+    ensures { result => result.1 <= end && (result.1 == end || end - result.1 == 128) }
+{
     if end < 128 || end > data.len() {
         return (.None, end)
     }

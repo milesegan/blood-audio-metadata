@@ -2,25 +2,22 @@ namespace audio_metadata.internal
 
 /// Detect and return the size of a Lyrics3v2 tag immediately preceding `end` in `data`.
 /// Returns the number of bytes to subtract from `end` (0 if none present).
-pub fn find_lyrics3v2_size(data: [u8], end: u64) -> u64 {
-    if end < 15 || end > data.len() {
+pub fn find_lyrics3v2_size(data: [u8], end: u64) -> u64 ensures { size => size <= end } {
+    if end < 26 || end > data.len() {
         return 0
     }
-    let sig_start = end - 9
-    if !std.bytes.eq(data[sig_start..end], b"LYRICS200") {
+    let body_end = end - 15
+    if !std.bytes.eq(data[end - 9..end], b"LYRICS200") {
         return 0
     }
-    let size_slice = data[sig_start - 6..sig_start]
-    let size_res = try std.bytes.to_str(size_slice)
-    let .Ok(size_str) = size_res else {
-        return 0
+    // The six decimal digits count the body including its opening marker.
+    let body_len: u64 = 0
+    for digit in data[body_end..end - 9] {
+        if digit < '0' || digit > '9' { return 0 }
+        body_len = body_len * 10 + (digit - '0').to_u64()
     }
-    let .Some(body_len) = parse_u64_opt(size_str) else {
-        return 0
-    }
-    if body_len > std.u64.MAX - 15 {
-        return 0
-    }
-    let total = body_len + 15
-    if total <= end { total } else { 0 }
+    if body_len < 11 || body_len > body_end { return 0 }
+    let start = body_end - body_len
+    if !std.bytes.eq(data[start..start + 11], b"LYRICSBEGIN") { return 0 }
+    body_len + 15
 }
