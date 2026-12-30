@@ -230,7 +230,7 @@ For example, `tags/mp4_ilst/write.blood` encodes the metadata. `formats/mp4/writ
 
 Run `make check` from the package root (requires Blood and Python 3). This is the default verification command. It runs the compiler checks, lint with naming checks enabled, and the test suite with both guard orientations. Any compiler or lint warning fails the command. GitHub Actions runs it on Linux (x86_64 and arm64) for every push and pull request.
 
-Blood 0.0.26 runs lint separately from `blood check`. Use `make check` for the complete warning policy. The path functions need `std.sys.Fs` from the caller. Nothing else touches the host.
+Blood 0.0.28 runs lint separately from `blood check`. Use `make check` for the complete warning policy. The path functions need `std.sys.Fs` from the caller. Nothing else touches the host.
 
 Run `blood bench` to measure detection, properties-only and full reads, large ID3v2 tags, cover art, identity and single-field edits, and MP4 chunk offset updates. The benchmarks build synthetic inputs before timing starts. The regular test suite checks allocation and copy budgets independently of timing.
 
