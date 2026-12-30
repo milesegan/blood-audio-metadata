@@ -1,0 +1,139 @@
+namespace audio_metadata
+
+@derive(Copy, Show)
+priv struct ScaleCase {
+    priv value: u64
+    priv scale: u64
+    priv divisor: std.NonZeroU64
+}
+
+@tag("campaign")
+test "differential scaled arithmetic across overflowing products" (seed: u64) {
+    verify.compare<ScaleCase, Vec<u64>>(
+        .{ seed, trials: 64 },
+        |mut t: std.Tape| -> ScaleCase {
+            ScaleCase { value: t.pick_any(), scale: t.pick(1 << 32), divisor: std.NonZeroU64(1 + t.pick(1 << 32)) }
+        },
+        |x: ScaleCase| -> Vec<u64> {
+            [audio_metadata.internal.mul_div_u64(x.value, x.scale, x.divisor),
+             audio_metadata.internal.mul_div_round_u64(x.value, x.scale, x.divisor)]
+        },
+        |x: ScaleCase| -> Vec<u64> {
+            let d = x.divisor
+            let whole = std.u64.saturating_mul(x.value / d, x.scale)
+            let rest = (x.value % d) * x.scale
+            [std.u64.saturating_add(whole, rest / d), std.u64.saturating_add(whole, (rest + d / 2) / d)]
+        })
+}
+
+@tag("campaign")
+test "differential ID3 sizes and unsynchronisation" (seed: u64) {
+    verify.compare<u64, Vec<u8>>(
+        .{ seed, trials: 32 },
+        |mut t: std.Tape| -> u64 { t.pick(1 << 28) },
+        |n: u64| -> Vec<u8> {
+            let out = std.bytes.Bytes.new()
+            if (try sync_size(mut out, n)).is_err() { return [] }
+            out.into_vec()
+        },
+        |n: u64| -> Vec<u8> {
+            let out: Vec<u8> = []
+            let place: u64 = 128 * 128 * 128
+            for _ in 0..4 {
+                out.push(((n / place) % 128).to_u8())
+                place /= 128
+            }
+            out
+        })
+    verify.compare<Vec<u8>, Vec<u8>>(
+        .{ seed, trials: 32 },
+        |mut t: std.Tape| -> Vec<u8> {
+            let out: Vec<u8> = []
+            for _ in 0..t.pick(48) {
+                let choices: [u8; 3] = [0, 255, t.pick(256).to_u8()]
+                out.push(choices[t.pick(3)])
+            }
+            out
+        },
+        |data: Vec<u8>| -> Vec<u8> { audio_metadata.id3v2.unsynchronize_bytes(data) },
+        |data: Vec<u8>| -> Vec<u8> {
+            let out: Vec<u8> = []
+            for i in 0..data.len() {
+                if i == 0 || data[i - 1] != 255 || data[i] != 0 { out.push(data[i]) }
+            }
+            out
+        })
+}
+
+@tag("campaign")
+test "differential UTF16 decoding from independent scalar encoding" (seed: u64) {
+    verify.compare<str, Vec<str>>(
+        .{ seed, trials: 16 },
+        |mut t: std.Tape| -> str {
+            let text = t.utf8(64).replace("\u{FEFF}", "").replace("\u{FFFE}", "")
+            text.push("𝄞")
+            text
+        },
+        |text: str| -> Vec<str> {
+            let words: Vec<u16> = []
+            for c in text.chars() {
+                if c < 65536 { words.push(c.to_u16()) } else {
+                    words.push((0xD800 + (c - 65536) / 1024).to_u16())
+                    words.push((0xDC00 + (c - 65536) % 1024).to_u16())
+                }
+            }
+            let result: Vec<str> = []
+            for big in [false, true] {
+                let data = std.bytes.Bytes.new()
+                for word in words {
+                    if big { data.push_u16_be(word) } else { data.push_u16_le(word) }
+                }
+                result.push(audio_metadata.internal.utf16_decode_bytes(data, big) ?? "")
+            }
+            result
+        },
+        |text: str| -> Vec<str> { [text.clone(), text.clone()] })
+}
+
+// A movie between two media regions. Rebuild the table from region lengths
+// rather than applying the writer's offset delta to the expected result.
+priv fn offset_table(end: u64, wide: bool) -> Vec<u8> {
+    let table = std.bytes.Bytes.new()
+    table.push_u32_be(0)
+    table.push_u32_be(4)
+    let offsets: [u64; 4] = [8, 63, end, end + 27]
+    for pos in offsets {
+        if wide { table.push_u64_be(pos) } else { table.push_u32_be(pos.to_u32()) }
+    }
+    let out = std.bytes.Bytes.new()
+    push_atom(mut out, if wide { "co64" } else { "stco" }, table)
+    out.into_vec()
+}
+
+@tag("campaign")
+test "differential MP4 relocation rebuilds both offset tables" (seed: u64) {
+    for omit_wide in [false, true] {
+        let proof = verify.check_compare<u64, Vec<Vec<u8>>>(
+            .{ seed, trials: 24 },
+            |mut t: std.Tape| -> u64 { 64 + t.pick(4096) },
+            |end: u64| -> Vec<Vec<u8>> {
+                let tables: Vec<Vec<u8>> = []
+                for wide in [false, true] {
+                    let data = offset_table(512, wide)
+                    if !wide || !omit_wide {
+                        let size = data.len()
+                        let ok: Option<()> = provide { Diagnostics.Ignore } {
+                            try adjust_offsets(mut data.items.slice_mut(0, size), 4, 512, end)
+                        }
+                        if ok.is_none() { return [] }
+                    }
+                    tables.push(move data)
+                }
+                tables
+            },
+            |end: u64| -> Vec<Vec<u8>> { [offset_table(end, false), offset_table(end, true)] })
+        if omit_wide {
+            verify.breaks("missed co64", proof, .{ kind: .Some(.DiffDiverge) }).assert_caught()
+        } else { proof.assert_ok() }
+    }
+}

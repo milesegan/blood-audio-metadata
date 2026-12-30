@@ -25,19 +25,24 @@ priv fn edit_fails_cleanly(
 
 test "a save that fails partway keeps the old file and leaves nothing behind" {
     let original = provide { FixtureTest } { source_bytes("full_test.mp3")? }
-    let writes: u64 = 0
-    let others: u64 = 0
+    let coverage = verify.ReachTracker.new()
+    for site in ["write fault", "metadata fault", "write success", "metadata success"] {
+        coverage.expect(.Sometimes, site)
+    }
     for at in 1..=12 {
         provide { DiskTest } {
-            if edit_fails_cleanly(original, std.sim.SimFsFaults { eio_at: at, space: 0 })? { writes += 1 }
+            let failed = edit_fails_cleanly(original, std.sim.SimFsFaults { eio_at: at, space: 0 })?
+            let _ = coverage.sometimes("write fault", failed)
+            let _ = coverage.sometimes("write success", !failed)
         }
         provide { DiskTest } {
-            if edit_fails_cleanly(original, std.sim.SimFsFaults { eio_at: 0, space: 0, meta_eio_at: at })? { others += 1 }
+            let failed = edit_fails_cleanly(original, std.sim.SimFsFaults { eio_at: 0, space: 0, meta_eio_at: at })?
+            let _ = coverage.sometimes("metadata fault", failed)
+            let _ = coverage.sometimes("metadata success", !failed)
         }
     }
     // The faults must have hit the save, and the later ones must have missed it.
-    assert writes > 0 && writes < 12
-    assert others > 0 && others < 12
+    coverage.assert_all()
 }
 
 test "a full disk keeps the old file" {
@@ -87,6 +92,7 @@ priv fn check_power_cut(
     assert std.bytes.eq(after, original) || after == edited
 }
 
+@tag("campaign")
 test "a power cut after a save leaves the whole old file or the whole new one" (seed: u64) {
     let original = provide { FixtureTest } { source_bytes("full_test.mp3")? }
     // Some drives only promise the order of writes, so try both kinds.

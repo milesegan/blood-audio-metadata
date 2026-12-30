@@ -47,12 +47,12 @@ test "MPEG prefix recovery cannot swallow an allocation limit" {
     }
 }
 
-test "picture allocation limits apply only when requested in every mode" (seed: u64) {
+@tag("campaign")
+test "picture allocation limits apply only when requested in every mode" (seed: u64, mut t: std.Tape) {
     provide { FixtureFiles, Diagnostics.Collect } {
-        let rng = std.rand.seeded(seed)
         let picture = std.bytes.Bytes.new()
         picture.push_bytes(b"\x03image/png\0\x03\0")
-        for _ in 0..(16 + rng.below(512)) { picture.push_byte(42) }
+        for _ in 0..(16 + t.pick(512)) { picture.push_byte(42) }
         let frames = std.bytes.Bytes.new()
         push_frame(mut frames, "APIC", 0, picture)
         push_frame(mut frames, "TIT2", 0, b"\x03kept")
@@ -79,11 +79,11 @@ test "picture allocation limits apply only when requested in every mode" (seed: 
     }
 }
 
-test "diagnostics preserve recovery results and strict edits reject damaged frames" (seed: u64) {
+@tag("campaign")
+test "diagnostics preserve recovery results and strict edits reject damaged frames" (seed: u64, mut t: std.Tape) {
     provide { AudioTest } {
-        let rng = std.rand.seeded(seed)
         let frames = std.bytes.Bytes.new()
-        let count = 1 + rng.below(12)
+        let count = 1 + t.pick(12)
         for _ in 0..count { push_frame(mut frames, "TIT2", 0, b"") }
         push_frame(mut frames, "TPE1", 0, b"\x03kept")
         let data = with_id3_frames(source_bytes("untagged.aac")?, 4, frames)

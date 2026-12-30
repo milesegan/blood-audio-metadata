@@ -1,0 +1,126 @@
+namespace audio_metadata
+
+@derive(Eq, Hash)
+priv struct Song {
+    priv title: Option<str> = .None
+    priv plays: u64 = 5
+}
+
+@derive(Copy, Eq, Show)
+priv enum SongOp { Title, Remove, Play, ResetCount, Unsupported }
+
+@derive(Copy)
+priv struct SongModel {}
+
+impl verify.Named<SongOp> for SongModel {
+    fn action_name(_m: Self, op: SongOp) -> str { std.text.show(op) }
+}
+
+impl verify.Model<Song, SongOp> for SongModel {
+    fn init(_m: Self, mut out: Vec<Song>) { out.push(Song {}) }
+    fn actions(_m: Self, _song: Song, mut out: Vec<SongOp>) {
+        out.push(.Title)
+        out.push(.Remove)
+        out.push(.Play)
+        out.push(.ResetCount)
+        out.push(.Unsupported)
+    }
+    fn step(_m: Self, song: Song, op: SongOp) -> Option<Song> {
+        let next = song.clone()
+        match op {
+            .Title => next.title = .Some("New")
+            .Remove => next.title = .None
+            .Play => next.plays = 6
+            .ResetCount => next.plays = 5
+            .Unsupported => ()
+        }
+        .Some(next)
+    }
+}
+
+@derive(Copy, Eq)
+priv enum EditFault { None, DropPrivate, RoundRating }
+
+priv struct SongRun {
+    priv original: Vec<u8>
+    priv audio: Vec<u8>
+    priv data: Vec<u8> = []
+    priv fault: EditFault = .None
+    priv preserved: bool = false
+}
+
+// The snapshot includes the original 2.3 layout and every 2.4 layout the writer reaches.
+impl verify.Snapshot<Vec<u8>> for SongRun {
+    fn save(run: Self) -> Vec<u8> { run.data.clone() }
+    fn restore(mut run: Self, move snap: Vec<u8>) { run.data = snap }
+}
+
+priv fn song_preserved(run: SongRun) -> bool needs { Diagnostics } fails { ReadError, LimitExceeded, WriteError } {
+    let tag = primary(run.data)?
+    if tag.ratings.len() != 1 || tag.native.len() != 2 { return false }
+    if !tag.native.contains(.Frame { id: "PRIV", flags: 0, data: b"owner\0abc".to_vec() }) { return false }
+    if tag.ratings[0].email.is_some() || tag.ratings[0].stars != .Some(5) { return false }
+    if !tag.native.contains(.Rating { rating: tag.ratings[0].clone(), raw: 200 }) { return false }
+    if tag.items().len() != (if tag.title().is_some() { 1 } else { 0 }) { return false }
+    remove_tag(run.data, .Id3v2)? == run.audio
+}
+
+impl verify.Sut<Song, SongOp> for SongRun {
+    fn reset(mut run: Self) { run.data = run.original.clone() }
+    fn observe(run: Self) -> Song {
+        provide { Diagnostics.Ignore } {
+            let found: Option<Tag> = try primary(run.data)
+            let .Some(tag) = found else { return Song { plays: 0 } }
+            if tag.ratings.len() != 1 { return Song { plays: 0 } }
+            let title: Option<str> = if tag.title() is .Some(s) { .Some(s.to_owned()) } else { .None }
+            Song { title, plays: tag.ratings[0].play_count }
+        }
+    }
+    fn apply(mut run: Self, op: SongOp) fails { verify.Refused } {
+        let fault = run.fault
+        if op == .Unsupported {
+            let refused = try {
+                let _ = edit_as(run.data, .Mp4Ilst) { tag => tag.set_title("wrong format") }?
+                false
+            } catch { WriteError.UnsupportedTag { .. } => true, _ => fail verify.Refused {} }
+            if !refused { fail verify.Refused {} }
+        } else {
+            let result: Option<Vec<u8>> = try edit(run.data) { tag =>
+                match op {
+                    .Title => tag.set_title("New")
+                    .Remove => tag.remove(.TrackTitle)
+                    .Play => tag.ratings[0].play_count = 6
+                    .ResetCount => tag.ratings[0].play_count = 5
+                    .Unsupported => ()
+                }
+                if fault == .DropPrivate { tag.native.retain { entry => entry is .Rating { .. } } }
+                if fault == .RoundRating { tag.native.retain { entry => entry is .Frame { .. } } }
+            }
+            let .Some(next) = result else { fail verify.Refused {} }
+            run.data = next
+        }
+        run.preserved = provide { Diagnostics.Ignore } { song_preserved(run) ?? false }
+    }
+}
+
+test "lossless model distinguishes ID3 layouts through repeated writes and refusals" {
+    let audio = provide { FixtureTest } { source_bytes("untagged.aac")? }
+    let frames = std.bytes.Bytes.new()
+    push_id3v23_frame(mut frames, "PRIV", b"owner\0abc")
+    push_id3v23_frame(mut frames, "POPM", b"\0\xc8\0\0\0\x05")
+    let original = with_id3_frames(audio, 3, frames)
+    let spec = verify.spec<SongModel, Song, SongOp>(SongModel {})
+    let graph = spec.explore(.{ deadlock: true })
+    assert graph.states_len() == 4
+    for fault in [EditFault.None, .DropPrivate, .RoundRating] {
+        let run = SongRun { original: original.clone(), audio: audio.clone(), fault }
+        let proof = spec.try_refine_out(graph, mut run, .{}, |song: Song| -> Song { song.clone() },
+            |_before: Song, _op: SongOp, after: SongRun| -> bool { after.preserved })
+        if fault == .None {
+            proof.assert_proved()
+        } else {
+            let name = if fault == .DropPrivate { "lost private frame" } else { "rounded rating" }
+            verify.breaks(name, proof, .{ kind: .Some(.ConformOutput) }).assert_caught()
+        }
+    }
+}

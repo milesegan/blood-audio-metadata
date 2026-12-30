@@ -1,0 +1,86 @@
+namespace audio_metadata
+
+// One segment per page. Empty segments finish a packet, 255 continues
+// it, and a page from another stream consumes input without contributing.
+@derive(Copy, Eq, Hash, Show)
+priv enum PageOp { Empty, Short, Continue, Foreign, End }
+
+@derive(Copy)
+priv struct PacketModel {}
+
+impl verify.Named<PageOp> for PacketModel {
+    fn action_name(_m: Self, op: PageOp) -> str { std.text.show(op) }
+}
+
+impl verify.Model<Vec<PageOp>, PageOp> for PacketModel {
+    fn init(_m: Self, mut out: Vec<Vec<PageOp>>) { out.push([]) }
+    fn actions(_m: Self, pages: Vec<PageOp>, mut out: Vec<PageOp>) {
+        if pages.len() == 4 { out.push(.End); return }
+        out.push(.Empty)
+        out.push(.Short)
+        out.push(.Continue)
+        if !pages.is_empty() { out.push(.Foreign) }
+    }
+    fn step(_m: Self, pages: Vec<PageOp>, op: PageOp) -> Option<Vec<PageOp>> {
+        let next = pages.clone()
+        if op != .End { next.push(op) }
+        .Some(next)
+    }
+    fn check(_m: Self, pages: Vec<PageOp>, mut broken: Vec<verify.FailureId>) {
+        if !pages.is_empty() && !packets_match(pages) {
+            broken.push(verify.FailureId.invariant("packets", .Custom("assembly")))
+        }
+    }
+}
+
+priv fn packets_match(pages: [PageOp]) -> bool {
+    let data = std.bytes.Bytes.new()
+    let pending = std.bytes.Bytes.new()
+    let expected: Vec<Vec<u8>> = []
+    let sequence: u32 = 0
+    for i in 0..pages.len() {
+        let op = pages[i]
+        let foreign = op == .Foreign
+        let size: u8 = match op { .Empty => 0, .Continue => 255, _ => 2 }
+        data.push_str("OggS")
+        data.push_byte(0)
+        data.push_byte(if i == 0 || foreign { 2 } else if pending.is_empty() { 0 } else { 1 })
+        data.push_u64_le(0)
+        data.push_u32_le(if foreign { 99 } else { 1 })
+        data.push_u32_le(if foreign { 0 } else { sequence })
+        data.push_u32_le(0)
+        data.push_byte(1)
+        data.push_byte(size)
+        let content: Vec<u8> = Vec.filled(size.to_u64(), i.to_u8())
+        data.push_bytes(content)
+        if foreign { continue }
+        sequence += 1
+        pending.push_bytes(content)
+        if op != .Continue {
+            expected.push(pending.into_vec())
+            pending = std.bytes.Bytes.new()
+            let count = std.NonZeroU64(expected.len())
+            let got: Option<(audio_metadata.ogg.PageHeader, Vec<Vec<u8>>, u64)> = try audio_metadata.ogg.read_packets(data, count, 1024)
+            let .Some(result) = got else { return false }
+            if result.1 != expected || result.2 != data.len() { return false }
+        }
+    }
+    // EOF with an incomplete packet must never fabricate a terminator.
+    refuses_incomplete(data, std.NonZeroU64(expected.len() + 1)) ?? false
+}
+
+priv fn refuses_incomplete(data: [u8], count: std.NonZeroU64) -> bool fails { ReadError, LimitExceeded } {
+    try {
+        let _ = audio_metadata.ogg.read_packets(data, count, 1024)?
+        false
+    } catch {
+        ReadError.Malformed { .. } => true
+        _ => ?
+    }
+}
+
+test "Ogg model exhausts four-page packet boundaries and interleavings" {
+    let spec = verify.spec<PacketModel, Vec<PageOp>, PageOp>(PacketModel {})
+    let graph = spec.explore(.{ deadlock: true })
+    assert graph.states_len() == 256
+}

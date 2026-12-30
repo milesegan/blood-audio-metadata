@@ -1,0 +1,57 @@
+namespace audio_metadata
+
+test "a missing RIFF pad byte breaks alignment" {
+    for omit_pad in [false, true] {
+        let proof = verify.check_compare<Vec<u8>, u64>(
+            .{ seed: 21, trials: 32 },
+            |mut t: std.Tape| -> Vec<u8> { t.bytes(64) },
+            |payload: Vec<u8>| -> u64 {
+                let data = std.bytes.Bytes.new()
+                if (try put_chunk(mut data, "INAM", payload, true)).is_err() { return 0 }
+                if omit_pad && payload.len() % 2 == 1 { return data.len() - 1 }
+                data.len()
+            },
+            |payload: Vec<u8>| -> u64 { 8 + 2 * ((payload.len() + 1) / 2) })
+        if omit_pad {
+            verify.breaks("missing pad", proof, .{ kind: .Some(.DiffDiverge) }).assert_caught()
+        } else { proof.assert_ok() }
+    }
+}
+
+test "accepting a damaged ID3 frame breaks strict reads" {
+    let audio = provide { FixtureTest } { source_bytes("untagged.aac")? }
+    let frames = std.bytes.Bytes.new()
+    push_frame(mut frames, "TIT2", 0, b"")
+    push_frame(mut frames, "TPE1", 0, b"\x03kept")
+    let data = with_id3_frames(audio, 4, frames)
+    let coverage = verify.ReachTracker.new()
+    for site in ["recovery", "strict rejection", "allocation limit"] { coverage.expect(.Sometimes, site) }
+    provide { Diagnostics.Ignore } {
+        let recovered = read(data, mode: .BestAttempt)?
+        let _ = coverage.sometimes("recovery", recovered.primary_tag() is .Some(tag) && tag.artist() == .Some("kept"))
+        let limited = try { let _ = read(data, max_allocation_size: 2)?; false } catch {
+            LimitExceeded { .. } => true
+            _ => ?
+        }
+        let _ = coverage.sometimes("allocation limit", limited)
+    }
+    for relaxed in [false, true] {
+        let proof = verify.check_compare<Vec<u8>, bool>(
+            .{ trials: 1 },
+            |mut _tape: std.Tape| -> Vec<u8> { data.clone() },
+            |bytes: Vec<u8>| -> bool {
+                provide { Diagnostics.Ignore } {
+                    let parsed: Option<AudioFile> = try read(bytes, mode: if relaxed { .BestAttempt } else { .Strict })
+                    parsed.is_some()
+                }
+            },
+            |_bytes: Vec<u8>| -> bool { false })
+        if relaxed {
+            verify.breaks("lenient strict reader", proof, .{ kind: .Some(.DiffDiverge) }).assert_caught()
+        } else {
+            proof.assert_ok()
+            let _ = coverage.sometimes("strict rejection", proof is .Sampled { .. })
+        }
+    }
+    coverage.assert_all()
+}

@@ -1,0 +1,160 @@
+namespace audio_metadata
+
+@derive(Copy, Eq, Hash, Show)
+priv enum VersionOnDisk { Original, Edited, Bare }
+
+@derive(Copy, Eq, Hash)
+priv struct SaveState {
+    priv version: VersionOnDisk = .Original
+    priv retry: bool = false
+}
+
+@derive(Copy, Eq, Show)
+priv enum SaveOp { Edit, Remove, FullDisk, Retry }
+
+@derive(Copy)
+priv struct SaveModel {}
+
+impl verify.Named<SaveOp> for SaveModel {
+    fn action_name(_m: Self, op: SaveOp) -> str { std.text.show(op) }
+}
+
+// The caller can retry while the disk is still full or once space is available.
+impl verify.Model<SaveState, SaveOp> for SaveModel {
+    fn init(_m: Self, mut out: Vec<SaveState>) { out.push(SaveState {}) }
+    fn actions(_m: Self, state: SaveState, mut out: Vec<SaveOp>) {
+        if state.retry {
+            out.push(.FullDisk)
+            out.push(.Retry)
+            return
+        }
+        out.push(.Edit)
+        out.push(.Remove)
+        if state.version != .Edited { out.push(.FullDisk) }
+    }
+    fn step(_m: Self, state: SaveState, op: SaveOp) -> Option<SaveState> {
+        match op {
+            .Edit | .Retry => .Some(SaveState { version: .Edited })
+            .Remove => .Some(SaveState { version: .Bare })
+            .FullDisk => .Some(SaveState { version: state.version, retry: true })
+        }
+    }
+}
+
+@derive(Copy)
+priv enum SaveCondition { Pending, Saved }
+
+// This is a property of the caller's retry policy. No progress is possible
+// if the environment keeps the disk full indefinitely.
+impl verify.Temporal<SaveState, SaveOp, SaveCondition, SaveOp> for SaveModel {
+    fn holds(_m: Self, condition: SaveCondition, state: SaveState) -> bool {
+        match condition {
+            .Pending => state.retry
+            .Saved => state.version == .Edited
+        }
+    }
+    fn law(_m: Self, op: SaveOp) -> Option<SaveOp> {
+        if op == .Retry { .Some(.Retry) } else { .None }
+    }
+}
+
+// Replay each prefix on its own disk. The filesystem service is scoped to
+// provide, so the action history is the handle to the concrete state.
+priv struct SaveRun {
+    priv original: Vec<u8>
+    priv edited: Vec<u8>
+    priv bare: Vec<u8>
+    priv actions: Vec<SaveOp> = []
+    priv observed: SaveState = SaveState {}
+}
+
+priv fn replay_saves(run: SaveRun) -> SaveState needs { std.sys.Fs, std.sim.Disk } fails { ReadError, WriteError, LimitExceeded, std.sys.IoError, verify.Refused } {
+    std.sys.Fs.make_dir_all("/music")?
+    std.sys.Fs.write(SAVED, run.original)?
+    let failed = false
+    for action in run.actions {
+        failed = false
+        if action == .FullDisk {
+            std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 1 })
+        }
+        if action == .Remove {
+            remove_tag_file(SAVED, .Id3v2)?
+        } else {
+            failed = try { edit_file(SAVED) { tag => tag.set_title("Retry") }?; false } catch {
+                std.sys.IoError { .. } => true
+                _ => ?
+            }
+        }
+        std.sim.Disk.faults(NO_FAULTS)
+        if failed != (action == .FullDisk) || std.sys.Fs.list("/music")?.len() != 1 { fail verify.Refused {} }
+    }
+    let data = std.sys.Fs.read(SAVED)?
+    let version: VersionOnDisk = if data == run.original { .Original } else if data == run.edited { .Edited }
+        else if data == run.bare { .Bare } else { fail verify.Refused {} }
+    SaveState { version, retry: failed }
+}
+
+impl verify.Sut<SaveState, SaveOp> for SaveRun {
+    fn reset(mut run: Self) {
+        run.actions.clear()
+        run.observed = SaveState {}
+    }
+    fn observe(run: Self) -> SaveState { run.observed }
+    fn apply(mut run: Self, op: SaveOp) fails { verify.Refused } {
+        run.actions.push(op)
+        let result: Option<SaveState> = provide { std.sim.SimDisk, std.sys.SimFs } { try replay_saves(run) }
+        let .Some(state) = result else { fail verify.Refused {} }
+        run.observed = state
+    }
+}
+
+test "save model checks removal, failure cleanup and retry on a fresh disk per edge" {
+    // Start without ID3v2 so the edited version is identical after remove and re-add.
+    let source = provide { FixtureTest } { source_bytes("full_test.mp3")? }
+    let bare = remove_tag(source, .Id3v2)?
+    let original = edit(bare) { tag => tag.set_title("Old") }?
+    let edited = edit(bare) { tag => tag.set_title("Retry") }?
+    let run = SaveRun { original, edited, bare }
+    let spec = verify.spec<SaveModel, SaveState, SaveOp>(SaveModel {})
+    let graph = spec.explore(.{ deadlock: true })
+    assert graph.states_len() == 5
+    spec.conform(graph, mut run, .{})
+    let progress: Vec<verify.Property<SaveCondition>> = [.LeadsTo { trigger: .Pending, response: .Saved }]
+    let blocked = spec.try_liveness_of(graph, progress, [], .{})
+    assert blocked is .Violated { id, .. } && id.kind == .Liveness
+    spec.liveness_of(graph, progress, [.Weak { law: SaveOp.Retry }], .{})
+}
+
+@tag("campaign")
+test "save campaign retries, edits, crashes, reopens and removes" (seed: u64, mut t: std.Tape) {
+    let original = provide { FixtureTest } { source_bytes("full_test.mp3")? }
+    for ordered_volatile in [false, true] {
+        provide { DiskTest } {
+            let coverage = verify.ReachTracker.new()
+            for site in ["failed", "retry", "second edit", "remove", "reopen"] { coverage.expect(.Sometimes, site) }
+            let failed = edit_fails_cleanly(original, std.sim.SimFsFaults { eio_at: 0, space: original.len() + 1 })?
+            let _ = coverage.sometimes("failed", failed)
+            std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, ordered_volatile })
+            edit_file(SAVED) { tag => tag.set_title("New") }?
+            let retry = retitle(original)?
+            let _ = coverage.sometimes("retry", std.sys.Fs.read(SAVED)? == retry)
+            let title = "Second ${t.pick(1024)}"
+            let second = edit(retry) { tag => tag.set_title(title) }?
+            edit_file(SAVED) { tag => tag.set_title(title) }?
+            let _ = coverage.sometimes("second edit", std.sys.Fs.read(SAVED)? == second)
+            std.sim.Disk.crash(t.pick_any())
+            let reopened = std.sys.Fs.read(SAVED)?
+            assert reopened == original || reopened == retry || reopened == second
+            let _ = read(reopened, mode: .Strict)?
+            let bare = remove_tag(reopened, .Id3v2)?
+            remove_tag_file(SAVED, .Id3v2)?
+            let _ = coverage.sometimes("remove", std.sys.Fs.read(SAVED)? == bare && bare != reopened)
+            std.sim.Disk.crash(t.pick_any())
+            let final = std.sys.Fs.read(SAVED)?
+            assert final == reopened || final == bare
+            let file = read(final, mode: .Strict)?
+            let _ = coverage.sometimes("reopen", file.file_type == .Mpeg)
+            coverage.assert_all()
+        }
+    }
+}

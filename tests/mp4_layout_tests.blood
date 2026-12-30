@@ -127,20 +127,31 @@ test "MP4 edits refuse files whose offsets they cannot fix" {
     }
 }
 
-test "generated MP4 size changes preserve both offset widths" (seed: u64) {
+@tag("campaign")
+test "generated MP4 size changes preserve both offset widths" (seed: u64, mut t: std.Tape) {
     provide { FixtureTest } {
         let source = source_bytes("m4a_codec_aac.m4a")?
-        let rng = std.rand.seeded(seed)
+        let coverage = verify.ReachTracker.new()
+        for site in ["stco", "co64", "growth", "shrink", "both sides"] { coverage.expect(.Sometimes, site) }
         let comment = "a"
-        for _ in 0..rng.below(4096) { comment.push("x") }
+        for _ in 0..t.pick(4096) { comment.push("x") }
         for wide in [false, true] {
             let data = movie_first(source, wide)?
             let chunks = all_chunk_starts(data)?
-            let grown = edit(data) { tag => tag.set_comment(comment) }?
+            let short = edit(data) { tag => tag.set_comment(comment) }?
+            assert all_chunk_starts(short)? == chunks
+            let grown = edit(short) { tag => tag.set_comment("${comment}more") }?
+            let table = if wide { "co64" } else { "stco" }
+            let at = std.bytes.find(grown, 0, grown.len(), std.bytes.of_str(table))
+            let _ = coverage.sometimes(table, at < grown.len() && chunks.len() == 3)
+            let _ = coverage.sometimes("both sides", chunks.len() == 3 && std.bytes.eq(chunks[0], b"these bytes come before "))
+            let _ = coverage.sometimes("growth", grown.len() > short.len())
             assert all_chunk_starts(grown)? == chunks
             let smaller = edit(grown) { tag => tag.remove(.Comment) }?
+            let _ = coverage.sometimes("shrink", smaller.len() < grown.len())
             assert smaller.len() < grown.len()
             assert all_chunk_starts(smaller)? == chunks
         }
+        coverage.assert_all()
     }
 }

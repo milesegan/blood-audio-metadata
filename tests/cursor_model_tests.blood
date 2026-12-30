@@ -1,0 +1,109 @@
+namespace audio_metadata
+
+@derive(Copy, Eq, Show)
+priv enum CursorOp {
+    Seek(u64), Skip(u64), Slice(u64), Vector(u64), Number(u64, bool), Rest(bool)
+}
+
+@derive(Copy)
+priv struct CursorModel {}
+
+impl verify.Named<CursorOp> for CursorModel {
+    fn action_name(_m: Self, op: CursorOp) -> str { std.text.show(op) }
+}
+
+// Every position in a nine-byte input, including unaligned 64-bit reads.
+impl verify.Model<u64, CursorOp> for CursorModel {
+    fn init(_m: Self, mut out: Vec<u64>) { out.push(0) }
+    fn actions(_m: Self, _pos: u64, mut out: Vec<CursorOp>) {
+        let sizes: [u64; 9] = [0, 1, 2, 3, 4, 8, 9, 10, std.u64.MAX]
+        for n in sizes {
+            out.push(.Seek(n))
+            out.push(.Skip(n))
+            out.push(.Slice(n))
+            out.push(.Vector(n))
+            if n >= 1 && n <= 8 {
+                out.push(.Number(n, true))
+                out.push(.Number(n, false))
+            }
+        }
+        out.push(.Rest(true))
+        out.push(.Rest(false))
+    }
+    fn step(_m: Self, pos: u64, op: CursorOp) -> Option<u64> {
+        match op {
+            .Seek(n) => .Some(if n <= 9 { n } else { pos })
+            .Rest(_) => .Some(9)
+            .Skip(n) | .Slice(n) | .Vector(n) | .Number(n, _) => .Some(if n <= 9 - pos { pos + n } else { pos })
+        }
+    }
+}
+
+@derive(Copy)
+priv struct CursorRun {
+    priv cursor: audio_metadata.internal.Cursor
+    priv advance_on_error: bool = false
+}
+
+priv fn read_number(mut c: audio_metadata.internal.Cursor, data: [u8], n: u64, big: bool) -> u64 fails { ReadError } {
+    match n {
+        1 => c.read_u8(data)?.to_u64()
+        2 => if big { c.read_u16_be(data)?.to_u64() } else { c.read_u16_le(data)?.to_u64() }
+        3 => if big { c.read_u24_be(data)?.to_u64() } else { c.read_u24_le(data)?.to_u64() }
+        4 => if big { c.read_u32_be(data)?.to_u64() } else { c.read_u32_le(data)?.to_u64() }
+        _ => if big { c.read_u64_be(data)? } else { c.read_u64_le(data)? }
+    }
+}
+
+priv fn cursor_operation(mut c: audio_metadata.internal.Cursor, data: [u8], op: CursorOp) -> bool fails { ReadError } {
+    let start = c.pos
+    match op {
+        .Seek(n) => { c.seek(n)?; true }
+        .Skip(n) => { c.skip(n)?; true }
+        .Slice(n) => std.bytes.eq(c.read_slice(data, n)?, data[start..start + n])
+        .Vector(n) => std.bytes.eq(c.read_vec(data, n)?, data[start..start + n])
+        .Rest(slice) => if slice { std.bytes.eq(c.read_to_end_slice(data), data[start..]) }
+            else { std.bytes.eq(c.read_to_end_vec(data), data[start..]) }
+        .Number(n, big) => {
+            let got = read_number(mut c, data, n, big)?
+            let expected: u64 = 0
+            for i in 0..n {
+                let index = if big { i } else { n - 1 - i }
+                expected = expected * 256 + data[start + index].to_u64()
+            }
+            got == expected
+        }
+    }
+}
+
+impl verify.Sut<u64, CursorOp> for CursorRun {
+    fn reset(mut run: Self) { run.cursor = audio_metadata.internal.Cursor.new(b"123456789") }
+    fn observe(run: Self) -> u64 { run.cursor.pos }
+    fn apply(mut run: Self, op: CursorOp) fails { verify.Refused } {
+        let fits = match op {
+            .Seek(n) => n <= 9
+            .Rest(_) => true
+            .Skip(n) | .Slice(n) | .Vector(n) | .Number(n, _) => n <= 9 - run.cursor.pos
+        }
+        match try cursor_operation(mut run.cursor, b"123456789", op) {
+            .Ok(correct) => if !fits || !correct { fail verify.Refused {} }
+            .Err(_) => {
+                if fits { fail verify.Refused {} }
+                if run.advance_on_error && run.cursor.pos < 9 { run.cursor.pos += 1 }
+            }
+        }
+        if run.cursor.remaining() != 9 - run.cursor.pos || run.cursor.is_empty() != (run.cursor.pos == 9) {
+            fail verify.Refused {}
+        }
+    }
+}
+
+test "cursor model checks all positions and recovery after errors" {
+    let spec = verify.spec<CursorModel, u64, CursorOp>(CursorModel {})
+    let graph = spec.explore(.{ deadlock: true })
+    assert graph.states_len() == 10
+    let run = CursorRun { cursor: audio_metadata.internal.Cursor.new(b"") }
+    spec.conform(graph, mut run, .{})
+    run.advance_on_error = true
+    verify.breaks("advance after error", spec.try_conform(graph, mut run, .{}), .{ kind: .Some(.ConformDrift) }).assert_caught()
+}

@@ -544,17 +544,17 @@ priv fn check_audio_and_other_tags(before: AudioFile, after: AudioFile) needs { 
     assert after.properties == expected
 }
 
-test "generated edits preserve unrelated tags and audio properties" (seed: u64) {
+@tag("campaign")
+test "generated edits preserve unrelated tags and audio properties" (seed: u64, mut t: std.Tape) {
     provide { FixtureFiles, Diagnostics.Collect } {
-        let rng = std.rand.seeded(seed)
         for name in ["full_test.mp3", "untagged.aac", "full_test.flac", "full_test.ogg", "full_test.opus",
                     "full_test.spx", "m4a_codec_aac.m4a", "full_test.aiff", "wav_format_pcm.wav", "full_test.wv",
                     "full_test.ape", "mpc_sv5.mpc"] {
             let source = source_bytes(name)?
             let artist = "Artist $seed"
             let title = "Track $seed"
-            for _ in 0..rng.below(64) { title.push("é") }
-            let .Some(track) = std.NonZeroU32.check((1 + rng.below(255)).to_u32()) else { assert false; return }
+            for _ in 0..t.pick(64) { title.push("é") }
+            let .Some(track) = std.NonZeroU32.check((1 + t.pick(255)).to_u32()) else { assert false; return }
             let data = edit(source) { tag =>
                 tag.set_title(title)
                 tag.set_artist(artist)
@@ -581,12 +581,14 @@ test "generated edits preserve unrelated tags and audio properties" (seed: u64) 
     }
 }
 
-test "generated private frames survive unsynchronisation and extended headers" (seed: u64) {
+@tag("campaign")
+test "generated private frames survive unsynchronisation and extended headers" (seed: u64, mut t: std.Tape) {
     provide { FixtureTest } {
-        let rng = std.rand.seeded(seed)
+        let coverage = verify.ReachTracker.new()
+        for site in ["unsynchronisation", "extended header", "private frame"] { coverage.expect(.Sometimes, site) }
         let payload = std.bytes.Bytes.new()
         payload.push_bytes(b"\xff\0\xff\xe0")
-        for _ in 0..rng.below(320) { payload.push_byte(rng.below(256).to_u8()) }
+        for _ in 0..t.pick(320) { payload.push_byte(t.pick(256).to_u8()) }
         let stuffed = std.bytes.Bytes.new()
         stuffed.push_bytes(b"owner\0")
         for b in payload.view_of() {
@@ -599,6 +601,8 @@ test "generated private frames survive unsynchronisation and extended headers" (
         push_frame(mut frames, "TIT2", 0, b"\x03old")
         let data = with_id3_frames(source_bytes("untagged.aac")?, 4, frames)
         data[5] = 0x40
+        let _ = coverage.sometimes("extended header", data[5] & 0x40 != 0)
+        let _ = coverage.sometimes("unsynchronisation", data[25] & 2 != 0 && stuffed.len() > payload.len() + 6)
         check_only_title_changes(data)?
         let .Some(native) = audio_metadata.aac.read(retitle(data)?, mode: .Strict)?.id3v2_tag else { assert false; return }
         let found = false
@@ -609,7 +613,8 @@ test "generated private frames survive unsynchronisation and extended headers" (
                 found = true
             }
         }
-        assert found
+        let _ = coverage.sometimes("private frame", found)
+        coverage.assert_all()
     }
 }
 
