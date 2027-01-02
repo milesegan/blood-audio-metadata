@@ -297,3 +297,80 @@ test "zero-size MP4 siblings do not swallow appended metadata" {
         assert std.bytes.eq(children.view_of()[12..16], b"meta")
     }
 }
+
+test "MP4 extended atoms survive edits and trak udta does not override moov udta" {
+    provide { FixtureTest } {
+        let path = "tests/assets/lofty/issue_746_extended_mdat.m4a"
+        let original = std.sys.Fs.read(path)?
+        let mdat_pos = std.bytes.find(original.view_of(), 0, original.len(), b"mdat")
+        assert mdat_pos >= 4 && std.bytes.load_u32_be(original.view_of(), mdat_pos - 4) == 1
+        let file = read_file(path)?
+        assert file.file_type == .Mp4
+        let tag = Tag.new(.Mp4Ilst)
+        tag.push_text(.TrackTitle, "Extended")
+        let edited = tag.write(original.view_of())?
+        let again = read(edited)?
+        let .Some(found) = again.tag(.Mp4Ilst) else { assert false; return }
+        assert found.title() == .Some("Extended")
+        let new_mdat = std.bytes.find(edited.view_of(), 0, edited.len(), b"mdat")
+        assert new_mdat >= 4 && std.bytes.load_u32_be(edited.view_of(), new_mdat - 4) == 1
+        assert again.properties.duration_ms() == file.properties.duration_ms()
+
+        let trak = read_fixture("lofty/issue_816_trak_udta.m4a")?
+        let .Some(tag) = trak.tag(.Mp4Ilst) else { assert false; return }
+        assert tag.artist() == .Some("Foo artist")
+        assert tag.album().is_none()
+        assert tag.items().len() == 1
+    }
+}
+
+test "MP4 non-full meta, ilst last and covr junk parse and round trip" {
+    provide { FixtureTest } {
+        let non_full = read_fixture("lofty/non-full-meta.m4a")?
+        assert non_full.has_tag(.Mp4Ilst)
+        let tag = Tag.new(.Mp4Ilst)
+        tag.push_text(.TrackTitle, "Non-full")
+        let bytes = std.sys.Fs.read("tests/assets/lofty/non-full-meta.m4a")?
+        let rewritten = read(tag.write(bytes.view_of())?)?
+        let .Some(found) = rewritten.tag(.Mp4Ilst) else { assert false; return }
+        assert found.title() == .Some("Non-full")
+
+        let ilst_path = "tests/assets/lofty/ilst-is-last.m4a"
+        let ilst_bytes = std.sys.Fs.read(ilst_path)?
+        let file = read_file(ilst_path)?
+        let .Some(tag) = file.primary_tag() else { assert false; return }
+        assert tag.artist() == .Some("Pearl Jam")
+        assert tag.text(.Custom { name: "replaygain_track_minmax" }) == .Some("82,164")
+        let _ = ilst_bytes
+        // Editing this truncated-padding asset is refused by design; adding a freeform custom
+        // field still round trips on a valid file.
+        let base = std.sys.Fs.read("tests/assets/minimal/m4a_codec_aac.m4a")?
+        let base_file = read(base.view_of())?
+        let .Some(base_tag) = base_file.primary_tag() else { assert false; return }
+        let edited = base_tag.to_owned()
+        edited.push_text(.Custom { name: "replaygain_track_minmax" }, "82,164")
+        edited.set_comment("foo")
+        let again = read(edited.write(base.view_of())?)?
+        let .Some(found) = again.primary_tag() else { assert false; return }
+        assert found.artist() == .Some("Foo artist")
+        assert found.comment() == .Some("foo")
+        assert found.text(.Custom { name: "replaygain_track_minmax" }) == .Some("82,164")
+
+        let junk = read_fixture("lofty/covr-junk.m4a")?
+        let .Some(covr) = junk.primary_tag() else { assert false; return }
+        assert covr.pictures.len() == 2
+        assert covr.pictures[0].mime_type == .Some(.Png)
+        assert covr.pictures[0].data.len() == 79
+        assert covr.pictures[1].mime_type == .Some(.Jpeg)
+        assert covr.pictures[1].data.len() == 287
+    }
+}
+
+test "MP4 with a zero-length mdat atom still reads properties" {
+    provide { FixtureTest } {
+        let file = read_fixture("lofty/zero-length-mdat.m4a")?
+        assert file.file_type == .Mp4
+        assert file.properties.duration_ms() == 1115
+        assert file.properties.sample_rate == .Some(22050)
+    }
+}

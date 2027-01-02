@@ -251,3 +251,33 @@ test "Ogg lacing reconstructs packets on both sides of segment and page boundari
         assert c.is_empty()
     }
 }
+
+test "Opus track pairs and vinyl track numbers" {
+    provide { FixtureTest } {
+        let pair = read_fixture("lofty/issue_499.opus")?
+        let .Some(tag) = pair.primary_tag() else { assert false; return }
+        assert tag.track() == .Some(11)
+        assert tag.track_total() == .Some(22)
+
+        let vinyl = read_fixture("lofty/issue_499_vinyl_track_number.opus")?
+        let .Some(vtag) = vinyl.primary_tag() else { assert false; return }
+        assert vtag.track().is_none()
+        assert vtag.text(.TrackNumber) == .Some("a5")
+    }
+}
+
+test "lowercase Vorbis fields and pictures survive a write" {
+    provide { FixtureTest } {
+        let bytes = Fixtures.bytes("lofty/lowercase-fields.ogg")?
+        let file = read(bytes.view_of())?
+        let .Some(tag) = file.primary_tag() else { assert false; return }
+        assert tag.title() == .Some("TEST TITLE")
+        assert tag.artist() == .Some("TEST ARTIST")
+        assert tag.pictures.len() == 1
+        let rewritten = tag.to_owned().write(bytes.view_of())?
+        let again = read(rewritten)?
+        let .Some(updated) = again.primary_tag() else { assert false; return }
+        assert updated.title() == .Some("TEST TITLE")
+        assert updated.pictures.len() == 1
+    }
+}

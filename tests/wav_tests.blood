@@ -106,3 +106,70 @@ test "WAV extensible headers give the real depth and speakers" {
         assert found.duration_ms() == 100
     }
 }
+
+test "WAV ignores an empty ID3 chunk in every mode" {
+    provide { FixtureTest } {
+        let raw = source_bytes("wav_format_pcm.wav")?
+        let out = std.bytes.Bytes.new()
+        out.push_bytes(raw.view_of()[..4])
+        out.push_u32_le(raw.len().to_u32())
+        out.push_bytes(raw.view_of()[8..])
+        out.push_str("ID3 ")
+        out.push_u32_le(0)
+        let data = out.into_vec()
+        for mode in [ReadMode.Strict, .BestAttempt, .Relaxed] {
+            let file = read(data.view_of(), mode: mode)?
+            assert file.file_type == .Wav
+            assert file.has_tag(.Id3v2)
+        }
+    }
+}
+
+test "WAV edge assets: zero-size data, extensible float and duplicate tags" {
+    provide { FixtureTest } {
+        let zero = read_file("tests/assets/lofty/zero-size-chunk.wav", properties: false)?
+        assert zero.file_type == .Wav
+
+        let extensible = read_fixture("lofty/issue_174_waveformatextensible-ieeefloat-44100Hz-mono95060.wav")?
+        assert extensible.file_type == .Wav
+
+        let dup = read_fixture("lofty/duplicate_tags.wav")?
+        assert dup.file_type == .Wav
+        let .Some(id3) = dup.tag(.Id3v2) else { assert false; return }
+        assert id3.title() == .Some("Title2")
+        let .Some(info) = dup.tag(.RiffInfo) else { assert false; return }
+        assert info.title() == .Some("Title1")
+        assert info.texts(.TrackTitle).len() == 2
+    }
+}
+
+test "RIFF INFO numeric track and date fields round trip" {
+    provide { FixtureTest } {
+        let tag = Tag.new(.RiffInfo)
+        tag.set_track(1234)
+        tag.set_date(Timestamp.from_year(1234))
+        let data = tag.write(source_bytes("wav_format_pcm.wav")?)?
+        let file = read(data)?
+        let .Some(found) = file.tag(.RiffInfo) else { assert false; return }
+        assert found.track() == .Some(1234)
+        let .Some(date) = found.date() else { assert false; return }
+        assert date.year() == 1234
+    }
+}
+
+test "WAV tags preserve audio bytes and garbage appended after the RIFF chunk" {
+    provide { FixtureTest } {
+        let original = source_bytes("wav_format_pcm.wav")?
+        let with_garbage = std.bytes.Bytes.with_capacity(original.len() + 8)
+        with_garbage.push_bytes(original.view_of())
+        with_garbage.push_str("12345678")
+        let tagged = with_garbage.into_vec()
+        let base = remove_tag(remove_tag(original.view_of(), .Id3v2)?, .RiffInfo)?
+        let expected = std.bytes.Bytes.with_capacity(base.len() + 8)
+        expected.push_bytes(base.view_of())
+        expected.push_str("12345678")
+        let stripped = remove_tag(tagged.view_of(), .Id3v2)?
+        let stripped = remove_tag(stripped.view_of(), .RiffInfo)?
+        assert stripped == expected.into_vec()
+    }
+}

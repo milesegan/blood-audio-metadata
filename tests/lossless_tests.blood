@@ -648,3 +648,24 @@ test "false Lyrics3 trailers cannot move an APE tag into audio" {
         }
     }
 }
+
+test "unrecognized structured ID3v2 frames survive edits unchanged" {
+    provide { FixtureTest } {
+        let audio = source_bytes("untagged.aac")?
+        let frames = std.bytes.Bytes.new()
+        push_frame(mut frames, "SYLT", 0, [0, 'e', 'n', 'g', 2, 1, 0, 0, 0, 4, 210, 'A'])
+        push_frame(mut frames, "ETCO", 0, [2, 2, 0, 0, 243, 92, 254, 0, 54, 238, 128])
+        push_frame(mut frames, "OWNE", 0, [0, 'G', 'B', 'P', 0])
+        push_frame(mut frames, "RVAD", 0, [105, 100, 101, 110, 116, 0, 2, 0, 15, 8, 69])
+        push_frame(mut frames, "PCST", 0, [0, 0, 0, 0])
+        let data = with_id3_frames(audio, 4, frames)
+        let edited = retitle(data)?
+        let before = primary(data)?
+        let after = primary(edited)?
+        for id in ["SYLT", "ETCO", "OWNE", "RVAD", "PCST"] {
+            let expected = before.native.filter { entry => entry is .Frame { id: fid, .. } && fid == id }
+            let actual = after.native.filter { entry => entry is .Frame { id: fid, .. } && fid == id }
+            assert expected.len() == 1 && actual == expected
+        }
+    }
+}

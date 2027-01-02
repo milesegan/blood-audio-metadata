@@ -94,3 +94,46 @@ test "a VBRI header gives the same length as a Xing header" {
         assert read(data)?.properties.audio_bitrate != xing.audio_bitrate
     }
 }
+
+test "MPEG with junk between ID3 and audio frames" {
+    provide { FixtureTest } {
+        let file = read_fixture("lofty/junk_between_id3_and_mp3.mp3")?
+        assert file.file_type == .Mpeg
+        let .Some(id3v2) = file.tag(.Id3v2) else { assert false; return }
+        assert id3v2.artist() == .Some("artist test")
+        assert id3v2.album() == .Some("album test")
+        assert id3v2.title() == .Some("title test")
+        assert id3v2.text(.EncoderSettings) == .Some("Lavf58.62.100")
+        let .Some(id3v1) = file.tag(.Id3v1) else { assert false; return }
+        assert id3v1.artist() == .Some("artist test")
+        assert id3v1.album() == .Some("album test")
+        assert id3v1.title() == .Some("title test")
+    }
+}
+
+test "MPEG duplicate ID3v2 tags merge with later values winning" {
+    provide { FixtureTest } {
+        let file = read_fixture("lofty/issue_87_duplicate_id3v2.mp3")?
+        let .Some(tag) = file.tag(.Id3v2) else { assert false; return }
+        assert tag.album() == .Some("album test")
+        assert tag.artist() == .Some("Foo artist")
+        assert tag.text(.EncoderSettings) == .Some("Lavf58.62.100")
+        assert tag.title() == .Some("title test")
+    }
+}
+
+test "ID3 text with a solidus and unknown URL frame W000 survive" {
+    provide { FixtureTest } {
+        let solidus = read_fixture("lofty/issue_82_solidus_in_tag.mp3")?
+        let .Some(tag) = solidus.primary_tag() else { assert false; return }
+        assert tag.title() == .Some("Foo / title")
+
+        let frames = std.bytes.Bytes.new()
+        push_frame(mut frames, "W000", 0, b"lukas.lalinsky@example.com____")
+        let data = with_id3_frames(source_bytes("untagged.aac")?, 4, frames)
+        let file = read(data)?
+        let .Some(view) = file.tag(.Id3v2) else { assert false; return }
+        let tag: Tag = view.to_owned()
+        assert tag.native.contains(.Frame { id: "W000", flags: 0, data: b"lukas.lalinsky@example.com____".to_vec() })
+    }
+}

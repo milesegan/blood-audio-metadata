@@ -12,7 +12,11 @@ pub fn parse(
     if header.size < header.extended_size {
         fail audio_metadata.ReadError.Malformed { message: "ID3v2: invalid extended header size" }
     }
-    let payload_len = (header.size - header.extended_size).to_u64()
+    let declared = (header.size - header.extended_size).to_u64()
+    let payload_len = if declared > c.remaining() {
+        audio_metadata.internal.recover_field(options.mode, "ID3v2", .Malformed { message: "ID3v2: tag size does not match the data" })?
+        c.remaining()
+    } else { declared }
     let raw_payload = c.read_slice(data, payload_len)?
 
     // Skip optional 10-byte footer if present
@@ -58,7 +62,11 @@ pub fn skip(
     if header.size < header.extended_size {
         fail audio_metadata.ReadError.Malformed { message: "ID3v2: invalid extended header size" }
     }
-    let payload_len = (header.size - header.extended_size).to_u64()
+    let declared = (header.size - header.extended_size).to_u64()
+    let payload_len = if declared > c.remaining() {
+        audio_metadata.internal.skip_field(mode, "ID3v2", .Malformed { message: "ID3v2: tag size does not match the data" })?
+        c.remaining()
+    } else { declared }
     c.skip(payload_len)?
     if header.flags.footer {
         if c.remaining() >= 10 {

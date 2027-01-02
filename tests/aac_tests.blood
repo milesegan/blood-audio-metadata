@@ -60,3 +60,19 @@ test "write Id3v1 to aac" {
 test "write Id3v2 to aac" {
     provide { FixtureTest } { check_replace("full_test.aac", .Id3v2)? }
 }
+
+test "AAC with junk between ID3 and ADTS frames" {
+    provide { FixtureTest } {
+        let file = read_fixture("lofty/junk_between_id3_and_adts.aac")?
+        assert file.file_type == .Aac
+        let .Some(id3v2) = file.tag(.Id3v2) else { assert false; return }
+        assert id3v2.artist() == .Some("artist test")
+        assert id3v2.album() == .Some("album test")
+        assert id3v2.title() == .Some("title test")
+        assert id3v2.text(.EncoderSettings) == .Some("Lavf58.62.100")
+        let .Some(id3v1) = file.tag(.Id3v1) else { assert false; return }
+        assert id3v1.artist() == .Some("artist test")
+        assert id3v1.album() == .Some("album test")
+        assert id3v1.title() == .Some("title test")
+    }
+}

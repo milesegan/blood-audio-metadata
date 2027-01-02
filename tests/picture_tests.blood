@@ -91,3 +91,59 @@ test "flac picture type > 255 maps to Other instead of truncating" {
         assert pair.0.picture_type == .Other
     }
 }
+
+test "picture info reads PNG palette colors and JPEG after APP0" {
+    // PNG with IHDR (8-bit palette) and a PLTE chunk of 118 RGB entries.
+    let png = std.bytes.Bytes.new()
+    png.push_bytes([0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A])
+    png.push_u32_be(13)
+    png.push_str("IHDR")
+    png.push_u32_be(640)
+    png.push_u32_be(628)
+    png.push_byte(8)
+    png.push_byte(3) // indexed color
+    png.push_bytes([0, 0, 0]) // compression, filter, interlace
+    // IHDR CRC is untested by the parser.
+    for _ in 0..4 { png.push_byte(0) }
+    png.push_u32_be(118 * 3)
+    png.push_str("PLTE")
+    for _ in 0..118 { png.push_bytes([1, 2, 3]) }
+    let pinfo = PictureInfo.from_bytes(png.view_of())?
+    assert pinfo.width == 640
+    assert pinfo.height == 628
+    assert pinfo.color_depth == 8
+    assert pinfo.num_colors == 118
+
+    // JPEG with an APP0 segment before SOF0.
+    let jpg = std.bytes.Bytes.new()
+    jpg.push_bytes([0xFF, 0xD8, 0xFF, 0xE0])
+    jpg.push_u16_be(8)
+    jpg.push_bytes([0, 0, 0, 0, 0, 0])
+    jpg.push_bytes([0xFF, 0xC0])
+    jpg.push_u16_be(11)
+    jpg.push_byte(8)
+    jpg.push_u16_be(628)
+    jpg.push_u16_be(640)
+    jpg.push_byte(3)
+    jpg.push_bytes([0, 0, 0])
+    let jinfo = PictureInfo.from_bytes(jpg.view_of())?
+    assert jinfo.width == 640
+    assert jinfo.height == 628
+    assert jinfo.color_depth == 24
+    assert jinfo.num_colors == 0
+
+    assert MimeType.detect(png.view_of()) == .Some(.Png)
+    assert MimeType.detect(b"GIF87a\0\0") == .Some(.Gif)
+    assert MimeType.detect(b"BM\0\0\0\0\0\0") == .Some(.Bmp)
+    assert MimeType.detect(b"II*\0\0\0\0\0") == .Some(.Tiff)
+    assert MimeType.detect(b"MM\0*\0\0\0\0") == .Some(.Tiff)
+    assert MimeType.detect(jpg.view_of()) == .Some(.Jpeg)
+    assert MimeType.from_str("IMAGE/PNG") == .Png
+    assert MimeType.from_str("image/jpg") == .Jpeg
+    assert MimeType.from_str("image/x-other").as_str() == "image/x-other"
+    assert MimeType.ext(.Jpeg) == .Some("jpg")
+    assert MimeType.ext(.Png) == .Some("png")
+    assert MimeType.ext(.Tiff) == .Some("tif")
+    assert MimeType.ext(.Bmp) == .Some("bmp")
+    assert MimeType.ext(.Gif) == .Some("gif")
+}

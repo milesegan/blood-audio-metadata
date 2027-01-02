@@ -146,3 +146,56 @@ test "write FLAC preserves vendor and unrelated metadata, including a last STREA
         assert result
     }
 }
+
+test "duplicate Vorbis comment blocks fail strict and use the last otherwise" {
+    provide { FixtureTest } {
+        let path = "tests/assets/lofty/two_vorbis_comments.flac"
+        let strict = try { let _ = read_file(path, mode: .Strict)?; false } catch {
+            ReadError.Malformed { .. } => true
+            _ => ?
+        }
+        assert strict
+        let file = read_file(path)?
+        let .Some(tag) = file.primary_tag() else { assert false; return }
+        assert tag.artist() == .Some("Artist 2")
+    }
+}
+
+test "FLAC comment writes keep STREAMINFO and application blocks last when expected" {
+    provide { FixtureTest } {
+        let path = "tests/assets/lofty/stream_info_last.flac"
+        let original = std.sys.Fs.read(path)?
+        assert !read_file(path)?.has_tag(.VorbisComments)
+        let tag = Tag.new(.VorbisComments)
+        tag.push_text(.TrackArtist, "Foo Artist")
+        let added = tag.write(original.view_of())?
+        let parsed = read(added)?
+        let .Some(vc) = parsed.tag(.VorbisComments) else { assert false; return }
+        assert vc.artist() == .Some("Foo Artist")
+        let removed = remove_tag(added, .VorbisComments)?
+        assert !read(removed)?.has_tag(.VorbisComments)
+        assert removed == original
+
+        let app_path = "tests/assets/lofty/application_block_last.flac"
+        let app = std.sys.Fs.read(app_path)?
+        assert !read_file(app_path)?.has_tag(.VorbisComments)
+        let app_added = tag.write(app.view_of())?
+        let app_parsed = read(app_added)?
+        let .Some(app_vc) = app_parsed.tag(.VorbisComments) else { assert false; return }
+        assert app_vc.artist() == .Some("Foo Artist")
+        assert remove_tag(app_added, .VorbisComments)? == app
+    }
+}
+
+test "FLAC reads zero-sized padding and preserves it through edits" {
+    provide { FixtureTest } {
+        let path = "tests/assets/lofty/zero-sized-padding.flac"
+        let original = std.sys.Fs.read(path)?
+        let file = read_file(path)?
+        let .Some(tag) = file.primary_tag() else { assert false; return }
+        let edited = tag.to_owned().write(original.view_of())?
+        let again = read(edited)?
+        let .Some(found) = again.primary_tag() else { assert false; return }
+        assert found.artist() == tag.artist()
+    }
+}

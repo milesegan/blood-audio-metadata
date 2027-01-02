@@ -646,3 +646,81 @@ test "UTF-16 text keeps characters outside the basic plane" {
         }
     }
 }
+
+test "UTF-16 text keeps embedded delimiters across BOM variants" {
+    provide { Diagnostics.Ignore } {
+        let be_body = std.bytes.Bytes.new()
+        be_body.push_byte(2) // UTF-16BE
+        be_body.push_bytes(b"\0F\0o\0o\0\0\0B\0a\0r")
+        let frames = std.bytes.Bytes.new()
+        push_frame(mut frames, "TIT2", 0, be_body.view_of())
+        let parsed = parse_frames(frames.view_of())?
+        let .Text { value, .. } = parsed.frames[0] else { assert false; return }
+        assert value == "Foo\0Bar"
+
+        // UTF-16 with one BOM, and with a second embedded BOM before the second part.
+        let single = std.bytes.Bytes.new()
+        single.push_bytes([1, 0xFF, 0xFE, 'F', 0, 'o', 0, 'o', 0, 0, 0, 'B', 0, 'a', 0, 'r', 0])
+        let second = std.bytes.Bytes.new()
+        second.push_bytes([1, 0xFF, 0xFE, 'F', 0, 'o', 0, 'o', 0, 0, 0, 0xFF, 0xFE, 'B', 0, 'a', 0, 'r', 0])
+        for body in [single.view_of(), second.view_of()] {
+            let f = std.bytes.Bytes.new()
+            push_frame(mut f, "TIT2", 0, body)
+            let parsed = parse_frames(f.view_of())?
+            let .Text { value, .. } = parsed.frames[0] else { assert false; return }
+            assert value == "Foo\0Bar"
+        }
+    }
+}
+
+test "ID3v2 multi-reference genres and chapter child frames" {
+    provide { Diagnostics.Ignore } {
+        assert audio_metadata.id3v2.parse_genres("(9)(138)Viking Metal") == ["Metal", "Black Metal", "Viking Metal"]
+        assert audio_metadata.id3v2.parse_genres("14\0Eurodisco") == ["R&B", "Eurodisco"]
+
+        // A CTOC payload with two entries and an embedded TIT2 frame.
+        let ctoc = std.bytes.Bytes.new()
+        ctoc.push_str("T")
+        ctoc.push_byte(0) // flags
+        ctoc.push_byte(2) // entry count
+        ctoc.push_str("C\0D\0")
+        ctoc.push_str("TIT2")
+        ctoc.push_u32_be(4)
+        ctoc.push_u16_be(0)
+        ctoc.push_byte(0)
+        ctoc.push_str("TC1")
+        let frames = std.bytes.Bytes.new()
+        push_id3v23_frame(mut frames, "CTOC", ctoc.view_of())
+        // Check the upgraded embedded ID3v2.4 frame header uses a synchsafe size.
+        let parsed = parse_frames(frames.view_of())?
+        let .Binary { id, data, .. } = parsed.frames[0] else { assert false; return }
+        assert id.as_str() == "CTOC"
+        let pos = std.bytes.find(data.view_of(), 0, data.len(), b"TIT2")
+        assert pos + 10 <= data.len()
+        assert data[pos + 4] == 0 && data[pos + 5] == 0 && data[pos + 6] == 0 && data[pos + 7] == 4
+        assert data[pos + 8] == 0 && data[pos + 9] == 0
+    }
+}
+
+test "ID3v2 tag with many chapter frames keeps every native frame" {
+    provide { FixtureTest } {
+        let bytes = Fixtures.bytes("lofty/toc_many_children.mp3")?
+        let mpeg = audio_metadata.mpeg.read(bytes.view_of(), ReadOptions { properties: false })?
+        let .Some(id3) = mpeg.id3v2_tag else { assert false; return }
+        assert id3.frames.len() == 130
+        assert id3.frames[0].id_str() == "CTOC"
+        let chapters = for frame in id3.frames { if frame.id_str() == "CHAP" { break true } } else { false }
+        assert chapters
+    }
+}
+
+test "compressed APIC frame with broken length marker still inflates" {
+    provide { FixtureTest } {
+        let file = read_file("tests/assets/lofty/compressed_id3_frame.mp3", properties: false)?
+        let .Some(tag) = file.tag(.Id3v2) else { assert false; return }
+        assert tag.pictures.len() == 1
+        assert tag.pictures[0].mime_type == .Some(.Bmp)
+        assert tag.pictures[0].description.is_none()
+        assert tag.pictures[0].data.len() == 86414
+    }
+}

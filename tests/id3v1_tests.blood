@@ -73,3 +73,13 @@ test "ID3v1 absent year remains absent under strict parsing" {
         assert audio_metadata.id3v1.parse(bytes, .Strict)?.year.is_none()
     }
 }
+
+test "standard ID3v1 genre names match the table indices" {
+    assert audio_metadata.id3v1.genre_name(50) == "Darkwave"
+    assert audio_metadata.id3v1.genre_name(79) == "Hard Rock"
+    assert audio_metadata.id3v1.genre_name(100) == "Humour"
+    assert audio_metadata.id3v1.genre_name(137) == "Heavy Metal"
+    assert audio_metadata.id3v1.genre_index("Darkwave") == .Some(50)
+    assert audio_metadata.id3v1.genre_index("Humour") == .Some(100)
+    assert audio_metadata.id3v1.genre_index("Heavy Metal") == .Some(137)
+}

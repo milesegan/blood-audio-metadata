@@ -98,14 +98,16 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
                 parse_riff_info(data, content_start + 4, content_start + chunk_size, mut riff_info, options)?
             }
         } else if (std.bytes.eq(fourcc, b"ID3 ") || std.bytes.eq(fourcc, b"id3 ")) && options.tags {
-            if chunk_size > rem {
-                fail audio_metadata.ReadError.Malformed { message: "WAV: size does not match the data" }
+            if chunk_size > 0 {
+                if chunk_size > rem {
+                    fail audio_metadata.ReadError.Malformed { message: "WAV: size does not match the data" }
+                }
+                let chunk_slice = data[content_start..content_start + chunk_size]
+                let ic = audio_metadata.internal.Cursor.new(chunk_slice)
+                let hdr = audio_metadata.id3v2.parse_header(mut ic, chunk_slice)?
+                let parsed = audio_metadata.id3v2.parse(mut ic, chunk_slice, hdr, options)?
+                tags.merge(move parsed)
             }
-            let chunk_slice = data[content_start..content_start + chunk_size]
-            let ic = audio_metadata.internal.Cursor.new(chunk_slice)
-            let hdr = audio_metadata.id3v2.parse_header(mut ic, chunk_slice)?
-            let parsed = audio_metadata.id3v2.parse(mut ic, chunk_slice, hdr, options)?
-            tags.merge(move parsed)
         }
 
         pos = next_pos

@@ -69,14 +69,16 @@ pub fn read(data: [u8], options: audio_metadata.ReadOptions = audio_metadata.Rea
         }
 
         if (std.bytes.eq(fourcc, b"ID3 ") || std.bytes.eq(fourcc, b"id3 ")) && options.tags {
-            if chunk_size > rem {
-                fail audio_metadata.ReadError.Malformed { message: "AIFF: size does not match the data" }
+            if chunk_size > 0 {
+                if chunk_size > rem {
+                    fail audio_metadata.ReadError.Malformed { message: "AIFF: size does not match the data" }
+                }
+                let chunk_slice = data[content_start..content_start + chunk_size]
+                let ic = audio_metadata.internal.Cursor.new(chunk_slice)
+                let hdr = audio_metadata.id3v2.parse_header(mut ic, chunk_slice)?
+                let parsed = audio_metadata.id3v2.parse(mut ic, chunk_slice, hdr, options)?
+                tags.merge(move parsed)
             }
-            let chunk_slice = data[content_start..content_start + chunk_size]
-            let ic = audio_metadata.internal.Cursor.new(chunk_slice)
-            let hdr = audio_metadata.id3v2.parse_header(mut ic, chunk_slice)?
-            let parsed = audio_metadata.id3v2.parse(mut ic, chunk_slice, hdr, options)?
-            tags.merge(move parsed)
         } else if std.bytes.eq(fourcc, b"COMM") && options.properties && !has_comm {
             if avail < 18 {
                 fail audio_metadata.ReadError.Malformed { message: "AIFF: File has an invalid \"COMM\" chunk size (< 18)" }

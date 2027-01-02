@@ -54,3 +54,31 @@ test "explicit track total and track pair produce one total" {
         assert tag.track_total() == .Some(12)
     }
 }
+
+test "Vorbis field name validation and invalid custom field writes" {
+    provide { FixtureTest } {
+        assert audio_metadata.ogg.is_field_name(std.bytes.of_str("A B|C"))
+        assert !audio_metadata.ogg.is_field_name(std.bytes.of_str(""))
+        assert !audio_metadata.ogg.is_field_name(std.bytes.of_str("A=B"))
+        assert !audio_metadata.ogg.is_field_name(std.bytes.of_str("A\x7F"))
+        assert !audio_metadata.ogg.is_field_name(std.bytes.of_str("A\u{3456}"))
+
+        let tag = Tag.new(.VorbisComments)
+        tag.push_text(.Custom { name: "A=B" }, "value")
+        let rejected = try { let _ = tag.write(source_bytes("full_test.flac")?)?; false } catch {
+            WriteError.UnsupportedContent { .. } => true
+            _ => ?
+        }
+        assert rejected
+    }
+}
+
+test "Vorbis DATE takes precedence over YEAR" {
+    let tag = Tag.new(.VorbisComments)
+    tag.push_text(.Year, "2009")
+    tag.push_text(.RecordingDate, "2008")
+    assert tag.year() == .Some(2008)
+    tag.set_year(1995)
+    assert !tag.contains(.Year)
+    assert tag.text(.RecordingDate) == .Some("1995")
+}

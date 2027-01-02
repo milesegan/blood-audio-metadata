@@ -26,3 +26,21 @@ test "write Id3v2 to aiff" {
 test "write AiffText to aiff" {
     provide { FixtureTest } { check_replace("full_test.aiff", .AiffText)? }
 }
+
+test "AIFF ignores an empty ID3 chunk in every mode" {
+    provide { FixtureTest } {
+        let raw = source_bytes("full_test.aiff")?
+        let out = std.bytes.Bytes.new()
+        out.push_bytes(raw.view_of()[..4])
+        out.push_u32_be(raw.len().to_u32())
+        out.push_bytes(raw.view_of()[8..])
+        out.push_str("ID3 ")
+        out.push_u32_be(0)
+        let data = out.into_vec()
+        for mode in [ReadMode.Strict, .BestAttempt, .Relaxed] {
+            let file = read(data.view_of(), mode: mode)?
+            assert file.file_type == .Aiff
+            assert file.has_tag(.Id3v2)
+        }
+    }
+}
