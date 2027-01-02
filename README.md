@@ -293,4 +293,4 @@ Run `blood bench` to measure detection, properties-only and full reads, large ID
 
 Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), at your option.
 
-This library is a modified version of [Serial-ATA/lofty-rs](https://github.com/Serial-ATA/lofty-rs), translated from Rust to Blood and redesigned. It uses the same two licenses, and the license files keep the copyright notices of lofty-rs. The test audio files also come from lofty-rs.
+This library is a modified version of [Serial-ATA/lofty-rs](https://github.com/Serial-ATA/lofty-rs), translated from Rust to Blood and redesigned. It uses the same two licenses, and the license files keep the copyright notices of lofty-rs. The test audio files also come from lofty-rs; see [tests/assets/README.md](tests/assets/README.md) for file-level provenance and attribution, including test data that originated in [TagLib](https://github.com/taglib/taglib).
