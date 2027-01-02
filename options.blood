@@ -20,10 +20,13 @@ pub const DEFAULT_MAX_ALLOCATION_SIZE: u64 = 16_777_216
 /// What to read, and how strictly. Pass single options as labels: `read(data, mode: .Strict)`.
 @derive(Copy, Eq, Show)
 pub struct ReadOptions {
+    /// Read audio properties.
     pub properties: bool = true
+    /// Read metadata tags.
     pub tags: bool = true
     /// Read pictures as part of the tags.
     pub pictures: bool = true
+    /// How to treat data that breaks the format's rules.
     pub mode: ReadMode = .BestAttempt
     /// How far to look for the first MPEG or AAC frame.
     pub max_junk_bytes: u64 = DEFAULT_MAX_JUNK_BYTES

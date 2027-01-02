@@ -2,6 +2,7 @@ namespace audio_metadata
 
 priv const MUSICBRAINZ_UFID_OWNER: str = "http://musicbrainz.org"
 
+/// Convert a native ID3v2 tag into the shared tag model.
 pub fn Tag.from_id3v2(move source: audio_metadata.id3v2.Tag) -> Tag {
     let tag = Tag.new(.Id3v2)
     for frame in move source.frames { push_id3v2_frame(mut tag, move frame) }

@@ -30,20 +30,24 @@ pub struct ChannelMask {
     pub bits: u32 = 0
 }
 
+/// Build a mask from the speakers that the channels feed.
 pub fn ChannelMask.of(speakers: [Speaker]) -> ChannelMask {
     let flags: std.Flags<Speaker> = std.Flags.empty()
     for speaker in speakers { let _ = flags.insert(speaker) }
     ChannelMask { bits: flags.bits().to_u32() }
 }
 
+/// The mask for a single front-center channel.
 pub fn ChannelMask.mono() -> ChannelMask {
     ChannelMask.of([.FrontCenter])
 }
 
+/// The mask for front-left and front-right channels.
 pub fn ChannelMask.stereo() -> ChannelMask {
     ChannelMask.of([.FrontLeft, .FrontRight])
 }
 
+/// True when the mask includes this speaker.
 pub fn ChannelMask.contains(mask: ChannelMask, speaker: Speaker) -> bool {
     (mask.bits & ChannelMask.of([speaker]).bits) != 0
 }
@@ -89,6 +93,7 @@ pub fn ChannelMask.from_mp4_channels(channels: Mp4Channels) -> ChannelMask {
 /// What the audio in a file is like. `.None` means that the file does not say.
 @derive(Copy, Eq, Show)
 pub struct Properties {
+    /// How long the audio lasts.
     pub duration: std.time.Duration = std.time.Duration { ns: 0 }
     /// Kilobits per second, counting the whole file.
     pub overall_bitrate: Option<u32> = .None
@@ -98,10 +103,13 @@ pub struct Properties {
     pub sample_rate: Option<u32> = .None
     /// Bits in each sample.
     pub bit_depth: Option<u8> = .None
+    /// Number of audio channels.
     pub channels: Option<u8> = .None
+    /// Which speakers the channels feed, when known.
     pub channel_mask: Option<ChannelMask> = .None
 }
 
+/// The duration rounded down to whole milliseconds.
 pub fn Properties.duration_ms(p: Properties) -> u64 {
     std.num.max(p.duration.ns / 1_000_000, 0).to_u64()
 }

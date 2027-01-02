@@ -1,5 +1,6 @@
 namespace audio_metadata
 
+/// Convert a native Vorbis comments tag into the shared tag model.
 pub fn Tag.from_vorbis_comments(move source: audio_metadata.ogg.VorbisComments) -> Tag {
     let tag = Tag.new(.VorbisComments)
     for entry in move source.items {

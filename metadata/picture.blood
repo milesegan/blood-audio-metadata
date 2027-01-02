@@ -11,6 +11,7 @@ pub enum MimeType {
     Unknown { mime: str }
 }
 
+/// Parse a MIME type name, falling back to `.Unknown`.
 pub fn MimeType.from_str(mime_type: str) -> MimeType {
     let lower = std.text.ascii_lower_str(mime_type)
     if lower == "image/jpeg" || lower == "image/jpg" {
@@ -31,6 +32,7 @@ pub fn MimeType.from_str(mime_type: str) -> MimeType {
     .Unknown { mime: mime_type.clone() }
 }
 
+/// The MIME type name as text.
 pub fn MimeType.as_str(m: view MimeType) -> view str from { m } {
     match m {
         .Jpeg => "image/jpeg"
@@ -95,6 +97,7 @@ pub enum PictureType {
     Undefined { code: UndefinedPictureCode }
 }
 
+/// The numeric code used by ID3v2 `APIC` frames and FLAC picture blocks.
 pub fn PictureType.to_u8(pt: PictureType) -> u8 {
     match pt {
         .Other => 0
@@ -122,6 +125,7 @@ pub fn PictureType.to_u8(pt: PictureType) -> u8 {
     }
 }
 
+/// Decode a picture type code, keeping unknown codes in `.Undefined`.
 pub fn PictureType.from_u8(byte: u8) -> PictureType {
     match byte {
         0 => .Other
@@ -152,9 +156,13 @@ pub fn PictureType.from_u8(byte: u8) -> PictureType {
 /// The dimensions and colors of a picture, as FLAC and Ogg store them. Zero means unknown.
 @derive(Copy, Eq, Hash, Show)
 pub struct PictureInfo {
+    /// Image width in pixels.
     pub width: u32 = 0
+    /// Image height in pixels.
     pub height: u32 = 0
+    /// Bits per pixel, when known.
     pub color_depth: u32 = 0
+    /// Palette size for an indexed image, or zero.
     pub num_colors: u32 = 0
 }
 
@@ -271,9 +279,12 @@ pub fn PictureInfo.from_bytes(data: [u8]) -> PictureInfo fails { ReadError } {
 /// An embedded image, such as cover art.
 @derive(Eq, Hash, Show)
 pub struct Picture {
+    /// What the picture shows.
     pub picture_type: PictureType = .Other
     /// `.None` when unknown. Writing the picture then recognizes the type from its data.
     pub mime_type: Option<MimeType> = .None
+    /// Description stored with the picture, when the format supports one.
     pub description: Option<str> = .None
+    /// The encoded image bytes.
     pub data: Vec<u8> = []
 }

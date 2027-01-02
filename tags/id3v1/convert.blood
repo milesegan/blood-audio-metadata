@@ -1,5 +1,6 @@
 namespace audio_metadata
 
+/// Convert a native ID3v1 tag into the shared tag model.
 pub fn Tag.from_id3v1(move source: audio_metadata.id3v1.Tag) -> Tag {
     let tag = Tag.new(.Id3v1)
     if source.title is .Some(title) { tag.push_text(.TrackTitle, title) }

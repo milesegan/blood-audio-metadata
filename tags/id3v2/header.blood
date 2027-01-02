@@ -18,6 +18,7 @@ pub enum TextEncoding {
     UTF8
 }
 
+/// Decode a text encoding byte, returning `.None` for an unknown value.
 pub fn TextEncoding.from_u8(byte: u8) -> Option<TextEncoding> {
     match byte {
         0 => .Some(.Latin1)

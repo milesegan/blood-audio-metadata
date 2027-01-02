@@ -1,6 +1,7 @@
 namespace audio_metadata.ogg
 
 @derive(Copy, Eq, Show)
+/// Opus file audio properties.
 pub struct OpusProperties {
     pub duration: std.time.Duration = std.time.Duration { ns: 0 }
     pub overall_bitrate: u32 = 0
@@ -11,6 +12,7 @@ pub struct OpusProperties {
     pub input_sample_rate: u32 = 0
 }
 
+/// Convert native Opus properties to the shared model.
 pub fn OpusProperties.to_properties(p: OpusProperties) -> audio_metadata.Properties {
     audio_metadata.Properties {
         duration: p.duration,
@@ -24,6 +26,7 @@ pub fn OpusProperties.to_properties(p: OpusProperties) -> audio_metadata.Propert
 }
 
 @derive(Eq, Show)
+/// A parsed Ogg Opus file.
 pub struct OpusFile {
     pub vorbis_comments_tag: Option<VorbisComments> = .None
     pub properties: OpusProperties = OpusProperties {}

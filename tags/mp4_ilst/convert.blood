@@ -1,5 +1,6 @@
 namespace audio_metadata
 
+/// Convert a native MP4 ilst tag into the shared tag model.
 pub fn Tag.from_ilst(move source: audio_metadata.mp4.Ilst) -> Tag {
     let tag = Tag.new(.Mp4Ilst)
     for atom in move source.atoms {

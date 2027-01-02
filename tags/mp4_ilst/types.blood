@@ -31,6 +31,7 @@ pub enum DataType {
     Other { code: u32 }
 }
 
+/// Decode an ilst data type code, keeping unknown codes in `.Other`.
 pub fn DataType.from_u32(v: u32) -> DataType {
     match v {
         0 => .Reserved
@@ -68,6 +69,7 @@ pub enum AdvisoryRating {
     Clean
 }
 
+/// Decode an `rtng` advisory value, returning `.None` for an unknown value.
 pub fn AdvisoryRating.from_u8(v: u8) -> Option<AdvisoryRating> {
     match v {
         0 => .Some(.Inoffensive)
@@ -77,6 +79,7 @@ pub fn AdvisoryRating.from_u8(v: u8) -> Option<AdvisoryRating> {
     }
 }
 
+/// The stored `rtng` value for this advisory rating.
 pub fn AdvisoryRating.to_u8(r: AdvisoryRating) -> u8 {
     match r {
         .Inoffensive => 0
@@ -112,6 +115,7 @@ pub struct Ilst {
     pub atoms: Vec<Atom> = []
 }
 
+/// True when the ilst tag contains an atom with this four-character identifier.
 pub fn Ilst.contains_fourcc(t: Ilst, fourcc: [u8; 4]) -> bool {
     let target = AtomIdent.Fourcc { bytes: fourcc }
     for i in 0..t.atoms.len() {

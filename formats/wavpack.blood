@@ -38,6 +38,7 @@ pub struct Properties {
     pub lossless: bool = false
 }
 
+/// Convert native WavPack properties to the shared model.
 pub fn Properties.to_properties(p: Properties) -> audio_metadata.Properties {
     let cm: Option<audio_metadata.ChannelMask> = if p.channel_mask.bits == 0 {
         .None

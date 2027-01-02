@@ -29,6 +29,7 @@ pub struct Tag {
     pub genre: Option<GenreIndex> = .None
 }
 
+/// The genre name for the stored genre index.
 pub fn Tag.genre_name(t: Tag) -> Option<str> {
     .Some(genre_name(t.genre?))
 }

@@ -51,6 +51,7 @@ pub struct Properties {
     pub emphasis: Option<Emphasis> = .None
 }
 
+/// Convert native MPEG properties to the shared model.
 pub fn Properties.to_properties(p: Properties) -> audio_metadata.Properties {
     if p.channels == 0 { return audio_metadata.Properties {} }
     let channel_mask: Option<audio_metadata.ChannelMask> = match p.channel_mode {

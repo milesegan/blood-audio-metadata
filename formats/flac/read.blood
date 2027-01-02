@@ -19,6 +19,7 @@ pub struct Properties {
     pub md5_signature: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 }
 
+/// Convert native FLAC properties to the shared model.
 pub fn Properties.to_properties(p: Properties) -> audio_metadata.Properties {
     audio_metadata.Properties {
         duration: p.duration,

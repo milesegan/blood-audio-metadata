@@ -9,7 +9,9 @@ pub struct Tag {
     priv tag_type: TagType
     priv items: Vec<Item> = []
     priv native: Vec<Native> = []
+    /// Embedded pictures, in file order.
     pub pictures: Vec<Picture> = []
+    /// Listener ratings, in file order.
     pub ratings: Vec<Rating> = []
 }
 
@@ -28,10 +30,12 @@ priv enum Native {
     Vendor { text: str }
 }
 
+/// Create an empty tag of the given type.
 pub fn Tag.new(tag_type: TagType) -> Tag {
     Tag { tag_type }
 }
 
+/// The type of tag this value represents.
 pub fn Tag.tag_type(t: Tag) -> TagType {
     t.tag_type
 }
@@ -108,6 +112,7 @@ pub fn Tag.remove(mut t: Tag, key: Key) {
     t.items.retain { item => !same_key(item.key, resolved) }
 }
 
+/// True when at least one item uses this key.
 pub fn Tag.contains(t: Tag, key: Key) -> bool {
     t.get_view(key).is_some()
 }
@@ -162,38 +167,47 @@ pub fn Tag.texts(t: Tag, key: Key) -> Vec<str> {
     out
 }
 
+/// Borrow the first track title value.
 pub fn Tag.title(t: view Tag) -> Option<view str> from { t } {
     text_at(t, find_text(t, .TrackTitle))
 }
 
+/// Borrow the first track artist value.
 pub fn Tag.artist(t: view Tag) -> Option<view str> from { t } {
     text_at(t, find_text(t, .TrackArtist))
 }
 
+/// Borrow the first album title value.
 pub fn Tag.album(t: view Tag) -> Option<view str> from { t } {
     text_at(t, find_text(t, .AlbumTitle))
 }
 
+/// Borrow the first genre value.
 pub fn Tag.genre(t: view Tag) -> Option<view str> from { t } {
     text_at(t, find_text(t, .Genre))
 }
 
+/// Borrow the first comment value.
 pub fn Tag.comment(t: view Tag) -> Option<view str> from { t } {
     text_at(t, find_text(t, .Comment))
 }
 
+/// Parse the track number, preserving a stored zero.
 pub fn Tag.track(t: Tag) -> Option<u32> {
     audio_metadata.internal.parse_u32_opt(t.text(.TrackNumber)?)
 }
 
+/// Parse the total track count, preserving a stored zero.
 pub fn Tag.track_total(t: Tag) -> Option<u32> {
     audio_metadata.internal.parse_u32_opt(t.text(.TrackTotal)?)
 }
 
+/// Parse the disc number, preserving a stored zero.
 pub fn Tag.disc(t: Tag) -> Option<u32> {
     audio_metadata.internal.parse_u32_opt(t.text(.DiscNumber)?)
 }
 
+/// Parse the total disc count, preserving a stored zero.
 pub fn Tag.disc_total(t: Tag) -> Option<u32> {
     audio_metadata.internal.parse_u32_opt(t.text(.DiscTotal)?)
 }
@@ -214,38 +228,47 @@ pub fn Tag.year(t: Tag) -> Option<Year> {
     .Some(t.date()?.year)
 }
 
+/// Replace the track title values with one value.
 pub fn Tag.set_title(mut t: Tag, value: str) {
     t.set_text(.TrackTitle, value)
 }
 
+/// Replace the track artist values with one value.
 pub fn Tag.set_artist(mut t: Tag, value: str) {
     t.set_text(.TrackArtist, value)
 }
 
+/// Replace the album title values with one value.
 pub fn Tag.set_album(mut t: Tag, value: str) {
     t.set_text(.AlbumTitle, value)
 }
 
+/// Replace the genre values with one value.
 pub fn Tag.set_genre(mut t: Tag, value: str) {
     t.set_text(.Genre, value)
 }
 
+/// Replace the comment values with one value.
 pub fn Tag.set_comment(mut t: Tag, value: str) {
     t.set_text(.Comment, value)
 }
 
+/// Replace the track number with a positive value.
 pub fn Tag.set_track(mut t: Tag, value: std.NonZeroU32) {
     t.set_text(.TrackNumber, std.text.show<u32>(value))
 }
 
+/// Replace the total track count with a positive value.
 pub fn Tag.set_track_total(mut t: Tag, value: std.NonZeroU32) {
     t.set_text(.TrackTotal, std.text.show<u32>(value))
 }
 
+/// Replace the disc number with a positive value.
 pub fn Tag.set_disc(mut t: Tag, value: std.NonZeroU32) {
     t.set_text(.DiscNumber, std.text.show<u32>(value))
 }
 
+/// Replace the total disc count with a positive value.
 pub fn Tag.set_disc_total(mut t: Tag, value: std.NonZeroU32) {
     t.set_text(.DiscTotal, std.text.show<u32>(value))
 }

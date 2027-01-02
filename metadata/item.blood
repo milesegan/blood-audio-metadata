@@ -9,6 +9,7 @@ pub enum Value {
     Binary { value: Vec<u8> }
 }
 
+/// Borrow the text value, or `.None` for a locator or binary value.
 pub fn Value.text(v: view Value) -> Option<view str> from { v } {
     match v {
         .Text { value } => .Some(value)
@@ -16,6 +17,7 @@ pub fn Value.text(v: view Value) -> Option<view str> from { v } {
     }
 }
 
+/// Borrow the URL or reference, or `.None` for a text or binary value.
 pub fn Value.locator(v: view Value) -> Option<view str> from { v } {
     match v {
         .Locator { value } => .Some(value)
@@ -23,6 +25,7 @@ pub fn Value.locator(v: view Value) -> Option<view str> from { v } {
     }
 }
 
+/// Borrow the binary payload, or `.None` for a text or locator value.
 pub fn Value.binary(v: view Value) -> Option<[u8]> from { v } {
     match v {
         .Binary { value } => .Some(value.view_of())
@@ -38,6 +41,7 @@ pub fn Value.to_bytes(v: Value) -> Vec<u8> {
     }
 }
 
+/// True when the text, locator or binary payload is empty.
 pub fn Value.is_empty(v: Value) -> bool {
     match v {
         .Text { value } | .Locator { value } => value.is_empty()
@@ -51,7 +55,9 @@ pub const UNKNOWN_LANGUAGE: [u8; 3] = ['X', 'X', 'X']
 /// One keyed value in a tag.
 @derive(Eq, Hash, Show)
 pub struct Item {
+    /// The shared field key.
     pub key: Key
+    /// The stored value.
     pub value: Value
     /// ISO 639-2 code. Only ID3v2 comments and lyrics store it.
     pub language: [u8; 3] = UNKNOWN_LANGUAGE
@@ -59,14 +65,17 @@ pub struct Item {
     pub description: str = ""
 }
 
+/// Create a text item for `key`.
 pub fn Item.text(key: Key, value: str) -> Item {
     Item { key: key.clone(), value: .Text { value: value.clone() } }
 }
 
+/// Create a locator item holding a URL or other reference.
 pub fn Item.locator(key: Key, url: str) -> Item {
     Item { key: key.clone(), value: .Locator { value: url.clone() } }
 }
 
+/// Create a binary item for `key`.
 pub fn Item.binary(key: Key, move data: Vec<u8>) -> Item {
     Item { key: key.clone(), value: .Binary { value: data } }
 }

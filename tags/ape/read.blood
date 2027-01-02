@@ -29,6 +29,7 @@ pub struct Tag {
     pub items: Vec<Item> = []
 }
 
+/// Insert an item, replacing an existing key that differs only in letter case.
 pub fn Tag.insert(mut t: Tag, move item: Item) {
     for i in 0..t.items.len() {
         if std.text.eq_ignore_ascii_case(t.items[i].key, item.key) {

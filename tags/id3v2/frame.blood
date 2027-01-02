@@ -13,6 +13,7 @@ pub struct FrameFlags {
     pub data_length_indicator: Option<u32> = .None
 }
 
+/// Decode the raw 16-bit flags of an ID3v2.4 frame.
 pub fn FrameFlags.parse_id3v24(flags: u16) -> FrameFlags {
     FrameFlags {
         tag_alter_preservation: (flags & 0x4000) == 0x4000,
@@ -26,6 +27,7 @@ pub fn FrameFlags.parse_id3v24(flags: u16) -> FrameFlags {
     }
 }
 
+/// Decode the raw 16-bit flags of an ID3v2.3 frame.
 pub fn FrameFlags.parse_id3v23(flags: u16) -> FrameFlags {
     FrameFlags {
         tag_alter_preservation: (flags & 0x8000) == 0x8000,
@@ -48,12 +50,14 @@ pub enum FrameId {
     Outdated { id: str }
 }
 
+/// The frame identifier text, three or four characters long.
 pub fn FrameId.as_str(fid: view FrameId) -> view str from { fid } {
     match fid {
         .Valid { id } | .Outdated { id } => id
     }
 }
 
+/// Validate and classify a frame identifier, failing on invalid characters or lengths.
 pub fn FrameId.parse(id_str: str) -> FrameId fails { audio_metadata.ReadError } {
     for i in 0..id_str.len() {
         let b = id_str.byte(i)
@@ -178,6 +182,7 @@ pub enum Frame {
     Binary { id: FrameId, flags: FrameFlags, data: Vec<u8> }
 }
 
+/// The four-character frame identifier for this frame.
 pub fn Frame.id_str(f: view Frame) -> view str from { f } {
     match f {
         .Text { id, .. } => id.as_str()
@@ -196,6 +201,7 @@ pub fn Frame.id_str(f: view Frame) -> view str from { f } {
     }
 }
 
+/// True when the frame carries no payload, such as empty text or a zero-length picture.
 pub fn Frame.is_empty_content(f: Frame) -> bool {
     match f {
         .Text { value, .. } => value.is_empty()
@@ -268,6 +274,7 @@ pub struct Tag {
     pub frames: Vec<Frame> = []
 }
 
+/// Copy the first text value of the frame with this identifier.
 pub fn Tag.get_text(t: Tag, id: str) -> Option<str> {
     for i in 0..t.frames.len() {
         if t.frames[i] is .Text { id: fid, value, .. } && fid.as_str() == id {
@@ -294,6 +301,7 @@ pub struct TagMerger {
     tag: Option<Tag> = .None
 }
 
+/// Merge another parsed ID3v2 tag into this one, keeping one frame per key.
 pub fn TagMerger.merge(mut merger: TagMerger, move other: Tag) {
     if std.mem.take(mut merger.tag) is .Some(existing) {
         merger.index.append(mut existing, move other)
@@ -303,10 +311,12 @@ pub fn TagMerger.merge(mut merger: TagMerger, move other: Tag) {
     }
 }
 
+/// Return the merged tag, or `.None` if nothing was merged.
 pub fn TagMerger.finish(move merger: TagMerger) -> Option<Tag> {
     merger.tag
 }
 
+/// Remove and return the first frame with this identifier.
 pub fn Tag.remove_by_id(mut t: Tag, id: str) -> Option<Frame> {
     let found: Option<u64> = .None
     for i in 0..t.frames.len() {

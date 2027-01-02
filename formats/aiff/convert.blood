@@ -1,5 +1,6 @@
 namespace audio_metadata
 
+/// Convert AIFF text chunks into a shared tag.
 pub fn Tag.from_aiff_text(move source: audio_metadata.aiff.TextChunks) -> Tag {
     let tag = Tag.new(.AiffText)
     if source.name is .Some(name) { tag.push_text(.TrackTitle, name) }

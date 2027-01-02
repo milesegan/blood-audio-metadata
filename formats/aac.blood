@@ -14,6 +14,7 @@ pub enum AudioObjectType {
     Other { code: u8 }
 }
 
+/// Decode an MPEG-4 Audio Object Type code, keeping unknown codecs in `.Other`.
 pub fn AudioObjectType.from_u8(v: u8) -> AudioObjectType {
     match v {
         1 => .AacMain
@@ -63,6 +64,7 @@ pub struct Properties {
     pub original: bool = false
 }
 
+/// Convert native AAC properties to the shared model.
 pub fn Properties.to_properties(p: Properties) -> audio_metadata.Properties {
     audio_metadata.Properties {
         duration: p.duration,

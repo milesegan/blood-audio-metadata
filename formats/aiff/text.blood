@@ -20,6 +20,7 @@ pub struct TextChunks {
     pub comments: Vec<Comment> = []
 }
 
+/// True when no text chunk holds a value.
 pub fn TextChunks.is_empty(a: TextChunks) -> bool {
     a.name.is_none()
         && a.author.is_none()

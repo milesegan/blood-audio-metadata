@@ -9,6 +9,7 @@ pub enum AtomIdent {
     Freeform { mean: str, name: str }
 }
 
+/// The shared-model field name for this atom identifier.
 pub fn AtomIdent.to_key_str(ident: AtomIdent) -> str {
     match ident {
         .Fourcc { bytes } => audio_metadata.internal.latin1_decode(bytes)
@@ -25,10 +26,12 @@ pub struct AtomInfo {
     pub ident: AtomIdent
 }
 
+/// Size of the atom header in bytes, including any extended length field.
 pub fn AtomInfo.header_size(info: AtomInfo) -> u64 ensures { size => size == 8 || size == 16 } {
     if info.extended { 16 } else { 8 }
 }
 
+/// The byte offset immediately after the atom.
 pub fn AtomInfo.end(info: AtomInfo) -> u64 {
     info.start + info.len
 }

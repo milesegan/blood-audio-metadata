@@ -1,6 +1,7 @@
 namespace audio_metadata.ogg
 
 @derive(Copy, Eq, Show)
+/// Speex file audio properties.
 pub struct SpeexProperties {
     pub duration: std.time.Duration = std.time.Duration { ns: 0 }
     pub version: u32 = 0
@@ -13,6 +14,7 @@ pub struct SpeexProperties {
     pub nominal_bitrate: i32 = 0
 }
 
+/// Convert native Speex properties to the shared model.
 pub fn SpeexProperties.to_properties(p: SpeexProperties) -> audio_metadata.Properties {
     audio_metadata.Properties {
         duration: p.duration,
@@ -26,6 +28,7 @@ pub fn SpeexProperties.to_properties(p: SpeexProperties) -> audio_metadata.Prope
 }
 
 @derive(Eq, Show)
+/// A parsed Ogg Speex file.
 pub struct SpeexFile {
     pub vorbis_comments_tag: Option<VorbisComments> = .None
     pub properties: SpeexProperties = SpeexProperties {}

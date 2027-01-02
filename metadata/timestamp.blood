@@ -38,6 +38,7 @@ pub struct Timestamp {
     priv second: Option<u8> = .None
 }
 
+/// Create a timestamp with only the year known.
 pub fn Timestamp.from_year(year: Year) -> Timestamp {
     Timestamp { year }
 }
@@ -63,26 +64,32 @@ pub fn Timestamp.from_date_time(
     Timestamp { hour: .Some(hour), minute: .Some(minute), second: .Some(second), ..date }
 }
 
+/// The calendar year.
 pub fn Timestamp.year(ts: Timestamp) -> Year {
     ts.year
 }
 
+/// The month, or `.None` when unknown.
 pub fn Timestamp.month(ts: Timestamp) -> Option<u8> {
     ts.month
 }
 
+/// The day, or `.None` when unknown.
 pub fn Timestamp.day(ts: Timestamp) -> Option<u8> {
     ts.day
 }
 
+/// The hour, or `.None` when unknown.
 pub fn Timestamp.hour(ts: Timestamp) -> Option<u8> {
     ts.hour
 }
 
+/// The minute, or `.None` when unknown.
 pub fn Timestamp.minute(ts: Timestamp) -> Option<u8> {
     ts.minute
 }
 
+/// The second, or `.None` when unknown.
 pub fn Timestamp.second(ts: Timestamp) -> Option<u8> {
     ts.second
 }
@@ -93,6 +100,7 @@ pub fn Timestamp.to_date(ts: Timestamp) -> Option<std.time.Date> {
     date
 }
 
+/// Format the timestamp as ISO 8601 text.
 pub fn Timestamp.to_str(ts: Timestamp) -> str {
     std.text.show(ts)
 }

@@ -8,10 +8,12 @@ pub enum TagSupport {
     ReadWrite
 }
 
+/// True when the format can contain this tag type, whether or not it can write it.
 pub fn TagSupport.is_readable(s: TagSupport) -> bool {
     s is .ReadOnly | .ReadWrite
 }
 
+/// True when this package can write this tag type in the format.
 pub fn TagSupport.is_writable(s: TagSupport) -> bool {
     s is .ReadWrite
 }

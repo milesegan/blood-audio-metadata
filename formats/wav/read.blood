@@ -25,6 +25,7 @@ pub struct Properties {
     pub channel_mask: Option<audio_metadata.ChannelMask> = .None
 }
 
+/// Convert native WAV properties to the shared model.
 pub fn Properties.to_properties(p: Properties) -> audio_metadata.Properties {
     audio_metadata.Properties {
         duration: p.duration,

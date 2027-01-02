@@ -12,6 +12,7 @@ pub struct Properties {
     pub channels: u8 = 0
 }
 
+/// Convert native APE properties to the shared model.
 pub fn Properties.to_properties(p: Properties) -> audio_metadata.Properties {
     audio_metadata.Properties {
         duration: p.duration,

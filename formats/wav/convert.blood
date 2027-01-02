@@ -1,5 +1,6 @@
 namespace audio_metadata
 
+/// Convert RIFF INFO items into a shared tag.
 pub fn Tag.from_riff_info(move source: audio_metadata.wav.RiffInfoList) -> Tag {
     let tag = Tag.new(.RiffInfo)
     for entry in source.items {

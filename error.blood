@@ -3,20 +3,28 @@ namespace audio_metadata
 /// The input could not be recognized or decoded.
 @derive(Eq, Show)
 pub enum ReadError {
+    /// The data has no recognized audio format signature.
     UnknownFormat
+    /// The container or metadata structure is invalid.
     Malformed { message: str }
+    /// Encoded text could not be decoded.
     InvalidText { message: str }
+    /// A date or time could not be decoded.
     InvalidTimestamp { message: str }
+    /// An embedded image could not be read as a supported picture.
     InvalidPicture
 }
 
 /// The requested change cannot be stored.
 @derive(Eq, Show)
 pub enum WriteError {
+    /// The format cannot store that tag type.
     UnsupportedTag { file_type: FileType, tag_type: TagType }
+    /// The tag type cannot store one of the requested values.
     UnsupportedContent { message: str }
     /// A value exceeds the capacity of the on-disk field.
     ValueTooLarge
+    /// The target path is not a regular file.
     NotRegularFile { path: str }
 }
 
@@ -24,6 +32,8 @@ pub enum WriteError {
 /// is the smallest size known to exceed the limit.
 @derive(Copy, Eq, Show)
 pub struct LimitExceeded {
+    /// The requested size in bytes; a lower bound for streaming decoders.
     pub requested: u64
+    /// The configured limit in bytes.
     pub limit: u64
 }

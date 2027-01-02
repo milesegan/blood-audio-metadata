@@ -1,5 +1,6 @@
 namespace audio_metadata
 
+/// Convert a native APE tag into the shared tag model.
 pub fn Tag.from_ape(move source: audio_metadata.ape.Tag) -> Tag {
     let tag = Tag.new(.Ape)
     for item in move source.items {

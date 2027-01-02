@@ -3,7 +3,9 @@ namespace audio_metadata
 /// How a reader recovered from damaged metadata.
 @derive(Eq, Show)
 pub enum Diagnostic {
+    /// A field was discarded after a decoding error.
     Skipped { context: str, reason: ReadError }
+    /// A field was decoded using a fallback after an error.
     Recovered { context: str, reason: ReadError }
 }
 

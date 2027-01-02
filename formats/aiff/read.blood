@@ -11,6 +11,7 @@ pub struct Properties {
     pub channels: u16 = 0
 }
 
+/// Convert native AIFF properties to the shared model.
 pub fn Properties.to_properties(p: Properties) -> audio_metadata.Properties {
     let bd = if p.sample_size > 255 { 255 } else { p.sample_size.to_u8() }
     let ch = if p.channels > 255 { 255 } else { p.channels.to_u8() }

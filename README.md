@@ -83,6 +83,37 @@ let file = audio_metadata.read_file("track.mp3", pictures: false, mode: .Strict)
 
 The format comes from the file's contents. The path functions use the extension when the contents have no signature. If you already know the format, call `read_as(data, file_type)`. To identify a format without reading the file, call `detect(data)`.
 
+```blood
+if audio_metadata.detect(data) is .Some(file_type) {
+    let support = file_type.tag_support(.Id3v2)
+    if support.is_writable() {
+        // The format can store ID3v2 tags.
+    }
+}
+```
+
+`FileType.from_path(path)` and `FileType.from_ext(ext)` identify a format from a name, and `FileType.primary_tag_type()` gives the tag type most software uses for that format.
+
+A file can contain more than one tag. `file.tags` lists them in file order with at most one of each type; `file.tag(tag_type)` returns a specific tag, `file.has_tag(tag_type)` checks for one, and `primary_tag()` returns the type most software uses for the format.
+
+```blood
+if file.tag(.Id3v1) is .Some(legacy) {
+    let legacy_title = legacy.title()
+}
+```
+
+`ReadOptions` controls what is decoded and how strictly. Pass individual fields as labels:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `properties` | `true` | Read audio properties |
+| `tags` | `true` | Read metadata tags |
+| `pictures` | `true` | Read embedded pictures as part of the tags |
+| `mode` | `.BestAttempt` | `.Strict` fails on any damage; `.BestAttempt` skips unreadable fields; `.Relaxed` recovers whenever the rest stays readable |
+| `max_junk_bytes` | `1024` | How far to look for the first MPEG or AAC frame |
+| `max_allocation_size` | `16_777_216` | Largest single field in bytes; `0` disables the configured limit |
+| `implicit_conversions` | `true` | Translate older fields such as ID3v2.3 dates and numeric genres |
+
 `read_file` maps the file, so it loads only the parts that it needs. Some formats need a scan of the stream for the duration, which loads the whole file for raw AAC. The path must name a regular file or a symlink to one.
 
 Nothing may write to the file during the call. On Linux, shortening it can crash the process, and Blood cannot catch that. Replacing the file by renaming another over it is safe. If something could write to the file, such as a download, read the bytes yourself. `read` does not know the extension, so use `read_as` for contents without a signature:
@@ -90,6 +121,28 @@ Nothing may write to the file during the call. On Linux, shortening it can crash
 ```blood
 let file = audio_metadata.read(std.sys.Fs.read("song.flac")?)?
 ```
+
+### Audio properties
+
+`Properties` holds `duration`, `overall_bitrate`, `audio_bitrate`, `sample_rate`, `bit_depth`, `channels`, and `channel_mask`. Every field except `duration` is an `Option`, because a file may not state it; `Properties.duration_ms()` returns the duration in milliseconds.
+
+`ChannelMask` describes which speakers the channels feed. Build one with `ChannelMask.of(speakers)`, `ChannelMask.mono()`, or `ChannelMask.stereo()`, test it with `contains(mask, speaker)`, or convert an Opus channel count with `ChannelMask.from_opus_channels(count)` and an MPEG-4 channel configuration with `ChannelMask.from_mp4_channels(code)`. The `Speaker` enum names the speaker positions.
+
+### Pictures and ratings
+
+Pictures live in `tag.pictures` and ratings in `tag.ratings`:
+
+```blood
+let picture = audio_metadata.Picture {
+    picture_type: .CoverFront,
+    mime_type: .Some(.Png),
+    description: .Some("Cover"),
+    data: png_bytes.to_vec()
+}
+tag.pictures.push(picture)
+```
+
+`Picture.mime_type` may be `.None`; writing then detects the type from the data with `MimeType.detect(data)`. `PictureInfo.from_bytes(data)` reads the dimensions and color details of a PNG or JPEG image for formats that store them. `MimeType.from_str` and `MimeType.ext` convert between MIME type names and usual extensions.
 
 ### Editing
 
@@ -109,7 +162,7 @@ audio_metadata.edit_file_as("song.mp3", .Id3v1) { tag =>
 
 `edit` and `edit_file` change the file type's primary tag, or create it. The `_as` forms choose another tag type. An edit keeps the fields that you do not touch, including private ID3v2 frames and unknown MP4 atoms, within the [limits of the writers](#limits). To make sure of that, it reads the tag in `.Strict` mode, so a damaged file that `read` accepts can fail to edit.
 
-A failure in the callback reaches the caller. When anything fails, or the callback changes nothing, the file stays as it was. Otherwise the whole file is replaced atomically. The new contents are flushed to the disk first, so a power cut leaves either the old file or the new one. Editing and writing hold both the old and the new file in memory. Symlinks are refused, and other hard links keep the old contents. The new file keeps the permissions, but not the creation date or extended attributes such as Finder tags.
+A failure in the callback reaches the caller. When anything fails, or the callback changes nothing, the file stays as it was. Otherwise the whole file is replaced atomically. The new contents are flushed to the disk first, so a power cut leaves the destination as either the old file or the new one; a temporary file beside it may remain. Editing and writing hold both the old and the new file in memory. Symlinks are refused, and other hard links keep the old contents. The new file keeps the permissions, but not the creation date or extended attributes such as Finder tags.
 
 `set_text` replaces every value of a key, and `push_text` adds one.
 
@@ -121,7 +174,7 @@ The getters return `Option<u32>` and preserve stored zeros. Use `tag.remove(.Tra
 
 `.Custom` names a field that has no shared key. It works for ID3v2 `TXXX` frames, Vorbis comments, APE items, RIFF INFO IDs and iTunes freeform atoms. A freeform atom from another vendor is named `----:vendor:name`. Letter case is ignored. A name that does have a shared key becomes that key, so `.Custom { name: "TITLE" }` in a Vorbis comment is the same as `.TrackTitle`.
 
-### Dates and ratings
+### Dates, ratings, and play counts
 
 These types cannot hold invalid values, so setting them cannot fail:
 
@@ -134,7 +187,7 @@ tag.ratings.push(audio_metadata.Rating { email: .Some("me@example.org"), stars: 
 
 `tag.date()` takes a zero month or day as unknown, so `1998-00-00` is the year 1998.
 
-Only ID3v2 stores play counts. WAV and MP4 store the stars but not who gave them. ID3v1, APE and AIFF text tags cannot hold ratings, so writing one fails.
+Only ID3v2 stores play counts. Vorbis comments store ratings and the email when given as `RATING:<email>`. WAV and MP4 store the stars but not who gave them. ID3v1, APE and AIFF text tags cannot hold ratings, so writing one fails.
 
 ### Replacing a whole tag
 
@@ -221,7 +274,7 @@ Start with the `audio_metadata` namespace for reading files, editing tags, and s
 | `metadata/` | Generic tags, items, field mappings, pictures, timestamps, and ratings |
 | `formats/` | Container readers, audio properties, conversions to the shared types, and file rewriting. WAV and AIFF share chunk handling in `chunks.blood`. Formats with leading or trailing tags share `stream.blood`. |
 | `tags/` | Readers, conversions and encoders for ID3v1, ID3v2, APE, MP4 ilst, and Vorbis comments |
-| `internal/` | Byte cursors, text decoding, arithmetic, and Lyrics3 detection |
+| `internal/` | Byte cursors, text decoding, arithmetic, Lyrics3 detection, and recovery reporting |
 | `tests/` | Per-format reading, writing, and regression tests, shared fixture helpers, and cross-format tests. `lossless_tests.blood` checks that edits keep other fields. |
 
 For example, `tags/mp4_ilst/write.blood` encodes the metadata. `formats/mp4/write.blood` puts it into the file and adjusts audio chunk offsets. Both use private functions in `audio_metadata` so the public writer can call them without exposing encoding helpers.
@@ -230,7 +283,9 @@ For example, `tags/mp4_ilst/write.blood` encodes the metadata. `formats/mp4/writ
 
 Run `make check` from the package root (requires Blood and Python 3). This is the default verification command. It runs the compiler checks, lint with naming checks enabled, and the test suite with both guard orientations. Any compiler or lint warning fails the command. GitHub Actions runs it on Linux (x86_64 and arm64) for every push and pull request.
 
-Blood 0.0.30 runs lint separately from `blood check`. Use `make check` for the complete warning policy. The path functions need `std.sys.Fs` from the caller. Nothing else touches the host.
+The package pins Blood `0.0.30` in `package.blood`. Blood 0.0.30 runs lint separately from `blood check`; use `make check` for the complete warning policy. The path functions need `std.sys.Fs` from the caller. Nothing else touches the host.
+
+The test suite includes seeded property and differential tests, `verify` model checks for edits, cursor parsing and save recovery, and the `std.sim.sim_fs_cut_sweep` crash-cut test in `tests/save_tests.blood`, which cuts every filesystem edge and power-loss seed of a save and checks that the destination is always the old or new file. Run `make campaign` to repeat the `@tag("campaign")` tests in release mode over an extended seed range; override it with `SEEDS=START:COUNT`. After changing the public API, run `blood lint --dead`.
 
 Run `blood bench` to measure detection, properties-only and full reads, large ID3v2 tags, cover art, identity and single-field edits, and MP4 chunk offset updates. The benchmarks build synthetic inputs before timing starts. The regular test suite checks allocation and copy budgets independently of timing.
 

@@ -187,12 +187,15 @@ priv fn file_type_at_start(buf: [u8]) -> Option<FileType> {
 /// What was read from an audio file.
 @derive(Eq, Show)
 pub struct AudioFile {
+    /// The detected container format.
     pub file_type: FileType
+    /// Audio properties from the file.
     pub properties: Properties = Properties {}
     /// In file order, with at most one tag of each type.
     pub tags: Vec<Tag> = []
 }
 
+/// Borrow the tag of this type, if the file contains one.
 pub fn AudioFile.tag(f: view AudioFile, tag_type: TagType) -> Option<view Tag> from { f } {
     for i in 0..f.tags.len() {
         if f.tags[i].tag_type == tag_type { return f.tags.get_view(i) }
@@ -200,6 +203,7 @@ pub fn AudioFile.tag(f: view AudioFile, tag_type: TagType) -> Option<view Tag> f
     .None
 }
 
+/// True when the file contains a tag of this type.
 pub fn AudioFile.has_tag(f: AudioFile, tag_type: TagType) -> bool {
     f.tag(tag_type).is_some()
 }

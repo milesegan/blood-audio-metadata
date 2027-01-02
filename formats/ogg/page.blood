@@ -12,6 +12,7 @@ pub struct PageHeader {
     pub segments: Vec<u8>
 }
 
+/// Total payload bytes named by the page's segment table.
 pub fn PageHeader.content_size(h: PageHeader) -> u64 {
     let sum: u64 = 0
     for i in 0..h.segments.len() {
