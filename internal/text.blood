@@ -247,51 +247,6 @@ pub fn decode_text(mut c: Cursor, data: [u8], options: TextDecodeOptions) -> Dec
     DecodeTextResult { content, bytes_read, bom }
 }
 
-/// ASCII lowercase conversion.
-pub fn ascii_to_lower(s: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(s.len())
-    for i in 0..s.len() {
-        let b = s.byte(i)
-        if b >= 'A' && b <= 'Z' {
-            out.push_byte(b + 32)
-        } else {
-            out.push_byte(b)
-        }
-    }
-    out.to_str() ?? ""
-}
-
-/// ASCII uppercase conversion.
-pub fn ascii_to_upper(s: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(s.len())
-    for i in 0..s.len() {
-        let b = s.byte(i)
-        if b >= 'a' && b <= 'z' {
-            out.push_byte(b - 32)
-        } else {
-            out.push_byte(b)
-        }
-    }
-    out.to_str() ?? ""
-}
-
-/// Case-insensitive ASCII equality for two strings.
-pub fn eq_ignore_ascii_case(a: str, b: str) -> bool {
-    if a.len() != b.len() {
-        return false
-    }
-    for i in 0..a.len() {
-        let ca = a.byte(i)
-        let cb = b.byte(i)
-        let la = if ca >= 'A' && ca <= 'Z' { ca + 32 } else { ca }
-        let lb = if cb >= 'A' && cb <= 'Z' { cb + 32 } else { cb }
-        if la != lb {
-            return false
-        }
-    }
-    true
-}
-
 /// Containers store zero for a number that is not known.
 pub fn known_u32(n: u32) -> Option<u32> {
     if n == 0 { .None } else { .Some(n) }
@@ -324,14 +279,4 @@ pub fn format_zero_padded(val: u64, width: u64) -> str {
     }
     out.push_str(s)
     out.to_str() ?? ""
-}
-
-/// Check if an ASCII byte is a decimal digit.
-pub fn is_ascii_digit(b: u8) -> bool {
-    b >= '0' && b <= '9'
-}
-
-/// Check if an ASCII byte is whitespace.
-pub fn is_ascii_whitespace(b: u8) -> bool {
-    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 0x0C
 }

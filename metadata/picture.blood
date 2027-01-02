@@ -12,7 +12,7 @@ pub enum MimeType {
 }
 
 pub fn MimeType.from_str(mime_type: str) -> MimeType {
-    let lower = audio_metadata.internal.ascii_to_lower(mime_type)
+    let lower = std.text.ascii_lower_str(mime_type)
     if lower == "image/jpeg" || lower == "image/jpg" {
         return .Jpeg
     }

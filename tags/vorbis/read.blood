@@ -10,7 +10,7 @@ pub struct VorbisComments {
 
 priv fn set_vc_single(mut vc: VorbisComments, key: str, value: str) {
     for i in 0..vc.items.len() {
-        if audio_metadata.internal.eq_ignore_ascii_case(vc.items[i].0, key) {
+        if std.text.eq_ignore_ascii_case(vc.items[i].0, key) {
             let _ = std.mem.replace(mut vc.items[i], (key.clone(), value.clone()))
             return
         }
@@ -176,13 +176,13 @@ pub fn read_vorbis_comments(
             match val_res {
                 .Ok(val_str) => {
                     if options.implicit_conversions {
-                        if audio_metadata.internal.eq_ignore_ascii_case(key_str, "TRACKTOTAL")
-                            || audio_metadata.internal.eq_ignore_ascii_case(key_str, "TOTALTRACKS") {
+                        if std.text.eq_ignore_ascii_case(key_str, "TRACKTOTAL")
+                            || std.text.eq_ignore_ascii_case(key_str, "TOTALTRACKS") {
                             set_vc_single(mut tag, "TRACKTOTAL", val_str)
                             continue
                         }
-                        if audio_metadata.internal.eq_ignore_ascii_case(key_str, "DISCTOTAL")
-                            || audio_metadata.internal.eq_ignore_ascii_case(key_str, "TOTALDISCS") {
+                        if std.text.eq_ignore_ascii_case(key_str, "DISCTOTAL")
+                            || std.text.eq_ignore_ascii_case(key_str, "TOTALDISCS") {
                             set_vc_single(mut tag, "DISCTOTAL", val_str)
                             continue
                         }

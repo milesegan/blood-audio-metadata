@@ -63,7 +63,7 @@ priv fn frame_items(t: Tag) -> Vec<Item> fails { WriteError } {
             continue
         }
         let id = if item.key is .Custom { name } {
-            Key.Custom { name: audio_metadata.internal.ascii_to_lower(name) }
+            Key.Custom { name: std.text.ascii_lower_str(name) }
         } else { item.key.clone() }
         let first = seen.insert(id.clone())
         if item.key is .TrackNumber | .TrackTotal | .DiscNumber | .DiscTotal | .MovementNumber | .MovementTotal {

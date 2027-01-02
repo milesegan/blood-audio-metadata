@@ -20,7 +20,7 @@ priv const ITUNES_PREFIX: str = "----:com.apple.iTunes:"
 
 priv fn find_key(table: [(str, Key)], name: str) -> Option<Key> {
     for entry in table {
-        if audio_metadata.internal.eq_ignore_ascii_case(entry.0, name) { return .Some(entry.1.clone()) }
+        if std.text.eq_ignore_ascii_case(entry.0, name) { return .Some(entry.1.clone()) }
     }
     .None
 }

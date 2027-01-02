@@ -19,7 +19,9 @@ priv struct OggWriter {
     sequence: u32
 }
 
-priv fn OggWriter.page(mut w: OggWriter, flags: u8, granule: u64, segments: [u8], payload: [u8]) {
+priv fn OggWriter.page(mut w: OggWriter, flags: u8, granule: u64, segments: [u8], payload: [u8])
+    requires segments.len() <= 255
+{
     let start = w.out.len()
     w.out.push_str("OggS")
     w.out.push_byte(0)

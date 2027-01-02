@@ -154,7 +154,7 @@ pub enum Key {
 /// Like `==`, but ignoring the letter case of custom names.
 priv fn same_key(a: Key, b: Key) -> bool {
     if a is .Custom { name: left } {
-        if b is .Custom { name: right } { return audio_metadata.internal.eq_ignore_ascii_case(left, right) }
+        if b is .Custom { name: right } { return std.text.eq_ignore_ascii_case(left, right) }
         return false
     }
     a == b
@@ -166,7 +166,7 @@ priv fn resolve_key(tag_type: TagType, key: Key) -> Key {
         if Key.from_name(tag_type, name) is .Some(known) { return known }
         if tag_type == .Mp4Ilst && name.len() > ITUNES_PREFIX.len() && name.is_char_boundary(ITUNES_PREFIX.len()) {
             let (prefix, rest) = (name[..ITUNES_PREFIX.len()].clone(), name[ITUNES_PREFIX.len()..].clone())
-            if audio_metadata.internal.eq_ignore_ascii_case(prefix, ITUNES_PREFIX) { return .Custom { name: rest } }
+            if std.text.eq_ignore_ascii_case(prefix, ITUNES_PREFIX) { return .Custom { name: rest } }
         }
     }
     key.clone()

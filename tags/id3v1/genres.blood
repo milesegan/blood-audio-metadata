@@ -221,7 +221,7 @@ pub fn genre_name(index: GenreIndex) -> str {
 /// Find a genre by name, ignoring letter case.
 pub fn genre_index(name: str) -> Option<GenreIndex> {
     for i in 0..GENRES.len() {
-        if audio_metadata.internal.eq_ignore_ascii_case(name, GENRES[i]) { return GenreIndex.check(i.to_u8()) }
+        if std.text.eq_ignore_ascii_case(name, GENRES[i]) { return GenreIndex.check(i.to_u8()) }
     }
     .None
 }

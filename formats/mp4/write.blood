@@ -1,6 +1,8 @@
 namespace audio_metadata
 
-priv fn put_atom(mut out: std.bytes.Bytes, key: str, payload: [u8]) fails { WriteError } {
+priv fn put_atom(mut out: std.bytes.Bytes, key: str, payload: [u8]) fails { WriteError }
+    requires std.text.char_count(key) == 4
+{
     out.push_u32_be(checked_size(payload.len() + 8)?)
     latin_field(mut out, key, 4)?
     out.push_bytes(payload)

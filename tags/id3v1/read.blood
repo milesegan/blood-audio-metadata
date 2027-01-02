@@ -118,7 +118,7 @@ priv fn parse_id3v1_year(input: [u8], mode: audio_metadata.ReadMode) -> Option<a
     let year: u16 = 0
     for i in 0..input.len() {
         let c = input[i]
-        if !audio_metadata.internal.is_ascii_digit(c) {
+        if !std.text.is_ascii_digit(c) {
             break
         }
         year = year * 10 + (c - '0').to_u16()

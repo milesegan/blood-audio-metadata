@@ -130,7 +130,7 @@ pub fn Timestamp.parse(s: str, mode: ReadMode = .BestAttempt) -> Timestamp fails
     let input = std.bytes.of_str(s)
     let start: u64 = 0
     if !strict {
-        while start < input.len() && audio_metadata.internal.is_ascii_whitespace(input[start]) { start += 1 }
+        while start < input.len() && std.text.is_ascii_space(input[start]) { start += 1 }
     }
     if start >= input.len() { fail ReadError.InvalidTimestamp { message: "The timestamp is empty" } }
     if strict && input.len() > TIMESTAMP_MAX_LENGTH {
@@ -213,7 +213,7 @@ priv fn parse_segment(
     if content.len() - at < size {
         if strict { fail ReadError.InvalidTimestamp { message: "A timestamp segment is too short" } }
         // Accept a final one-digit segment, such as the day in 2024-06-3.
-        if size == 2 && content.len() - at == 1 && audio_metadata.internal.is_ascii_digit(content[at]) && separator.is_some() {
+        if size == 2 && content.len() - at == 1 && std.text.is_ascii_digit(content[at]) && separator.is_some() {
             let value = (content[at] - '0').to_u16()
             at += 1
             return .Some(value)
@@ -230,7 +230,7 @@ priv fn parse_segment(
             count += 1
             continue
         }
-        if !audio_metadata.internal.is_ascii_digit(ch) {
+        if !std.text.is_ascii_digit(ch) {
             if separator.is_some() && (ch == '-' || ch == 'T' || ch == ':') && !strict { break }
             fail ReadError.InvalidTimestamp { message: "A timestamp segment contains a character other than a digit" }
         }

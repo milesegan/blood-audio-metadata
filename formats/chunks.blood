@@ -1,6 +1,8 @@
 namespace audio_metadata
 
-priv fn put_chunk(mut out: std.bytes.Bytes, id: str, payload: [u8], little: bool) fails { WriteError } {
+priv fn put_chunk(mut out: std.bytes.Bytes, id: str, payload: [u8], little: bool) fails { WriteError }
+    requires id.len() == 4
+{
     out.push_str(id)
     let size = checked_size(payload.len())?
     if little { out.push_u32_le(size) } else { out.push_u32_be(size) }

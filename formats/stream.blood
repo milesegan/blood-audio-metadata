@@ -50,7 +50,9 @@ priv fn write_stream(data: [u8], ft: FileType, t: Tag) -> Vec<u8> needs { Diagno
 
 // Search only before the first audio frame. Both editing and replacement must
 // agree on which ID3 bytes are metadata, even when there is leading junk.
-priv fn id3_in_junk(data: [u8], start: u64) -> Option<(u64, u64)> {
+priv fn id3_in_junk(data: [u8], start: u64) -> Option<(u64, u64)>
+    requires start <= data.len()
+{
     if start >= DEFAULT_MAX_JUNK_BYTES { return .None }
     let frame = start + audio_metadata.mpeg.first_frame_offset(data[start..])?
     let limit = if frame < DEFAULT_MAX_JUNK_BYTES { frame } else { DEFAULT_MAX_JUNK_BYTES }

@@ -31,7 +31,7 @@ pub struct Tag {
 
 pub fn Tag.insert(mut t: Tag, move item: Item) {
     for i in 0..t.items.len() {
-        if audio_metadata.internal.eq_ignore_ascii_case(t.items[i].key, item.key) {
+        if std.text.eq_ignore_ascii_case(t.items[i].key, item.key) {
             let _ = std.mem.replace(mut t.items[i], move item)
             return
         }
@@ -40,7 +40,7 @@ pub fn Tag.insert(mut t: Tag, move item: Item) {
 }
 
 priv fn is_illegal_ape_key(key: str) -> bool {
-    let up = audio_metadata.internal.ascii_to_upper(key)
+    let up = std.text.ascii_upper_str(key)
     up == "ID3" || up == "TAG" || up == "OGGS" || up == "MP+"
 }
 
@@ -188,7 +188,7 @@ priv fn read_tag_with_header(
             _ => fail audio_metadata.ReadError.Malformed { message: "APE: APE tag item contains an invalid item type" }
         }
 
-        let normalized = audio_metadata.internal.ascii_to_lower(key)
+        let normalized = std.text.ascii_lower_str(key)
         let item = Item { read_only, key, value: parsed_val }
         if positions.lookup(normalized) is .Some(pos) {
             let _ = std.mem.replace(mut tag.items[pos], move item)

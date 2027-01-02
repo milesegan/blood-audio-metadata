@@ -23,26 +23,73 @@ priv fn edit_fails_cleanly(
     failed
 }
 
-test "a save that fails partway keeps the old file and leaves nothing behind" {
+/// Install an old file and perform one tag operation for the crash-cut sweep.
+priv layer SaveCutTarget(move original: Vec<u8>, move edited: Vec<u8>, remove: bool): std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        std.sys.Fs.make_dir_all("/music")?
+        std.sys.Fs.write(SAVED, original)?
+    }
+
+    fn run() fails { std.sys.IoError } {
+        try {
+            if remove {
+                let _ = remove_tag_file(SAVED, .Id3v2)?
+            } else {
+                let _ = edit_file(SAVED) { tag => tag.set_title("New") }?
+            }
+        } catch {
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
+            // The edit is valid, so only a filesystem cut (or a bug) can fail it.
+            _ => fail std.sys.IoError { kind: .Other { code: 1 }, path: SAVED }
+        }
+    }
+
+    fn verify() -> bool fails { std.sys.IoError } {
+        let listed = std.sys.Fs.list("/music")?
+        let found = false
+        for entry in listed {
+            if entry.name == "song.mp3" {
+                found = true
+            } else if !entry.name.starts_with(".song.mp3.blood-tmp-") {
+                return false
+            }
+        }
+        if !found { return false }
+        // A cut or power loss may leave AtomicFile's temp file behind, but the target must be whole.
+        let data = std.sys.Fs.read(SAVED)?
+        if !(data == original || data == edited) { return false }
+        provide { Diagnostics.Ignore } {
+            let valid: bool = try {
+                let file = read(data, mode: .Strict)?
+                file.file_type == .Mpeg
+            } catch {
+                ReadError.UnknownFormat | ReadError.Malformed { .. } | ReadError.InvalidText { .. }
+                    | ReadError.InvalidTimestamp { .. } | ReadError.InvalidPicture | LimitExceeded { .. } => false
+            }
+            valid
+        }
+    }
+}
+
+priv fn assert_sweep_passed(sweep: std.sim.CutSweep) needs { std.test.Asserts } {
+    assert sweep.baseline()
+    assert sweep.edges() > 0
+    assert sweep.checks() > 0
+    assert sweep.passed()
+}
+
+test "every save edge leaves the old or new file" {
     let original = provide { FixtureTest } { source_bytes("full_test.mp3")? }
-    let coverage = verify.ReachTracker.new()
-    for site in ["write fault", "metadata fault", "write success", "metadata success"] {
-        coverage.expect(.Sometimes, site)
+    let edited = edit(original) { tag => tag.set_title("New") }?
+    let removed = remove_tag(original, .Id3v2)?
+    provide { std.sim.SimDisk, std.sys.SimFs, SaveCutTarget(original.clone(), edited, false) } {
+        let sweep = std.sim.sim_fs_cut_sweep()?
+        assert_sweep_passed(sweep)
     }
-    for at in 1..=12 {
-        provide { DiskTest } {
-            let failed = edit_fails_cleanly(original, std.sim.SimFsFaults { eio_at: at, space: 0 })?
-            let _ = coverage.sometimes("write fault", failed)
-            let _ = coverage.sometimes("write success", !failed)
-        }
-        provide { DiskTest } {
-            let failed = edit_fails_cleanly(original, std.sim.SimFsFaults { eio_at: 0, space: 0, meta_eio_at: at })?
-            let _ = coverage.sometimes("metadata fault", failed)
-            let _ = coverage.sometimes("metadata success", !failed)
-        }
+    provide { std.sim.SimDisk, std.sys.SimFs, SaveCutTarget(original, removed, true) } {
+        let sweep = std.sim.sim_fs_cut_sweep()?
+        assert_sweep_passed(sweep)
     }
-    // The faults must have hit the save, and the later ones must have missed it.
-    coverage.assert_all()
 }
 
 test "a full disk keeps the old file" {

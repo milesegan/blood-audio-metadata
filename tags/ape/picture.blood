@@ -35,7 +35,7 @@ pub fn picture_key(picture_type: audio_metadata.PictureType) -> Option<str> {
 /// The type of picture that a key names, ignoring letter case.
 pub fn picture_type(key: str) -> Option<audio_metadata.PictureType> {
     for entry in PICTURE_KEYS {
-        if audio_metadata.internal.eq_ignore_ascii_case(entry.0, key) { return .Some(entry.1) }
+        if std.text.eq_ignore_ascii_case(entry.0, key) { return .Some(entry.1) }
     }
     .None
 }

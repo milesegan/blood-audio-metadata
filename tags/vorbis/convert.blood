@@ -4,7 +4,7 @@ pub fn Tag.from_vorbis_comments(move source: audio_metadata.ogg.VorbisComments) 
     let tag = Tag.new(.VorbisComments)
     for entry in move source.items {
         let (name, value) = move entry
-        let upper = audio_metadata.internal.ascii_to_upper(name)
+        let upper = std.text.ascii_upper_str(name)
         let email: Option<str> = if upper.starts_with("RATING:") && name.len() > 7 { .Some(name[7..].clone()) } else { .None }
         if upper == "RATING" || upper.starts_with("RATING:") {
             if push_text_rating(mut tag, email, value) { continue }
